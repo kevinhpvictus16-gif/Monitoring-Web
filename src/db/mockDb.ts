@@ -55,10 +55,15 @@ function buildRowWithDefaults(table: PgTable, input: Row, store: TableStore): Ro
       continue;
     }
     if (col.hasDefault) {
-      if (col.default !== undefined) {
+      if (col.dataType === 'date') {
+        row[jsKey] =
+          col.default instanceof Date
+            ? new Date(col.default.getTime())
+            : new Date();
+      } else if (typeof col.default === 'function') {
+        row[jsKey] = (col.default as () => unknown)();
+      } else if (col.default !== undefined) {
         row[jsKey] = col.default;
-      } else if (col.dataType === 'date') {
-        row[jsKey] = new Date();
       } else {
         row[jsKey] = null;
       }

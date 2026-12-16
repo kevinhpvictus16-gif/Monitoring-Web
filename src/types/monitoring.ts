@@ -2,12 +2,26 @@ export type UserRole = 'admin' | 'technician';
 
 export type DeviceCategory = 'router' | 'switch' | 'ap' | 'ups';
 export type SwitchType = 'access' | 'distri' | 'core';
-export type DeviceStatus = 'up' | 'warning' | 'degraded' | 'down' | 'unknown';
-export type ProbeMode = 'live' | 'ip-only' | 'simulation';
+export type DeviceStatus =
+  | 'unknown'
+  | 'up_verified'
+  | 'up_unverified'
+  | 'ping_blocked'
+  | 'slow'
+  | 'unreachable'
+  | 'location_down';
+export type SnmpStatus =
+  | 'unknown'
+  | 'ok'
+  | 'timeout'
+  | 'auth_error'
+  | 'oid_missing'
+  | 'disabled';
+export type ProbeMode = 'live' | 'simulation';
 export type MonitorProfile = 'ip-only' | 'snmp' | 'internet';
 export type ProbeType = 'icmp' | 'tcp' | 'dns' | 'http' | 'snmp';
 export type ProbeStatus = 'ok' | 'failed' | 'skipped';
-export type SimState = 'normal' | 'down' | 'low_battery';
+export type SimState = 'normal' | 'down' | 'slow' | 'ping_blocked';
 
 export type TicketStatus = 'open' | 'in_progress' | 'resolved';
 export type TicketPriority = 'low' | 'medium' | 'high' | 'critical';
@@ -27,10 +41,10 @@ export interface Device {
   id: number;
   name: string;
   ipAddress: string;
-  category: DeviceCategory | 'distri';
+  category: DeviceCategory;
   switchType?: SwitchType | string | null;
   location: string;
-  snmpCommunity: string;
+  hasSnmpCommunity: boolean;
   snmpVersion: string;
   snmpPort: number;
   monitorProfile: MonitorProfile;
@@ -38,17 +52,22 @@ export interface Device {
   dnsTarget: string;
   probeMode: ProbeMode;
   simState: SimState;
-  upsBatteryThreshold: number;
+  latencyThresholdMs: number;
+  expectedIdentity: string;
+  identityVerified: boolean;
+  consecutiveFailures: number;
+  downSince: string | null;
   lastStatus: DeviceStatus;
   lastLatencyMs: number | null;
-  sysName: string | null;
-  sysDescr: string | null;
+  snmpStatus: SnmpStatus;
+  snmpError: string | null;
   sysUptime: string | null;
-  upsBatteryCharge: number | null;
-  upsBatteryMinutes: number | null;
-  upsBatteryVoltage: string | null;
-  upsBatteryTemp: number | null;
+  sysUptimeSeconds: number | null;
+  sysName: string | null;
   upsOutputSource: string | null;
+  upsBatteryVoltage: string | null;
+  upsBackupMinutes: number | null;
+  upsTelemetryMissing: string[];
   lastError: string | null;
   lastCheckedAt: string | null;
   probeResults?: ProbeResult[];
@@ -71,21 +90,31 @@ export interface DeviceLog {
   deviceId: number;
   status: string;
   latencyMs: number | null;
-  upsBatteryCharge: number | null;
   message: string;
   isTransition: boolean;
   checkedAt: string;
 }
 
+export interface LocationSummary {
+  location: string;
+  total: number;
+  reachable: number;
+  slow: number;
+  unreachable: number;
+  unknown: number;
+  isLocationDown: boolean;
+}
+
 export interface MonitorSummary {
   total: number;
-  up: number;
-  warning: number;
-  degraded: number;
-  down: number;
-  upsCount: number;
-  upsLowCount: number;
-  avgUpsCharge: number | null;
+  reachable: number;
+  upVerified: number;
+  upUnverified: number;
+  pingBlocked: number;
+  slow: number;
+  unreachable: number;
+  unknown: number;
+  locationSummary: LocationSummary[];
 }
 
 export interface MonitorRuntime {
@@ -96,6 +125,8 @@ export interface MonitorRuntime {
   lastPollDurationMs: number | null;
   nextPollAt: string | null;
   lastCycleCount: number;
+  monitorDisconnected: boolean;
+  monitorDisconnectReason: string | null;
 }
 
 export interface DevicesResponse {
@@ -161,12 +192,15 @@ export interface TicketAttachment {
 
 export interface TelegramSettings {
   id: number;
-  chatId: string;
+  hasChatId: boolean;
+  chatIdMask: string;
+  chatIdSource: 'env' | 'db' | 'none';
   enabled: boolean;
   alertOnDown: boolean;
   alertOnRecovery: boolean;
-  alertOnUpsLow: boolean;
-  upsThresholdDefault: number;
+  alertOnRestart: boolean;
+  referenceIp1: string;
+  referenceIp2: string;
   pollIntervalSec: number;
   updatedAt: string;
 }
@@ -185,7 +219,7 @@ export const CATEGORY_LABELS: Record<DeviceCategory, string> = {
   router: 'Router',
   switch: 'Switch',
   ap: 'Access Point',
-  ups: 'Baterai UPS',
+  ups: 'UPS',
 };
 
 export const SWITCH_TYPE_LABELS: Record<SwitchType, string> = {
@@ -225,11 +259,22 @@ export function getDeviceCategoryDisplay(device: {
 }
 
 export const STATUS_LABELS: Record<DeviceStatus, string> = {
-  up: 'Probe Berhasil',
-  warning: 'Backup / Lemah',
-  degraded: 'Internet Terganggu',
-  down: 'Perangkat Mati',
-  unknown: 'Menunggu Cek',
+  unknown: 'Belum dicek',
+  up_verified: 'Terjangkau',
+  up_unverified: 'Terjangkau',
+  ping_blocked: 'Terjangkau',
+  slow: 'Lambat',
+  unreachable: 'Tidak terjangkau',
+  location_down: 'Lokasi terputus',
+};
+
+export const SNMP_STATUS_LABELS: Record<SnmpStatus, string> = {
+  unknown: 'SNMP belum dicek',
+  ok: 'SNMP aktif',
+  timeout: 'SNMP timeout',
+  auth_error: 'Community salah',
+  oid_missing: 'OID sysUpTime tidak ada',
+  disabled: 'Nonaktif',
 };
 
 export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
@@ -244,6 +289,19 @@ export const PRIORITY_LABELS: Record<TicketPriority, string> = {
   high: 'Tinggi',
   critical: 'Kritis',
 };
+
+export function isReachableStatus(status: string): boolean {
+  return (
+    status === 'up_verified' ||
+    status === 'up_unverified' ||
+    status === 'ping_blocked' ||
+    status === 'slow'
+  );
+}
+
+export function isUnreachableStatus(status: string): boolean {
+  return status === 'unreachable' || status === 'location_down';
+}
 
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return '-';
@@ -260,6 +318,14 @@ export function formatDateTime(value: string | null | undefined): string {
   });
 }
 
+export function formatDurationId(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const days = Math.floor(safe / 86400);
+  const hours = Math.floor((safe % 86400) / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  return `${days} hari ${hours} jam ${mins} menit`;
+}
+
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -271,63 +337,56 @@ export function getSnmpDisplayInfo(device: Device): {
   sublabel?: string;
   tone: 'ok' | 'warn' | 'muted';
 } {
-  if (device.lastStatus === 'down') {
-    return { label: 'Tidak terjangkau', tone: 'muted' };
-  }
-
-  if (device.monitorProfile === 'internet') {
-    return device.lastStatus === 'degraded'
-      ? { label: 'Internet terganggu', tone: 'warn' }
-      : { label: 'Gateway & Internet OK', tone: 'ok' };
-  }
-
-  if (device.monitorProfile === 'ip-only' || device.probeMode === 'ip-only') {
+  if (device.category !== 'router') {
     return {
       label: 'IP Only',
-      sublabel: 'SNMP dinonaktifkan',
+      sublabel: 'ICMP + TCP (80/443)',
       tone: 'muted',
     };
   }
 
-  const pingOnly =
-    device.lastError?.includes('Ping') ||
-    (device.lastLatencyMs !== null &&
-      !device.sysName &&
-      !device.sysDescr &&
-      !device.sysUptime &&
-      device.upsBatteryCharge === null &&
-      device.upsOutputSource === null);
-
-  if (pingOnly) {
-    return { label: 'IP terjangkau — SNMP tidak tersedia', tone: 'warn' };
-  }
-
-  const upsMissingOid =
-    device.category === 'ups' &&
-    device.upsBatteryCharge === null &&
-    device.upsOutputSource === null &&
-    device.upsBatteryVoltage === null;
-
-  if (device.sysName) {
+  if (device.monitorProfile === 'internet') {
     return {
-      label: device.sysName,
-      sublabel: upsMissingOid ? 'OID UPS belum terbaca' : undefined,
+      label: 'Internet / WAN',
+      sublabel: 'ICMP + TCP + DNS/HTTP',
       tone: 'ok',
     };
   }
 
-  if (
-    device.sysDescr ||
-    device.sysUptime ||
-    device.upsBatteryCharge !== null ||
-    device.upsOutputSource !== null
-  ) {
+  if (device.snmpStatus === 'ok') {
     return {
-      label: 'SNMP aktif',
-      sublabel: upsMissingOid ? 'OID UPS belum terbaca' : undefined,
+      label: 'SNMP Aktif',
+      sublabel: device.sysUptime ? `Uptime: ${device.sysUptime}` : undefined,
       tone: 'ok',
     };
   }
 
-  return { label: 'Menunggu cek', tone: 'muted' };
+  if (device.snmpStatus === 'auth_error') {
+    return {
+      label: 'Community salah',
+      sublabel: device.snmpError ?? undefined,
+      tone: 'warn',
+    };
+  }
+
+  if (device.snmpStatus === 'oid_missing') {
+    return {
+      label: 'OID tidak ada',
+      sublabel: device.snmpError ?? undefined,
+      tone: 'warn',
+    };
+  }
+
+  if (device.snmpStatus === 'timeout') {
+    return {
+      label: 'SNMP timeout',
+      sublabel: device.snmpError ?? undefined,
+      tone: 'warn',
+    };
+  }
+
+  return {
+    label: SNMP_STATUS_LABELS[device.snmpStatus] ?? 'SNMP belum dicek',
+    tone: 'muted',
+  };
 }

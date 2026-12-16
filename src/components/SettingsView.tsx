@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Copy,
   KeyRound,
+  Lock,
   Plus,
   Send,
   Shield,
@@ -31,6 +32,10 @@ interface SettingsViewProps {
 
 const ENV_SNIPPET = `# 1. Atur environment server (.env)
 TELEGRAM_BOT_TOKEN="<token-dari-BotFather>"
+TELEGRAM_CHAT_ID="<chat-id-atau-group-id>"
+MONITOR_REF_IPS="192.168.1.1,1.1.1.1"
+SESSION_SECRET="<acak-minimal-32-karakter>"
+ENCRYPTION_KEY="<kunci-enkripsi-aes-32-karakter>"
 SQL_HOST="<host-atau-socket-postgresql>"
 SQL_USER="<user-postgresql>"
 SQL_PASSWORD="<password-postgresql>"
@@ -47,10 +52,13 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
   const [loading, setLoading] = useState(true);
 
   const [chatId, setChatId] = useState('');
+  const [clearChatId, setClearChatId] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [alertOnDown, setAlertOnDown] = useState(true);
   const [alertOnRecovery, setAlertOnRecovery] = useState(true);
-  const [alertOnUpsLow, setAlertOnUpsLow] = useState(true);
+  const [alertOnRestart, setAlertOnRestart] = useState(true);
+  const [referenceIp1, setReferenceIp1] = useState('');
+  const [referenceIp2, setReferenceIp2] = useState('');
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -98,11 +106,14 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
           setSettings(tgData.settings);
           setHasBotToken(Boolean(tgData.hasBotToken));
           setLogs(tgData.logs ?? []);
-          setChatId(tgData.settings.chatId ?? '');
+          setChatId('');
+          setClearChatId(false);
           setEnabled(Boolean(tgData.settings.enabled));
           setAlertOnDown(Boolean(tgData.settings.alertOnDown));
           setAlertOnRecovery(Boolean(tgData.settings.alertOnRecovery));
-          setAlertOnUpsLow(Boolean(tgData.settings.alertOnUpsLow));
+          setAlertOnRestart(Boolean(tgData.settings.alertOnRestart));
+          setReferenceIp1(tgData.settings.referenceIp1 ?? '');
+          setReferenceIp2(tgData.settings.referenceIp2 ?? '');
         }
         if (isAdmin && active) {
           await loadUsers();
@@ -138,25 +149,37 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
     setError(null);
     setSaving(true);
     try {
+      const payload: Record<string, unknown> = {
+        enabled,
+        alertOnDown,
+        alertOnRecovery,
+        alertOnRestart,
+        referenceIp1: referenceIp1.trim(),
+        referenceIp2: referenceIp2.trim(),
+      };
+      if (clearChatId) {
+        payload.clearChatId = true;
+      } else if (chatId.trim()) {
+        payload.chatId = chatId.trim();
+      }
+
       const res = await authFetch('/api/settings/telegram', {
         method: 'PUT',
-        body: JSON.stringify({
-          chatId,
-          enabled,
-          alertOnDown,
-          alertOnRecovery,
-          alertOnUpsLow,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) {
-        const msg = data.error ?? 'Gagal menyimpan pengaturan Telegram.';
+        const msg = data.error ?? 'Gagal menyimpan pengaturan Telegram & monitor.';
         setError(msg);
         onNotify?.(msg, 'error');
         return;
       }
       setSettings(data.settings);
-      const msg = 'Pengaturan alert Telegram berhasil disimpan.';
+      setChatId('');
+      setClearChatId(false);
+      setReferenceIp1(data.settings?.referenceIp1 ?? '');
+      setReferenceIp2(data.settings?.referenceIp2 ?? '');
+      const msg = 'Pengaturan alert Telegram & IP referensi berhasil disimpan.';
       setFeedback(msg);
       onNotify?.(msg, 'success');
     } finally {
@@ -245,9 +268,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
       onNotify?.(msg, 'error');
       return false;
     }
-    setUsersList((prev) =>
-      prev.map((u) => (u.id === userId ? data.user : u)),
-    );
+    setUsersList((prev) => prev.map((u) => (u.id === userId ? data.user : u)));
     const msg = `Akun ${data.user.displayName} berhasil diperbarui.`;
     setFeedback(msg);
     onNotify?.(msg, 'success');
@@ -342,7 +363,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
           Pengaturan Alert Telegram & Akun Pengguna
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          Hubungkan notifikasi gangguan ke Telegram dan kelola akun Admin maupun User (Teknisi).
+          Hubungkan notifikasi gangguan ke Telegram, atur IP referensi monitor, dan kelola akun Admin maupun Teknisi.
         </p>
       </div>
 
@@ -410,9 +431,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                         </span>
                       )}
                     </td>
-                    <td className="py-3 px-4 font-mono text-slate-700">
-                      {u.username}
-                    </td>
+                    <td className="py-3 px-4 font-mono text-slate-700">{u.username}</td>
                     <td className="py-3 px-4">
                       <select
                         value={u.role}
@@ -472,15 +491,15 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
         </div>
       )}
 
-      {/* Telegram Alert Card */}
+      {/* Telegram Alert & Reference IP Card */}
       <div className="bg-white border border-slate-200/90 shadow-xs rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
           <div>
             <h3 className="text-sm font-display font-bold text-slate-900">
-              Integrasi Bot Telegram
+              Integrasi Bot Telegram & IP Referensi Monitor
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Token Bot dibaca aman dari variabel lingkungan server (<code className="font-mono">TELEGRAM_BOT_TOKEN</code>).
+              Token Bot dibaca aman dari <code className="font-mono">TELEGRAM_BOT_TOKEN</code>. Chat ID tersimpan terenkripsi dan tidak ditampilkan kembali.
             </p>
           </div>
           <span
@@ -496,30 +515,62 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
             ) : (
               <>
                 <XCircle className="w-4 h-4 text-amber-600" />
-                <span>Menunggu TELEGRAM_BOT_TOKEN di Secrets/Env</span>
+                <span>Menunggu TELEGRAM_BOT_TOKEN di .env</span>
               </>
             )}
           </span>
         </div>
 
-        <form onSubmit={handleSaveTelegram} className="space-y-4">
+        <form onSubmit={handleSaveTelegram} className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                Chat ID / Group ID Telegram Tujuan
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-medium text-slate-700">
+                  Chat ID / Group ID Telegram Tujuan
+                </label>
+                {settings?.chatIdSource === 'env' ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
+                    <Lock className="w-2.5 h-2.5" />
+                    Diatur via .env ({settings.chatIdMask})
+                  </span>
+                ) : settings?.hasChatId ? (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                    <Lock className="w-2.5 h-2.5" />
+                    Tersimpan ({settings.chatIdMask})
+                  </span>
+                ) : null}
+              </div>
               <input
-                type="text"
-                disabled={!isAdmin}
+                type="password"
+                autoComplete="off"
+                disabled={!isAdmin || clearChatId}
                 value={chatId}
                 onChange={(e) => setChatId(e.target.value)}
-                placeholder="Contoh: -1001234567890 atau 987654321"
+                placeholder={
+                  settings?.hasChatId
+                    ? '**** (tersimpan — kosongkan jika tidak diubah)'
+                    : 'Masukkan Chat ID (contoh: -1001234567890)'
+                }
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg disabled:bg-slate-50"
               />
+              {isAdmin && settings?.chatIdSource === 'db' && (
+                <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={clearChatId}
+                    onChange={(e) => {
+                      setClearChatId(e.target.checked);
+                      if (e.target.checked) setChatId('');
+                    }}
+                    className="w-3.5 h-3.5 rounded border-slate-300 text-red-600"
+                  />
+                  <span>Hapus Chat ID yang tersimpan di database</span>
+                </label>
+              )}
             </div>
 
-            <div className="flex items-end">
-              <label className="inline-flex items-center gap-2.5 text-xs font-medium text-slate-800 cursor-pointer pb-2">
+            <div className="flex items-center sm:pt-5">
+              <label className="inline-flex items-center gap-2.5 text-xs font-medium text-slate-800 cursor-pointer">
                 <input
                   type="checkbox"
                   disabled={!isAdmin}
@@ -532,7 +583,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <label className="flex items-center gap-2 p-3 rounded-lg border border-slate-200 hover:border-slate-300 transition-colors text-xs text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -541,17 +592,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                 onChange={(e) => setAlertOnDown(e.target.checked)}
                 className="w-4 h-4 rounded border-slate-300 text-blue-700"
               />
-              <span>Alert saat Perangkat Mati / Tidak Terjangkau</span>
-            </label>
-            <label className="flex items-center gap-2 p-3 rounded-lg border border-slate-200 hover:border-slate-300 transition-colors text-xs text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={alertOnUpsLow}
-                onChange={(e) => setAlertOnUpsLow(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-blue-700"
-              />
-              <span>Alert saat Baterai UPS Rendah</span>
+              <span>Alert saat Tidak Terjangkau / Lokasi Terputus</span>
             </label>
             <label className="flex items-center gap-2 p-3 rounded-lg border border-slate-200 hover:border-slate-300 transition-colors text-xs text-slate-700 cursor-pointer">
               <input
@@ -561,12 +602,62 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                 onChange={(e) => setAlertOnRecovery(e.target.checked)}
                 className="w-4 h-4 rounded border-slate-300 text-blue-700"
               />
-              <span>Notifikasi Perangkat Pulih</span>
+              <span>Alert saat Terjangkau Kembali (+ lama terputus)</span>
+            </label>
+            <label className="flex items-center gap-2 p-3 rounded-lg border border-slate-200 hover:border-slate-300 transition-colors text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={alertOnRestart}
+                onChange={(e) => setAlertOnRestart(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-blue-700"
+              />
+              <span>Alert saat Router Restart (uptime turun)</span>
             </label>
           </div>
 
+          {/* IP Referensi (Guard Monitor Terputus) */}
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div>
+              <h4 className="text-xs font-semibold text-slate-900">
+                IP Referensi (Deteksi Monitor Terputus)
+              </h4>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Isi 1–2 alamat IPv4 referensi (misalnya gateway lokal / DNS internal). Jika seluruh IP referensi ini gagal dijangkau, status perangkat tidak diubah dan notifikasi Telegram ditahan agar tidak terjadi false alert.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  IP Referensi 1 (Opsional)
+                </label>
+                <input
+                  type="text"
+                  disabled={!isAdmin}
+                  value={referenceIp1}
+                  onChange={(e) => setReferenceIp1(e.target.value)}
+                  placeholder="Contoh: 192.168.1.1"
+                  className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  IP Referensi 2 (Opsional)
+                </label>
+                <input
+                  type="text"
+                  disabled={!isAdmin}
+                  value={referenceIp2}
+                  onChange={(e) => setReferenceIp2(e.target.value)}
+                  placeholder="Contoh: 1.1.1.1"
+                  className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                />
+              </div>
+            </div>
+          </div>
+
           {isAdmin && (
-            <div className="flex flex-wrap items-center gap-2.5 pt-2">
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <button
                 type="submit"
                 disabled={saving}
@@ -599,7 +690,10 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
           ) : (
             <div className="border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-64 overflow-y-auto smooth-scroll">
               {logs.map((log) => (
-                <div key={log.id} className="p-3 text-xs flex items-start justify-between gap-4 hover:bg-slate-50/70 transition-colors">
+                <div
+                  key={log.id}
+                  className="p-3 text-xs flex items-start justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+                >
                   <div className="min-w-0">
                     <p className="text-slate-800 whitespace-pre-line">{log.message}</p>
                     {log.errorDetail && (
@@ -702,7 +796,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
           </button>
         </div>
         <p className="text-xs text-slate-600 leading-relaxed">
-          Untuk memantau IP internal kantor secara langsung via SNMP (UDP port 161) dan ICMP Ping, jalankan aplikasi ini di server internal yang berada pada jaringan LAN/VPN kantor dengan konfigurasi variabel berikut:
+          Untuk memantau IP internal kantor secara langsung via ICMP Ping, TCP (80/443), dan SNMP sysUpTime khusus Router (UDP 161), jalankan aplikasi ini di server internal pada jaringan LAN/VPN kantor dengan konfigurasi berikut:
         </p>
         <pre className="p-3.5 rounded-lg bg-slate-900 text-slate-100 text-xs font-mono overflow-x-auto smooth-scroll leading-relaxed">
           {ENV_SNIPPET}

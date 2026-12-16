@@ -3,35 +3,38 @@ import { motion } from 'motion/react';
 import {
   Activity,
   AlertOctagon,
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  BatteryCharging,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
-  Cpu,
+  Eye,
+  Gauge,
+  MapPin,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
   TicketPlus,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
   CATEGORY_LABELS,
   formatDateTime,
   getDeviceCategoryDisplay,
-  getSnmpDisplayInfo,
+  normalizeDeviceCategory,
   type Device,
   type DeviceCategory,
   type DevicesResponse,
   type SimState,
   type UserRole,
 } from '../types/monitoring';
-import { DeviceStatusIndicator } from './StatusIndicator';
+import { DeviceStatusIndicator, RouterSnmpBadge } from './StatusIndicator';
 
 interface DashboardViewProps {
   data: DevicesResponse | null;
@@ -43,6 +46,8 @@ interface DashboardViewProps {
   onStatusFilterChange: (val: string) => void;
   categoryFilter: string;
   onCategoryFilterChange: (val: string) => void;
+  locationFilter: string;
+  onLocationFilterChange: (val: string) => void;
   page: number;
   pageSize: number;
   onPageChange: (page: number) => void;
@@ -65,10 +70,13 @@ function ipToNumber(ip: string): number {
 }
 
 const STATUS_RANK: Record<string, number> = {
-  down: 0,
-  warning: 1,
-  unknown: 2,
-  up: 3,
+  location_down: 0,
+  unreachable: 1,
+  slow: 2,
+  ping_blocked: 3,
+  up_unverified: 4,
+  unknown: 5,
+  up_verified: 6,
 };
 
 export function DashboardView({
@@ -81,6 +89,8 @@ export function DashboardView({
   onStatusFilterChange,
   categoryFilter,
   onCategoryFilterChange,
+  locationFilter,
+  onLocationFilterChange,
   page,
   pageSize,
   onPageChange,
@@ -116,13 +126,14 @@ export function DashboardView({
 
   const summary = data?.summary ?? {
     total: 0,
-    up: 0,
-    warning: 0,
-    degraded: 0,
-    down: 0,
-    upsCount: 0,
-    upsLowCount: 0,
-    avgUpsCharge: null,
+    reachable: 0,
+    upVerified: 0,
+    upUnverified: 0,
+    pingBlocked: 0,
+    slow: 0,
+    unreachable: 0,
+    unknown: 0,
+    locationSummary: [],
   };
   const devices = data?.devices ?? [];
   const pagination = data?.pagination ?? {
@@ -131,6 +142,7 @@ export function DashboardView({
     total: 0,
     totalPages: 1,
   };
+  const runtime = data?.runtime;
 
   const sortedDevices = useMemo(() => {
     if (sortKey === 'default') return devices;
@@ -172,7 +184,9 @@ export function DashboardView({
 
   const renderSortIcon = (key: Exclude<SortKey, 'default'>) => {
     if (sortKey !== key) {
-      return <ArrowUpDown className="w-3 h-3 text-slate-300 group-hover/th:text-slate-500 transition-colors" />;
+      return (
+        <ArrowUpDown className="w-3 h-3 text-slate-300 group-hover/th:text-slate-500 transition-colors" />
+      );
     }
     return sortDir === 'asc' ? (
       <ArrowUp className="w-3 h-3 text-blue-700" />
@@ -182,23 +196,27 @@ export function DashboardView({
   };
 
   const hasActiveFilters =
-    Boolean(search.trim()) || statusFilter !== 'all' || categoryFilter !== 'all';
+    Boolean(search.trim()) ||
+    statusFilter !== 'all' ||
+    categoryFilter !== 'all' ||
+    Boolean(locationFilter);
 
   const handleResetFilters = () => {
     onSearchChange('');
     onStatusFilterChange('all');
     onCategoryFilterChange('all');
+    onLocationFilterChange('');
   };
 
   const handleCopyIp = async (device: Device) => {
     const target =
-      device.snmpPort !== 161
+      normalizeDeviceCategory(device.category) === 'ups'
         ? `${device.ipAddress}:${device.snmpPort}`
         : device.ipAddress;
     try {
       await navigator.clipboard.writeText(target);
       setCopiedId(device.id);
-      onNotify?.(`IP ${target} disalin ke clipboard.`, 'info');
+      onNotify?.(`Alamat ${target} disalin ke clipboard.`, 'info');
       setTimeout(() => {
         setCopiedId((prev) => (prev === device.id ? null : prev));
       }, 1500);
@@ -230,33 +248,43 @@ export function DashboardView({
     tableCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const isTotalActive = statusFilter === 'all' && categoryFilter === 'all';
-  const isUpActive = statusFilter === 'up' && categoryFilter === 'all';
-  const isDownActive = statusFilter === 'down' && categoryFilter === 'all';
-  const isWarningActive = statusFilter === 'warning' && categoryFilter === 'all';
-  const isDegradedActive = statusFilter === 'degraded' && categoryFilter === 'all';
-  const isUpsActive = categoryFilter === 'ups';
+  const isTotalActive =
+    statusFilter === 'all' && categoryFilter === 'all' && !locationFilter;
+  const isReachableActive = statusFilter === 'reachable' && categoryFilter === 'all';
+  const isSlowActive = statusFilter === 'slow' && categoryFilter === 'all';
+  const isUnreachableActive =
+    statusFilter === 'unreachable_all' && categoryFilter === 'all';
 
+  const healthyCount = summary.upVerified + summary.upUnverified + summary.pingBlocked;
   const availabilityPct =
-    summary.total > 0
-      ? Math.round(((summary.up + summary.warning) / summary.total) * 100)
-      : 0;
-  const upPct = summary.total > 0 ? (summary.up / summary.total) * 100 : 0;
-  const warningPct = summary.total > 0 ? (summary.warning / summary.total) * 100 : 0;
-  const degradedPct =
-    summary.total > 0 ? (summary.degraded / summary.total) * 100 : 0;
-  const downPct = summary.total > 0 ? (summary.down / summary.total) * 100 : 0;
+    summary.total > 0 ? Math.round((summary.reachable / summary.total) * 100) : 0;
+  const healthyPct = summary.total > 0 ? (healthyCount / summary.total) * 100 : 0;
+  const slowPct = summary.total > 0 ? (summary.slow / summary.total) * 100 : 0;
+  const unreachablePct =
+    summary.total > 0 ? (summary.unreachable / summary.total) * 100 : 0;
 
   return (
     <div className="space-y-6">
+      {/* Monitor Terputus Banner */}
+      {runtime?.monitorDisconnected && (
+        <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-3">
+          <WifiOff className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+          <div className="text-xs text-amber-900 space-y-1">
+            <p className="font-display font-bold text-sm">
+              Monitor Terputus — Perubahan Status & Notifikasi Telegram Ditahan
+            </p>
+            <p>
+              {runtime.monitorDisconnectReason ||
+                'IP referensi tidak merespons. Status perangkat tidak diubah dan notifikasi Telegram tidak dikirim hingga koneksi monitor pulih.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Asymmetric 12-column Network Health Bento Strip */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Primary Overview Anchor (5 cols) */}
-        <div
-          className={`lg:col-span-5 bg-white border rounded-xl p-5 flex flex-col justify-between transition-all ${
-            isTotalActive ? 'border-slate-200/90' : 'border-slate-200/90'
-          }`}
-        >
+        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl p-5 flex flex-col justify-between">
           <div className="flex items-start justify-between gap-4">
             <div>
               <button
@@ -273,7 +301,7 @@ export function DashboardView({
                     {summary.total > 0 ? `${availabilityPct}%` : '-'}
                   </span>
                   <span className="text-xs font-mono text-slate-500 tabular-nums">
-                    {summary.up + summary.warning} / {summary.total} aktif
+                    {summary.reachable} / {summary.total} terjangkau
                   </span>
                 </div>
               </button>
@@ -295,141 +323,129 @@ export function DashboardView({
             <div
               className="h-2 w-full bg-slate-100 rounded-full overflow-hidden flex gap-0.5"
               role="img"
-              aria-label={`Komposisi status: ${summary.up} probe berhasil, ${summary.warning} backup atau lemah, ${summary.down} perangkat mati`}
+              aria-label={`Komposisi status: ${healthyCount} terjangkau normal, ${summary.slow} lambat, ${summary.unreachable} tidak terjangkau`}
             >
-              {summary.up > 0 && (
+              {healthyCount > 0 && (
                 <button
                   type="button"
                   onClick={() => {
                     onCategoryFilterChange('all');
-                    onStatusFilterChange(isUpActive ? 'all' : 'up');
+                    onStatusFilterChange(isReachableActive ? 'all' : 'reachable');
                   }}
-                  style={{ width: `${upPct}%` }}
+                  style={{ width: `${healthyPct}%` }}
                   className="h-full bg-emerald-500 hover:bg-emerald-600 transition-all cursor-pointer"
-                  title={`Probe berhasil: ${summary.up} perangkat`}
+                  title={`Terjangkau: ${healthyCount} perangkat`}
                 />
               )}
-              {summary.warning > 0 && (
+              {summary.slow > 0 && (
                 <button
                   type="button"
                   onClick={() => {
                     onCategoryFilterChange('all');
-                    onStatusFilterChange(isWarningActive ? 'all' : 'warning');
+                    onStatusFilterChange(isSlowActive ? 'all' : 'slow');
                   }}
-                  style={{ width: `${warningPct}%` }}
+                  style={{ width: `${slowPct}%` }}
                   className="h-full bg-amber-500 hover:bg-amber-600 transition-all cursor-pointer"
-                  title={`UPS Backup / Lemah: ${summary.warning} perangkat`}
+                  title={`Lambat: ${summary.slow} perangkat`}
                 />
               )}
-              {summary.degraded > 0 && (
+              {summary.unreachable > 0 && (
                 <button
                   type="button"
                   onClick={() => {
                     onCategoryFilterChange('all');
-                    onStatusFilterChange(isDegradedActive ? 'all' : 'degraded');
+                    onStatusFilterChange(isUnreachableActive ? 'all' : 'unreachable_all');
                   }}
-                  style={{ width: `${degradedPct}%` }}
-                  className="h-full bg-orange-500 hover:bg-orange-600 transition-all cursor-pointer"
-                  title={`Internet terganggu: ${summary.degraded} perangkat`}
-                />
-              )}
-              {summary.down > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCategoryFilterChange('all');
-                    onStatusFilterChange(isDownActive ? 'all' : 'down');
-                  }}
-                  style={{ width: `${downPct}%` }}
+                  style={{ width: `${unreachablePct}%` }}
                   className="h-full bg-red-500 hover:bg-red-600 transition-all cursor-pointer"
-                  title={`Perangkat mati: ${summary.down} perangkat`}
+                  title={`Tidak terjangkau: ${summary.unreachable} perangkat`}
                 />
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-              <div className="flex flex-wrap items-center gap-3 tabular-nums">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 tabular-nums">
+              <button
+                type="button"
+                onClick={() => {
+                  onCategoryFilterChange('all');
+                  onStatusFilterChange(isReachableActive ? 'all' : 'reachable');
+                }}
+                className={`inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer ${
+                  isReachableActive ? 'font-semibold text-emerald-700' : ''
+                }`}
+              >
+                <span className="w-2 h-2 rounded-xs bg-emerald-500 inline-block" />
+                <span>Terjangkau {summary.reachable}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCategoryFilterChange('all');
+                  onStatusFilterChange(isSlowActive ? 'all' : 'slow');
+                }}
+                className={`inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer ${
+                  isSlowActive ? 'font-semibold text-amber-700' : ''
+                }`}
+              >
+                <span className="w-2 h-2 rounded-xs bg-amber-500 inline-block" />
+                <span>Lambat {summary.slow}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCategoryFilterChange('all');
+                  onStatusFilterChange(isUnreachableActive ? 'all' : 'unreachable_all');
+                }}
+                className={`inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer ${
+                  isUnreachableActive ? 'font-semibold text-red-700' : ''
+                }`}
+              >
+                <span className="w-2 h-2 rounded-xs bg-red-500 inline-block" />
+                <span>Tidak Terjangkau {summary.unreachable}</span>
+              </button>
+              {summary.unknown > 0 && (
                 <button
                   type="button"
                   onClick={() => {
                     onCategoryFilterChange('all');
-                    onStatusFilterChange(isUpActive ? 'all' : 'up');
+                    onStatusFilterChange(statusFilter === 'unknown' ? 'all' : 'unknown');
                   }}
                   className={`inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer ${
-                    isUpActive ? 'font-semibold text-emerald-700' : ''
+                    statusFilter === 'unknown' ? 'font-semibold text-slate-800' : ''
                   }`}
                 >
-                  <span className="w-2 h-2 rounded-xs bg-emerald-500 inline-block" />
-                  <span>Probe Berhasil {summary.up}</span>
+                  <span className="w-2 h-2 rounded-xs bg-slate-300 inline-block" />
+                  <span>Belum Dicek {summary.unknown}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCategoryFilterChange('all');
-                    onStatusFilterChange(isWarningActive ? 'all' : 'warning');
-                  }}
-                  className={`inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer ${
-                    isWarningActive ? 'font-semibold text-amber-700' : ''
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-xs bg-amber-500 inline-block" />
-                  <span>Peringatan {summary.warning}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCategoryFilterChange('all');
-                    onStatusFilterChange(isDegradedActive ? 'all' : 'degraded');
-                  }}
-                  className={`inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer ${
-                    isDegradedActive ? 'font-semibold text-orange-700' : ''
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-xs bg-orange-500 inline-block" />
-                  <span>Terganggu {summary.degraded}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onCategoryFilterChange('all');
-                    onStatusFilterChange(isDownActive ? 'all' : 'down');
-                  }}
-                  className={`inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer ${
-                    isDownActive ? 'font-semibold text-red-700' : ''
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-xs bg-red-500 inline-block" />
-                  <span>Perangkat Mati {summary.down}</span>
-                </button>
-              </div>
+              )}
             </div>
           </div>
         </div>
 
-        {/* 3 Interactive Metric Tiles (7 cols) */}
+        {/* 3 Interactive Metric Tiles (7 cols): Terjangkau, Lambat, Tidak Terjangkau */}
         <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-4">
           <button
             type="button"
             onClick={() => {
               onCategoryFilterChange('all');
-              onStatusFilterChange(isUpActive ? 'all' : 'up');
+              onStatusFilterChange(isReachableActive ? 'all' : 'reachable');
             }}
             className={`text-left bg-white border rounded-xl p-5 flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
-              isUpActive
+              isReachableActive
                 ? 'border-emerald-300 ring-2 ring-emerald-600/10'
                 : 'border-slate-200/90 hover:border-slate-300'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-slate-500">Probe Berhasil</p>
+              <p className="text-xs font-semibold text-slate-500">Terjangkau</p>
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             </div>
             <div className="mt-3">
               <p className="text-2xl font-display font-extrabold text-emerald-700 tabular-nums">
-                {summary.up}
+                {summary.reachable}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {isUpActive ? 'Filter aktif · klik reset' : 'Probe IP/SNMP berhasil'}
+              <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
+                {summary.upVerified} terverifikasi · {summary.pingBlocked} ping diblokir
               </p>
             </div>
           </button>
@@ -438,36 +454,34 @@ export function DashboardView({
             type="button"
             onClick={() => {
               onCategoryFilterChange('all');
-              onStatusFilterChange(isDownActive ? 'all' : 'down');
+              onStatusFilterChange(isSlowActive ? 'all' : 'slow');
             }}
             className={`text-left bg-white border rounded-xl p-5 flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
-              isDownActive
-                ? 'border-red-300 ring-2 ring-red-600/10'
+              isSlowActive
+                ? 'border-amber-300 ring-2 ring-amber-600/10'
                 : 'border-slate-200/90 hover:border-slate-300'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-slate-500">Perangkat Mati</p>
-              <AlertOctagon
+              <p className="text-xs font-semibold text-slate-500">Lambat</p>
+              <Gauge
                 className={`w-4 h-4 shrink-0 ${
-                  summary.down > 0 ? 'text-red-600' : 'text-slate-300'
+                  summary.slow > 0 ? 'text-amber-600' : 'text-slate-300'
                 }`}
               />
             </div>
             <div className="mt-3">
               <p
                 className={`text-2xl font-display font-extrabold tabular-nums ${
-                  summary.down > 0 ? 'text-red-600' : 'text-slate-900'
+                  summary.slow > 0 ? 'text-amber-700' : 'text-slate-900'
                 }`}
               >
-                {summary.down}
+                {summary.slow}
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {isDownActive
+              <p className="mt-1 text-[11px] text-slate-500">
+                {isSlowActive
                   ? 'Filter aktif · klik reset'
-                  : summary.down > 0
-                    ? 'Klik untuk lihat perangkat mati'
-                    : 'Tidak ada perangkat mati'}
+                  : 'Latensi tinggi / packet loss'}
               </p>
             </div>
           </button>
@@ -475,59 +489,135 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => {
-              onStatusFilterChange('all');
-              onCategoryFilterChange(isUpsActive ? 'all' : 'ups');
+              onCategoryFilterChange('all');
+              onStatusFilterChange(isUnreachableActive ? 'all' : 'unreachable_all');
             }}
             className={`text-left bg-white border rounded-xl p-5 flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
-              isUpsActive
-                ? 'border-amber-300 ring-2 ring-amber-600/10'
+              isUnreachableActive
+                ? 'border-red-300 ring-2 ring-red-600/10'
                 : 'border-slate-200/90 hover:border-slate-300'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-slate-500">Baterai UPS</p>
-              <BatteryCharging className="w-4 h-4 text-amber-600 shrink-0" />
+              <p className="text-xs font-semibold text-slate-500">Tidak Terjangkau</p>
+              <AlertOctagon
+                className={`w-4 h-4 shrink-0 ${
+                  summary.unreachable > 0 ? 'text-red-600' : 'text-slate-300'
+                }`}
+              />
             </div>
             <div className="mt-3">
-              <div className="flex items-baseline gap-2">
-                <p className="text-2xl font-display font-extrabold text-slate-900 tabular-nums">
-                  {summary.avgUpsCharge !== null ? `${summary.avgUpsCharge}%` : '-'}
-                </p>
-                <span className="text-[11px] font-mono text-slate-500 tabular-nums">
-                  {summary.upsCount} unit
-                </span>
-              </div>
               <p
-                className={`mt-1 text-xs ${
-                  summary.upsLowCount > 0
-                    ? 'text-amber-700 font-semibold'
-                    : 'text-slate-500'
+                className={`text-2xl font-display font-extrabold tabular-nums ${
+                  summary.unreachable > 0 ? 'text-red-600' : 'text-slate-900'
                 }`}
               >
-                {isUpsActive
-                  ? 'Menampilkan UPS · klik reset'
-                  : summary.upsLowCount > 0
-                    ? `${summary.upsLowCount} UPS baterai rendah`
-                    : 'Daya cadangan aman'}
+                {summary.unreachable}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                {isUnreachableActive
+                  ? 'Filter aktif · klik reset'
+                  : summary.unreachable > 0
+                    ? 'Gagal 3 siklus berturut-turut'
+                    : 'Semua perangkat terjangkau'}
               </p>
             </div>
           </button>
         </div>
       </div>
 
+      {/* Ringkasan per Lokasi */}
+      {summary.locationSummary.length > 0 && (
+        <div className="bg-white border border-slate-200/90 rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-blue-700 shrink-0" />
+              <h2 className="text-xs font-display font-bold text-slate-900 uppercase tracking-wide">
+                Ringkasan per Lokasi
+              </h2>
+            </div>
+            {locationFilter && (
+              <button
+                type="button"
+                onClick={() => onLocationFilterChange('')}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:text-blue-900 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                <span>Tampilkan semua lokasi</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {summary.locationSummary.map((loc) => {
+              const active = locationFilter.toLowerCase() === loc.location.toLowerCase();
+              return (
+                <button
+                  key={loc.location}
+                  type="button"
+                  onClick={() =>
+                    onLocationFilterChange(active ? '' : loc.location)
+                  }
+                  className={`text-left rounded-lg border p-3.5 transition-all cursor-pointer ${
+                    loc.isLocationDown
+                      ? active
+                        ? 'border-red-400 bg-red-50/70 ring-2 ring-red-500/20'
+                        : 'border-red-200 bg-red-50/40 hover:border-red-300'
+                      : active
+                        ? 'border-blue-400 bg-blue-50/50 ring-2 ring-blue-600/15'
+                        : 'border-slate-200 hover:border-slate-300 bg-slate-50/40'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs font-semibold text-slate-900 truncate">
+                      {loc.location}
+                    </p>
+                    {loc.isLocationDown ? (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-red-700 bg-red-100 px-1.5 py-0.5 rounded shrink-0">
+                        <AlertTriangle className="w-2.5 h-2.5" />
+                        Lokasi terputus
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-mono text-slate-500 tabular-nums shrink-0">
+                        {loc.total} unit
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2.5 text-[11px] tabular-nums">
+                    <span className="text-emerald-700 font-medium">
+                      {loc.reachable} terjangkau
+                    </span>
+                    {loc.slow > 0 && (
+                      <span className="text-amber-700 font-medium">
+                        {loc.slow} lambat
+                      </span>
+                    )}
+                    {loc.unreachable > 0 && (
+                      <span className="text-red-700 font-semibold">
+                        {loc.unreachable} gagal
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Filter & Search Toolbar + Live Table */}
       <div
         ref={tableCardRef}
         className="bg-white border border-slate-200/90 rounded-xl overflow-hidden scroll-mt-20"
       >
-        <div className="p-4 border-b border-slate-200/90 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="p-4 border-b border-slate-200/90 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
             {[
               { id: 'all', label: `Semua (${summary.total})` },
-              { id: 'down', label: `Perangkat Mati (${summary.down})` },
-              { id: 'warning', label: `UPS Backup / Lemah (${summary.warning})` },
-              { id: 'degraded', label: `Internet Terganggu (${summary.degraded})` },
-              { id: 'up', label: `Probe Berhasil (${summary.up})` },
+              { id: 'unreachable_all', label: `Tidak Terjangkau (${summary.unreachable})` },
+              { id: 'slow', label: `Lambat (${summary.slow})` },
+              { id: 'reachable', label: `Terjangkau (${summary.reachable})` },
+              { id: 'unknown', label: `Belum Dicek (${summary.unknown})` },
             ].map((tab) => {
               const active = statusFilter === tab.id;
               return (
@@ -632,8 +722,8 @@ export function DashboardView({
             </h3>
             <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
               {summary.total === 0
-                ? 'Tambahkan IP perangkat Router, Switch, Access Point, atau Baterai UPS agar sistem mulai memantau setiap 60 detik.'
-                : 'Ubah kata kunci pencarian atau pilih filter status lain.'}
+                ? 'Tambahkan perangkat Router, Switch, Access Point, atau perangkat jaringan lainnya secara manual untuk mulai pemantauan setiap 60 detik.'
+                : 'Ubah kata kunci pencarian, lokasi, atau pilih filter status lain.'}
             </p>
             {summary.total === 0 && userRole === 'admin' ? (
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
@@ -651,7 +741,7 @@ export function DashboardView({
                   disabled={seeding}
                   className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 active:scale-[0.98] rounded-lg transition-all cursor-pointer"
                 >
-                  {seeding ? 'Menyiapkan Contoh...' : 'Isi 7 Perangkat Contoh (Lab)'}
+                  {seeding ? 'Menyiapkan Contoh...' : 'Isi Perangkat Contoh (Lab)'}
                 </button>
               </div>
             ) : (
@@ -668,8 +758,19 @@ export function DashboardView({
             )}
           </div>
         ) : (
-          <div className="overflow-x-auto smooth-scroll">
-            <table className="w-full text-left border-collapse">
+          <div className="overflow-hidden">
+            <table className="w-full table-fixed text-left border-collapse">
+              <colgroup>
+                <col className="w-[15%] 2xl:w-[10%]" />
+                <col className="w-[16%] 2xl:w-[12%]" />
+                <col className="hidden 2xl:table-column 2xl:w-[7%]" />
+                <col className="hidden 2xl:table-column 2xl:w-[7%]" />
+                <col className="w-[20%] 2xl:w-[15%]" />
+                <col className="w-[10%] 2xl:w-[7%]" />
+                <col className="w-[19%] 2xl:w-[15%]" />
+                <col className="hidden 2xl:table-column 2xl:w-[8%]" />
+                <col className="w-[20%] 2xl:w-[19%]" />
+              </colgroup>
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
                   <th className="py-3 px-4">
@@ -678,7 +779,7 @@ export function DashboardView({
                       onClick={() => toggleSort('name')}
                       className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
                     >
-                      <span>Perangkat & Lokasi</span>
+                      <span>Nama</span>
                       {renderSortIcon('name')}
                     </button>
                   </th>
@@ -688,11 +789,12 @@ export function DashboardView({
                       onClick={() => toggleSort('ip')}
                       className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
                     >
-                      <span>Alamat IP</span>
+                      <span>IP</span>
                       {renderSortIcon('ip')}
                     </button>
                   </th>
-                  <th className="py-3 px-4">Kategori</th>
+                  <th className="hidden 2xl:table-cell py-3 px-4">Lokasi</th>
+                  <th className="hidden 2xl:table-cell py-3 px-4">Kategori</th>
                   <th className="py-3 px-4">
                     <button
                       type="button"
@@ -709,247 +811,181 @@ export function DashboardView({
                       onClick={() => toggleSort('latency')}
                       className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
                     >
-                      <span>Latensi / Baterai UPS</span>
+                      <span>Latensi / Tegangan</span>
                       {renderSortIcon('latency')}
                     </button>
                   </th>
-                  <th className="py-3 px-4">SNMP & Cek Terakhir</th>
+                  <th className="py-3 px-4">Terakhir Dicek</th>
+                  <th className="hidden 2xl:table-cell py-3 px-4">Uptime</th>
                   <th className="py-3 px-4 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 text-xs">
-                {sortedDevices.map((device) => (
-                  <tr
-                    key={device.id}
-                    onClick={() => onInspectDevice(device)}
-                    className={`group hover:bg-blue-50/35 transition-colors duration-150 cursor-pointer ${
-                      device.lastStatus === 'down' ? 'bg-red-50/30' : ''
-                    }`}
-                  >
-                    <td className="py-3 px-4">
-                      <p className="font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
-                        {device.name}
-                      </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        {device.location || 'Lokasi belum diisi'}
-                        {device.probeMode === 'simulation'
-                          ? ' · Simulasi Lab'
-                          : device.monitorProfile === 'internet'
-                            ? ' · Internet / WAN'
-                            : device.monitorProfile === 'ip-only' ||
-                                device.probeMode === 'ip-only'
-                              ? ' · IP Only'
-                              : ' · SNMP + IP'}
-                      </p>
-                    </td>
-                    <td
-                      className="py-3 px-4 font-mono text-slate-800 tabular-nums whitespace-nowrap"
-                      onClick={(e) => e.stopPropagation()}
+                {sortedDevices.map((device) => {
+                  const isRouter = normalizeDeviceCategory(device.category) === 'router';
+                  const isUps = normalizeDeviceCategory(device.category) === 'ups';
+                  const displayAddress = isUps
+                    ? `${device.ipAddress}:${device.snmpPort}`
+                    : device.ipAddress;
+                  const isUnreachable =
+                    device.lastStatus === 'unreachable' ||
+                    device.lastStatus === 'location_down';
+                  return (
+                    <tr
+                      key={device.id}
+                      onClick={() => onInspectDevice(device)}
+                      className={`group hover:bg-blue-50/35 transition-colors duration-150 cursor-pointer ${
+                        isUnreachable ? 'bg-red-50/30' : ''
+                      }`}
                     >
-                      <div className="inline-flex items-center gap-1.5">
-                        <span>
-                          {device.ipAddress}
-                          {device.snmpPort !== 161 && (
-                            <span className="text-slate-500">:{device.snmpPort}</span>
-                          )}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyIp(device)}
-                          className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
-                          title="Salin alamat IP"
-                          aria-label={`Salin IP ${device.ipAddress}`}
-                        >
-                          {copiedId === device.id ? (
-                            <Check className="w-3 h-3 text-emerald-600" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                        </button>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
-                      {getDeviceCategoryDisplay(device)}
-                    </td>
-                    <td className="py-3 px-4">
-                      <DeviceStatusIndicator
-                        status={device.lastStatus}
-                        upsOutputSource={device.upsOutputSource}
-                        upsBatteryCharge={device.upsBatteryCharge}
-                        upsBatteryThreshold={device.upsBatteryThreshold}
-                      />
-                      {device.probeMode === 'simulation' && (
-                        <div
-                          className="mt-1"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <select
-                            aria-label={`Simulasi kondisi ${device.name}`}
-                            value={device.simState}
-                            onChange={(e) =>
-                              onSimStateChange(device, e.target.value as SimState)
-                            }
-                            className="text-[11px] px-1.5 py-0.5 border border-slate-200 rounded bg-white text-slate-600 cursor-pointer"
+                      <td className="py-3 px-4 overflow-hidden">
+                        <p className="font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
+                          {device.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          {device.probeMode === 'simulation'
+                            ? 'Simulasi Lab'
+                            : isRouter
+                              ? device.monitorProfile === 'internet'
+                                ? 'Internet / WAN'
+                                : 'SNMP + IP'
+                              : isUps
+                                ? 'SNMP UPS + ICMP'
+                                : 'IP Only'}
+                        </p>
+                      </td>
+                      <td
+                        className="py-3 px-4 font-mono text-slate-800 tabular-nums whitespace-nowrap overflow-hidden"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1.5">
+                          <span>{displayAddress}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyIp(device)}
+                            className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
+                            title="Salin alamat IP"
+                            aria-label={`Salin alamat ${displayAddress}`}
                           >
-                            <option value="normal">Simulasi: Normal</option>
-                            <option value="down">Simulasi: Perangkat Mati</option>
-                            {device.category === 'ups' && (
-                              <option value="low_battery">
-                                Simulasi: Baterai Lemah
-                              </option>
+                            {copiedId === device.id ? (
+                              <Check className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
                             )}
-                          </select>
+                          </button>
                         </div>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 tabular-nums">
-                      {device.category === 'ups' ? (
-                        (() => {
-                          const isBackup = device.upsOutputSource === 'Baterai';
-                          const isLow =
-                            device.upsBatteryCharge !== null &&
-                            device.upsBatteryCharge <= device.upsBatteryThreshold;
-                          const chargeColor = isLow
-                            ? 'text-red-700'
-                            : isBackup
-                              ? 'text-amber-700'
-                              : device.upsBatteryCharge !== null
-                                ? 'text-emerald-700'
-                                : 'text-slate-500';
-                          const barColor = isLow
-                            ? 'bg-red-500'
-                            : isBackup
-                              ? 'bg-amber-500'
-                              : 'bg-emerald-500';
-                          const sourceColor = isBackup
-                            ? 'text-amber-700 font-semibold'
-                            : device.upsOutputSource === 'Normal (PLN)'
-                              ? 'text-emerald-700 font-medium'
-                              : 'text-slate-500';
-
-                          return (
-                            <div className="space-y-1 min-w-[140px]">
-                              <div className="flex items-center gap-1.5 font-mono font-semibold">
-                                <BatteryCharging
-                                  className={`w-3.5 h-3.5 shrink-0 ${
-                                    isLow
-                                      ? 'text-red-600'
-                                      : isBackup
-                                        ? 'text-amber-600'
-                                        : 'text-emerald-600'
-                                  }`}
-                                />
-                                <span className={chargeColor}>
-                                  {device.upsBatteryCharge !== null
-                                    ? `${device.upsBatteryCharge}%`
-                                    : '-'}
-                                </span>
-                                <span className={`font-sans text-[11px] ${sourceColor}`}>
-                                  ·{' '}
-                                  {isBackup
-                                    ? 'Backup Baterai'
-                                    : device.upsOutputSource ?? 'Belum terbaca'}
-                                </span>
-                              </div>
-                              {device.upsBatteryCharge !== null && (
-                                <div className="w-28 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                                  <div
-                                    className={`h-full rounded-full transition-all duration-300 ${barColor}`}
-                                    style={{
-                                      width: `${Math.min(100, Math.max(3, device.upsBatteryCharge))}%`,
-                                    }}
-                                  />
-                                </div>
-                              )}
-                              <p className="text-[11px] text-slate-500 font-mono">
-                                {device.upsBatteryVoltage ?? '-'} ·{' '}
-                                {device.upsBatteryMinutes !== null
-                                  ? `${device.upsBatteryMinutes} mnt`
-                                  : device.lastLatencyMs !== null
-                                    ? `${device.lastLatencyMs} ms`
-                                    : '-'}
-                              </p>
+                      </td>
+                      <td className="hidden 2xl:table-cell py-3 px-4 text-slate-700 whitespace-nowrap">
+                        {device.location || '-'}
+                      </td>
+                      <td className="hidden 2xl:table-cell py-3 px-4 text-slate-700 whitespace-nowrap">
+                        {getDeviceCategoryDisplay(device)}
+                      </td>
+                      <td className="py-3 px-4 overflow-hidden">
+                        <div className="flex flex-col items-start gap-1">
+                          <DeviceStatusIndicator
+                            status={device.lastStatus}
+                            upsSnmpStatus={isUps ? device.snmpStatus : undefined}
+                          />
+                          {(isRouter || isUps) && (
+                            <RouterSnmpBadge status={device.snmpStatus} />
+                          )}
+                          {isUps && (
+                            <span className="text-[10px] text-slate-600">
+                              {device.upsTelemetryMissing?.includes('upsOutputSource')
+                                ? '-'
+                                : device.upsOutputSource ?? '-'}
+                            </span>
+                          )}
+                          {isUps && device.snmpStatus !== 'ok' && device.snmpError && (
+                            <span className="text-[10px] text-amber-700 truncate max-w-full">
+                              {device.snmpError}
+                            </span>
+                          )}
+                          {device.probeMode === 'simulation' && (
+                            <div onClick={(e) => e.stopPropagation()}>
+                              <select
+                                aria-label={`Simulasi kondisi ${device.name}`}
+                                value={device.simState}
+                                onChange={(e) =>
+                                  onSimStateChange(device, e.target.value as SimState)
+                                }
+                                className="text-[11px] px-1.5 py-0.5 border border-slate-200 rounded bg-white text-slate-600 cursor-pointer"
+                              >
+                                <option value="normal">Simulasi: Normal</option>
+                                <option value="slow">Simulasi: Lambat</option>
+                                <option value="ping_blocked">
+                                  Simulasi: Ping Diblokir
+                                </option>
+                                <option value="down">
+                                  Simulasi: Tidak Terjangkau
+                                </option>
+                              </select>
                             </div>
-                          );
-                        })()
-                      ) : (
-                        <span className="font-mono text-slate-700">
-                          {device.lastLatencyMs !== null
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-700 tabular-nums whitespace-nowrap overflow-hidden">
+                        {isUps
+                          ? device.upsTelemetryMissing?.includes('upsBatteryVoltage')
+                            ? '-'
+                            : device.upsBatteryVoltage ?? '-'
+                          : device.lastLatencyMs !== null
                             ? `${device.lastLatencyMs} ms`
                             : '-'}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      {(() => {
-                        const snmpInfo = getSnmpDisplayInfo(device);
-                        return (
-                          <>
-                            <p
-                              className={`font-mono text-[11px] truncate max-w-[190px] ${
-                                snmpInfo.tone === 'warn'
-                                  ? 'text-amber-700 font-medium'
-                                  : snmpInfo.tone === 'ok'
-                                    ? 'text-slate-700 font-medium'
-                                    : 'text-slate-400'
+                      </td>
+                      <td className="py-3 px-4 text-[11px] text-slate-500 tabular-nums whitespace-nowrap overflow-hidden">
+                        {formatDateTime(device.lastCheckedAt)}
+                      </td>
+                      <td className="hidden 2xl:table-cell py-3 px-4 text-[11px] text-slate-700 whitespace-nowrap">
+                        {isRouter || isUps
+                          ? isUps && device.upsTelemetryMissing?.includes('sysUpTime')
+                            ? '-'
+                            : device.sysUptime || '-'
+                          : '-'}
+                      </td>
+                      <td
+                        className="py-3 px-4 text-right whitespace-nowrap overflow-hidden"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleProbe(device)}
+                            disabled={probingId === device.id}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
+                            title="Periksa status IP sekarang"
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 ${
+                                probingId === device.id ? 'animate-spin' : ''
                               }`}
-                              title={device.lastError ?? snmpInfo.label}
-                            >
-                              {snmpInfo.label}
-                            </p>
-                            {snmpInfo.sublabel && (
-                              <p className="text-[10px] text-amber-700 mt-0.5">
-                                {snmpInfo.sublabel}
-                              </p>
-                            )}
-                            <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
-                              {formatDateTime(device.lastCheckedAt)}
-                            </p>
-                          </>
-                        );
-                      })()}
-                    </td>
-                    <td
-                      className="py-3 px-4 text-right whitespace-nowrap"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleProbe(device)}
-                          disabled={probingId === device.id}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
-                          title="Periksa status IP sekarang"
-                        >
-                          <RefreshCw
-                            className={`w-3 h-3 ${
-                              probingId === device.id ? 'animate-spin' : ''
-                            }`}
-                          />
-                          <span>Cek</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onInspectDevice(device)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
-                          title="Lihat detail SNMP"
-                        >
-                          <Cpu className="w-3 h-3" />
-                          <span>SNMP</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onCreateTicketFromDevice(device)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 active:scale-[0.97] transition-all cursor-pointer"
-                          title="Buat tiket gangguan"
-                        >
-                          <TicketPlus className="w-3 h-3" />
-                          <span>Tiket</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                            />
+                            <span>Cek</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onInspectDevice(device)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
+                            title="Lihat detail probe, riwayat status, dan uptime router"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Detail</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onCreateTicketFromDevice(device)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 active:scale-[0.97] transition-all cursor-pointer"
+                            title="Buat tiket gangguan"
+                          >
+                            <TicketPlus className="w-3 h-3" />
+                            <span>Tiket</span>
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

@@ -6,7 +6,7 @@ import {
   BatteryCharging,
   Check,
   Copy,
-  Cpu,
+  Eye,
   Network,
   Pencil,
   Plus,
@@ -15,7 +15,6 @@ import {
   Router,
   Search,
   Trash2,
-  Upload,
   Wifi,
   X,
 } from 'lucide-react';
@@ -23,7 +22,7 @@ import {
   CATEGORY_LABELS,
   formatDateTime,
   getDeviceCategoryDisplay,
-  getSnmpDisplayInfo,
+  normalizeDeviceCategory,
   SWITCH_TYPE_LABELS,
   type Device,
   type DeviceCategory,
@@ -31,7 +30,7 @@ import {
   type SwitchType,
   type UserRole,
 } from '../types/monitoring';
-import { DeviceStatusIndicator } from './StatusIndicator';
+import { DeviceStatusIndicator, RouterSnmpBadge } from './StatusIndicator';
 
 const CATEGORY_ICONS: Record<DeviceCategory, typeof Router> = {
   router: Router,
@@ -40,7 +39,7 @@ const CATEGORY_ICONS: Record<DeviceCategory, typeof Router> = {
   ups: BatteryCharging,
 };
 
-type DeviceSortKey = 'name' | 'ip' | 'status';
+type DeviceSortKey = 'name' | 'ip' | 'status' | 'latency';
 
 function ipToNumber(ip: string): number {
   const parts = ip.split('.').map((n) => Number.parseInt(n, 10));
@@ -49,10 +48,13 @@ function ipToNumber(ip: string): number {
 }
 
 const STATUS_RANK: Record<string, number> = {
-  down: 0,
-  warning: 1,
-  unknown: 2,
-  up: 3,
+  location_down: 0,
+  unreachable: 1,
+  slow: 2,
+  ping_blocked: 3,
+  up_unverified: 4,
+  unknown: 5,
+  up_verified: 6,
 };
 
 interface DevicesViewProps {
@@ -66,7 +68,6 @@ interface DevicesViewProps {
   switchTypeFilter: string;
   onSwitchTypeFilterChange: (val: string) => void;
   onOpenAddModal: () => void;
-  onOpenBulkModal: () => void;
   onEditDevice: (device: Device) => void;
   onDeleteDevice: (device: Device) => Promise<void>;
   onProbeSingle: (device: Device) => Promise<void>;
@@ -86,7 +87,6 @@ export function DevicesView({
   switchTypeFilter,
   onSwitchTypeFilterChange,
   onOpenAddModal,
-  onOpenBulkModal,
   onEditDevice,
   onDeleteDevice,
   onProbeSingle,
@@ -118,6 +118,10 @@ export function DevicesView({
         cmp = ipToNumber(a.ipAddress) - ipToNumber(b.ipAddress);
       } else if (sortKey === 'status') {
         cmp = (STATUS_RANK[a.lastStatus] ?? 9) - (STATUS_RANK[b.lastStatus] ?? 9);
+      } else if (sortKey === 'latency') {
+        const la = a.lastLatencyMs ?? Number.MAX_SAFE_INTEGER;
+        const lb = b.lastLatencyMs ?? Number.MAX_SAFE_INTEGER;
+        cmp = la - lb;
       }
       return sortDir === 'asc' ? cmp : -cmp;
     });
@@ -148,13 +152,13 @@ export function DevicesView({
 
   const handleCopyIp = async (device: Device) => {
     const target =
-      device.snmpPort !== 161
+      normalizeDeviceCategory(device.category) === 'ups'
         ? `${device.ipAddress}:${device.snmpPort}`
         : device.ipAddress;
     try {
       await navigator.clipboard.writeText(target);
       setCopiedId(device.id);
-      onNotify?.(`IP ${target} disalin ke clipboard.`, 'info');
+      onNotify?.(`Alamat ${target} disalin ke clipboard.`, 'info');
       setTimeout(() => {
         setCopiedId((prev) => (prev === device.id ? null : prev));
       }, 1500);
@@ -197,10 +201,10 @@ export function DevicesView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-display font-extrabold text-slate-900 tracking-tight">
-            Inventaris Perangkat IP & SNMP
+            Daftar Perangkat Jaringan
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Kelola perangkat Router, Switch, Access Point, dan Baterai UPS yang dipantau otomatis setiap 60 detik.
+            Perangkat diinput manual (tanpa scan rentang IP) dan dipantau otomatis setiap 60 detik. SNMP aktif pada Router dan UPS.
           </p>
         </div>
 
@@ -216,26 +220,18 @@ export function DevicesView({
             </button>
             <button
               type="button"
-              onClick={onOpenBulkModal}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200/90 shadow-xs rounded-lg hover:bg-slate-50 hover:border-slate-300 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Impor IP Massal</span>
-            </button>
-            <button
-              type="button"
               onClick={onOpenAddModal}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 shadow-xs active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Perangkat IP</span>
+              <span>Tambah Perangkat</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Category summary filter cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {/* Category filter cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {(Object.keys(CATEGORY_LABELS) as DeviceCategory[]).map((cat) => {
           const active = categoryFilter === cat;
           const Icon = CATEGORY_ICONS[cat];
@@ -270,11 +266,7 @@ export function DevicesView({
                 {CATEGORY_LABELS[cat]}
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                {active
-                  ? 'Klik lagi untuk tampilkan semua'
-                  : cat === 'switch'
-                    ? 'Akses, Distribusi & Core'
-                    : 'Saring kategori'}
+                {cat === 'router' ? 'ICMP, TCP & SNMP' : 'ICMP + TCP (80/443)'}
               </p>
             </button>
           );
@@ -291,7 +283,7 @@ export function DevicesView({
                 type="text"
                 value={search}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Cari nama perangkat atau IP..."
+                placeholder="Cari nama, IP, atau lokasi..."
                 className="pl-8 pr-7 py-1.5 text-xs border border-slate-300 rounded-lg w-64 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-shadow"
               />
               {search && (
@@ -375,7 +367,7 @@ export function DevicesView({
                       onClick={() => toggleSort('name')}
                       className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer transition-colors"
                     >
-                      <span>Nama & Lokasi</span>
+                      <span>Nama</span>
                       {renderSortIcon('name')}
                     </button>
                   </th>
@@ -385,11 +377,12 @@ export function DevicesView({
                       onClick={() => toggleSort('ip')}
                       className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer transition-colors"
                     >
-                      <span>Alamat IP</span>
+                      <span>IP</span>
                       {renderSortIcon('ip')}
                     </button>
                   </th>
-                  <th className="py-3 px-4">Tipe & SNMP</th>
+                  <th className="py-3 px-4">Lokasi</th>
+                  <th className="py-3 px-4">Kategori</th>
                   <th className="py-3 px-4">
                     <button
                       type="button"
@@ -400,194 +393,195 @@ export function DevicesView({
                       {renderSortIcon('status')}
                     </button>
                   </th>
-                  <th className="py-3 px-4">Info SNMP / UPS</th>
+                  <th className="py-3 px-4">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('latency')}
+                      className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer transition-colors"
+                    >
+                      <span>Latensi / Tegangan</span>
+                      {renderSortIcon('latency')}
+                    </button>
+                  </th>
+                  <th className="py-3 px-4">Terakhir Dicek</th>
+                  <th className="py-3 px-4">Uptime</th>
                   <th className="py-3 px-4 text-right">Kelola</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 text-xs">
-                {devices.map((device) => (
-                  <tr
-                    key={device.id}
-                    onClick={() => onInspectDevice(device)}
-                    className="group hover:bg-blue-50/35 transition-colors duration-150 cursor-pointer"
-                  >
-                    <td className="py-3 px-4">
-                      <p className="font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
-                        {device.name}
-                      </p>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        {device.location || '-'} ·{' '}
-                        {device.probeMode === 'simulation'
-                          ? 'Simulasi Lab'
-                          : device.monitorProfile === 'internet'
-                            ? 'Internet / WAN'
-                            : device.monitorProfile === 'ip-only' ||
-                                device.probeMode === 'ip-only'
-                              ? 'IP Only'
-                              : 'SNMP + IP'}
-                      </p>
-                    </td>
-                    <td
-                      className="py-3 px-4 font-mono text-slate-800 tabular-nums whitespace-nowrap"
-                      onClick={(e) => e.stopPropagation()}
+                {devices.map((device) => {
+                  const isRouter = normalizeDeviceCategory(device.category) === 'router';
+                  const isUps = normalizeDeviceCategory(device.category) === 'ups';
+                  const displayAddress = isUps
+                    ? `${device.ipAddress}:${device.snmpPort}`
+                    : device.ipAddress;
+                  return (
+                    <tr
+                      key={device.id}
+                      onClick={() => onInspectDevice(device)}
+                      className="group hover:bg-blue-50/35 transition-colors duration-150 cursor-pointer"
                     >
-                      <div className="inline-flex items-center gap-1.5">
-                        <span>
-                          {device.ipAddress}
-                          {device.snmpPort !== 161 && (
-                            <span className="text-slate-500">:{device.snmpPort}</span>
-                          )}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyIp(device)}
-                          className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
-                          title="Salin alamat IP"
-                          aria-label={`Salin IP ${device.ipAddress}`}
-                        >
-                          {copiedId === device.id ? (
-                            <Check className="w-3 h-3 text-emerald-600" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                        </button>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4">
-                      <p className="text-slate-800 font-medium">
+                      <td className="py-3 px-4">
+                        <p className="font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
+                          {device.name}
+                        </p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          {device.probeMode === 'simulation'
+                            ? 'Simulasi Lab'
+                            : isRouter
+                              ? device.monitorProfile === 'internet'
+                                ? 'Internet / WAN'
+                                : 'SNMP + IP'
+                              : isUps
+                                ? 'SNMP UPS + ICMP'
+                                : 'IP Only'}
+                        </p>
+                      </td>
+                      <td
+                        className="py-3 px-4 font-mono text-slate-800 tabular-nums whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1.5">
+                          <span>{displayAddress}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyIp(device)}
+                            className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
+                            title="Salin alamat IP"
+                            aria-label={`Salin alamat ${displayAddress}`}
+                          >
+                            {copiedId === device.id ? (
+                              <Check className="w-3 h-3 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-slate-700">
+                        {device.location || '-'}
+                      </td>
+                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
                         {getDeviceCategoryDisplay(device)}
-                      </p>
-                      <p className="text-[11px] font-mono text-slate-500 mt-0.5">
-                        {device.monitorProfile === 'ip-only' ||
-                        device.probeMode === 'ip-only'
-                          ? 'SNMP dinonaktifkan'
-                          : `v${device.snmpVersion} · ${device.snmpCommunity} · Port ${device.snmpPort}`}
-                      </p>
-                    </td>
-                    <td className="py-3 px-4">
-                      <DeviceStatusIndicator
-                        status={device.lastStatus}
-                        upsOutputSource={device.upsOutputSource}
-                        upsBatteryCharge={device.upsBatteryCharge}
-                        upsBatteryThreshold={device.upsBatteryThreshold}
-                      />
-                      <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="flex flex-col items-start gap-1">
+                          <DeviceStatusIndicator
+                            status={device.lastStatus}
+                            upsSnmpStatus={isUps ? device.snmpStatus : undefined}
+                          />
+                          {((isRouter && device.monitorProfile === 'snmp') || isUps) && (
+                            <>
+                              <RouterSnmpBadge status={device.snmpStatus} />
+                              <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                                v{device.snmpVersion} · Port {device.snmpPort}
+                              </span>
+                            </>
+                          )}
+                          {isUps && (
+                            <span className="text-[10px] text-slate-600">
+                              {device.upsTelemetryMissing?.includes('upsOutputSource')
+                                ? '-'
+                                : device.upsOutputSource ?? '-'}
+                            </span>
+                          )}
+                          {isUps && device.snmpStatus !== 'ok' && device.snmpError && (
+                            <span className="text-[10px] text-amber-700 max-w-40">
+                              {device.snmpError}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                        {isUps
+                          ? device.upsTelemetryMissing?.includes('upsBatteryVoltage')
+                            ? '-'
+                            : device.upsBatteryVoltage ?? '-'
+                          : device.lastLatencyMs !== null
+                            ? `${device.lastLatencyMs} ms`
+                            : '-'}
+                      </td>
+                      <td className="py-3 px-4 text-slate-500 tabular-nums whitespace-nowrap">
                         {formatDateTime(device.lastCheckedAt)}
-                      </p>
-                    </td>
-                    <td className="py-3 px-4">
-                      {device.category === 'ups' ? (
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-1.5 font-mono text-slate-800 tabular-nums">
-                            <BatteryCharging
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                        {isRouter || isUps
+                          ? isUps && device.upsTelemetryMissing?.includes('sysUpTime')
+                            ? '-'
+                            : device.sysUptime ?? '-'
+                          : '-'}
+                      </td>
+                      <td
+                        className="py-3 px-4 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleProbe(device)}
+                            disabled={probingId === device.id}
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 active:scale-[0.95] transition-all cursor-pointer"
+                            title="Cek IP sekarang"
+                          >
+                            <RefreshCw
                               className={`w-3.5 h-3.5 ${
-                                device.upsOutputSource === 'Baterai'
-                                  ? 'text-amber-600'
-                                  : 'text-emerald-600'
+                                probingId === device.id ? 'animate-spin' : ''
                               }`}
                             />
-                            <span className="font-semibold">
-                              {device.upsBatteryCharge !== null
-                                ? `${device.upsBatteryCharge}%`
-                                : '-'}
-                            </span>
-                            <span className="text-slate-400">·</span>
-                            <span
-                              className={`font-sans text-[11px] ${
-                                device.upsOutputSource === 'Baterai'
-                                  ? 'text-amber-700 font-semibold'
-                                  : 'text-slate-600'
-                              }`}
-                            >
-                              {device.upsOutputSource ?? 'Belum terbaca'}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-500 font-mono truncate max-w-[200px]">
-                            {getSnmpDisplayInfo(device).label} ·{' '}
-                            {device.upsBatteryVoltage ?? '-'}
-                          </p>
-                        </div>
-                      ) : (
-                        <div className="text-[11px] text-slate-600">
-                          <p className="font-mono truncate max-w-[200px]">
-                            {getSnmpDisplayInfo(device).label}
-                          </p>
-                          <p className="text-slate-400 tabular-nums">
-                            Uptime: {device.sysUptime ?? '-'}
-                          </p>
-                        </div>
-                      )}
-                    </td>
-                    <td
-                      className="py-3 px-4 text-right whitespace-nowrap"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleProbe(device)}
-                          disabled={probingId === device.id}
-                          className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 active:scale-[0.95] transition-all cursor-pointer"
-                          title="Cek IP sekarang"
-                        >
-                          <RefreshCw
-                            className={`w-3.5 h-3.5 ${
-                              probingId === device.id ? 'animate-spin' : ''
-                            }`}
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onInspectDevice(device)}
-                          className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 active:scale-[0.95] transition-all cursor-pointer"
-                          title="Inspeksi OID SNMP"
-                        >
-                          <Cpu className="w-3.5 h-3.5" />
-                        </button>
-                        {userRole === 'admin' && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => onEditDevice(device)}
-                              className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 active:scale-[0.95] transition-all cursor-pointer"
-                              title="Edit perangkat"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            {confirmDeleteId === device.id ? (
-                              <div className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleDelete(device)}
-                                  disabled={deletingId === device.id}
-                                  className="px-2 py-1 text-[11px] font-semibold bg-red-600 text-white rounded-md hover:bg-red-700 cursor-pointer"
-                                >
-                                  {deletingId === device.id ? '...' : 'Hapus'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(null)}
-                                  className="px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-600 rounded-md hover:bg-slate-50 cursor-pointer"
-                                >
-                                  Batal
-                                </button>
-                              </div>
-                            ) : (
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onInspectDevice(device)}
+                            className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 active:scale-[0.95] transition-all cursor-pointer"
+                            title="Lihat detail probe & riwayat"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          {userRole === 'admin' && (
+                            <>
                               <button
                                 type="button"
-                                onClick={() => setConfirmDeleteId(device.id)}
-                                className="p-1.5 rounded-md border border-slate-200 text-red-600 hover:bg-red-50 active:scale-[0.95] transition-all cursor-pointer"
-                                title="Hapus perangkat"
+                                onClick={() => onEditDevice(device)}
+                                className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 active:scale-[0.95] transition-all cursor-pointer"
+                                title="Edit perangkat"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Pencil className="w-3.5 h-3.5" />
                               </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                              {confirmDeleteId === device.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDelete(device)}
+                                    disabled={deletingId === device.id}
+                                    className="px-2 py-1 text-[11px] font-semibold bg-red-600 text-white rounded-md hover:bg-red-700 cursor-pointer"
+                                  >
+                                    {deletingId === device.id ? '...' : 'Hapus'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-600 rounded-md hover:bg-slate-50 cursor-pointer"
+                                  >
+                                    Batal
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(device.id)}
+                                  className="p-1.5 rounded-md border border-slate-200 text-red-600 hover:bg-red-50 active:scale-[0.95] transition-all cursor-pointer"
+                                  title="Hapus perangkat"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

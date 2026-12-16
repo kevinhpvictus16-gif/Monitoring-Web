@@ -1,34 +1,70 @@
 # NetGov Monitor
 
-Aplikasi pemantauan perangkat jaringan (Router, Switch, Access Point, dan Baterai UPS) berbasis **Ping & SNMP** secara otomatis setiap 60 detik, lengkap dengan notifikasi Telegram dan sistem tiket gangguan (*Cause*, *Tabel Action*, serta lampiran foto dokumentasi).
+Aplikasi pemantauan perangkat jaringan instansi (Router, Switch, Access Point, dan UPS) setiap **60 detik**, dilengkapi notifikasi Telegram otomatis dan sistem tiket gangguan (*Cause*, *Tabel Action*, serta lampiran dokumentasi).
 
-## Fitur Utama
+## Aturan Pemantauan & Keamanan
 
-- **Monitoring Otomatis 60 Detik**: Memindai status Online/Offline, latensi respons (ms), serta pembacaan SNMP (MIB-2 & telemetri baterai UPS).
-- **Kategori Perangkat Terstruktur**: Router, Switch (*Switch Akses*, *Switch Distribusi*, *Core Switch*), Access Point, dan Baterai UPS, termasuk impor massal hingga 500 IP.
-- **Inspeksi OID SNMP**: Pengujian IP langsung, pemindaian OID perangkat, serta riwayat perubahan status.
-- **Sistem Tiketing & Tabel Action**: Pencatatan nomor tiket otomatis (`TKT-YYYY-XXXX`), *Cause* (akar penyebab), riwayat tindakan teknisi, dan unggah foto/PDF dokumentasi.
-- **Notifikasi Telegram & Multi-Peran**: Pengiriman peringatan saat perangkat offline/pulih atau baterai UPS rendah, dengan manajemen akun **Admin** dan **User (Teknisi)**.
+- **Router**: Probe **ICMP** (4 paket, timeout 2 detik), **TCP** (port `80`/`443`), dan **SNMP** (atau profil **Internet / WAN**). Data SNMP yang dipantau hanya `sysUpTime` (`1.3.6.1.2.1.1.3.0`) setiap 60 detik (timeout 3 detik, retry 1x) dan `sysName` (`1.3.6.1.2.1.1.5.0`) secara internal untuk verifikasi identitas.
+- **Switch & Access Point**: Hanya probe **ICMP** dan **TCP** port `80`/`443`.
+- **UPS**: Probe **SNMP** untuk `sysName`, `sysUpTime`, tegangan, sumber daya, dan estimasi backup, ditambah **ICMP** satu kali per IP bersama. Tidak menjalankan TCP atau mengambil kapasitas baterai. Notifikasi Telegram hanya dikirim saat sumber daya berubah antara PLN dan baterai; notifikasi kembali ke PLN memuat durasi baterai.
+- **Status Keterjangkauan**:
+  - `Belum dicek`, `Terjangkau (terverifikasi)`, `Terjangkau (belum terverifikasi)`, `Terjangkau, ping diblokir`, `Lambat` (latensi di atas ambang default 100 ms atau ada *packet loss*), `Tidak terjangkau` (semua probe gagal **3 siklus berturut-turut**), dan `Lokasi terputus` (>= 2 atau seluruh perangkat di lokasi yang sama gagal bersamaan).
+  - **Monitor terputus**: Jika 1–2 IP referensi gagal dijangkau bersamaan, perubahan status dan notifikasi Telegram ditahan agar tidak terjadi *false alert*.
+- **Keamanan**: Wajib login dan validasi IPv4 ketat tanpa eksekusi shell dari input pengguna. Community SNMP dan Chat ID Telegram tersimpan terenkripsi di database, token bot berada di `.env`, dan nilai rahasia tidak dikembalikan ke frontend atau log.
+
+---
 
 ## Struktur Proyek
 
 ```text
-├── index.html              # Entry HTML & Google Fonts
-├── server.ts               # Express API server, auth, & Vite dev middleware (port 3000)
+├── server.ts               # Server API Express, autentikasi, migrasi startup, & Vite (port 3000)
 ├── src/
 │   ├── App.tsx             # Shell utama aplikasi & navigasi sidebar
-│   ├── index.css           # Konfigurasi Tailwind CSS & token tipografi
-│   ├── main.tsx            # Entry point React
-│   ├── components/         # Komponen UI (Dashboard, Devices, Modals, Tickets, Settings, Login)
+│   ├── components/         # Dashboard, Daftar Perangkat, Detail & Form Perangkat, Tiket, Pengaturan
 │   ├── db/                 # Skema Drizzle PostgreSQL & fallback in-memory database
-│   ├── lib/                # Helper fetch API & sesi autentikasi
-│   ├── middleware/         # Middleware autentikasi JWT/session & kontrol peran
-│   ├── services/           # Engine pemindaian IP, SNMP, NUT UPS, & scheduler 60 detik
-│   └── types/              # Definisi tipe TypeScript & formatter domain
-└── .env.example            # Contoh variabel lingkungan server
+│   ├── lib/                # Helper enkripsi AES-256-GCM, fetch API, & sesi login
+│   ├── middleware/         # Middleware autentikasi sesi & kontrol peran (Admin / Teknisi)
+│   ├── services/           # Engine probe ICMP/TCP/SNMP, deteksi lokasi/monitor, & scheduler 60 detik
+│   └── types/              # Tipe TypeScript, label status, & formatter durasi
+└── .env.example            # Template variabel lingkungan
 ```
 
-## Menjalankan Secara Lokal
+---
+
+## Cara Mengisi `.env`
+
+Salin `.env.example` menjadi `.env`:
+
+```bash
+cp .env.example .env
+```
+
+Isi variabel berikut sesuai lingkungan server Anda:
+
+```env
+# Wajib untuk produksi: gunakan string acak minimal 32 karakter
+SESSION_SECRET=ganti_dengan_secret_acak_minimal_32_karakter
+ENCRYPTION_KEY=ganti_dengan_kunci_enkripsi_minimal_32_karakter
+
+# Notifikasi Telegram (dari @BotFather dan ID grup/chat tujuan)
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+
+# 1-2 IP referensi untuk mendeteksi "Monitor terputus" (pisahkan koma)
+MONITOR_REF_IPS=192.168.1.1,1.1.1.1
+
+# Database PostgreSQL (opsional: jika kosong, sistem otomatis memakai memori lokal)
+SQL_HOST=localhost
+SQL_USER=netgov
+SQL_PASSWORD=password_kuat
+SQL_DB_NAME=netgov_monitor
+```
+
+> Catatan: `TELEGRAM_CHAT_ID` dan `MONITOR_REF_IPS` juga dapat diatur oleh Admin melalui menu **Telegram & Pengguna** di UI (tersimpan terenkripsi di database). Nilai `TELEGRAM_CHAT_ID` di `.env` diprioritaskan jika diisi.
+
+---
+
+## Cara Menjalankan (Mode Pengembangan)
 
 **Prasyarat:** Node.js 20+
 
@@ -36,24 +72,37 @@ Aplikasi pemantauan perangkat jaringan (Router, Switch, Access Point, dan Batera
    ```bash
    npm install
    ```
-
-2. *(Opsional)* Salin `.env.example` menjadi `.env` jika ingin menghubungkan PostgreSQL dan Bot Telegram. Jika tidak diatur, aplikasi otomatis berjalan menggunakan penyimpanan sementara di memori:
-   ```env
-   TELEGRAM_BOT_TOKEN=
-   SESSION_SECRET=
-   SQL_HOST=
-   SQL_USER=
-   SQL_PASSWORD=
-   SQL_DB_NAME=
+2. Jika menggunakan PostgreSQL, siapkan database lalu dorong skema:
+   ```bash
+   npx drizzle-kit push
    ```
-
-3. Jalankan mode pengembangan (port `3000`):
+3. Jalankan server pengembangan di port `3000`:
    ```bash
    npm run dev
    ```
+4. Buka browser ke `http://localhost:3000`, lalu buat akun **Admin** pertama pada halaman aktivasi awal.
 
-4. Untuk build produksi:
+---
+
+## Cara Memasang di Server LAN Kantor (Produksi)
+
+Untuk memantau IP internal secara langsung, jalankan aplikasi di server Linux yang terhubung ke jaringan LAN/VPN kantor. Router, Switch, dan Access Point menggunakan ICMP/TCP; UPS menggunakan ICMP/SNMP (UDP 161):
+
+1. **Instalasi & Build**:
    ```bash
+   npm ci
    npm run build
+   ```
+2. **Pastikan Utilitas `ping` Tersedia**:
+   Aplikasi menjalankan `/bin/ping` atau `ping` tanpa shell (`execFile`) dengan 4 paket. Di sebagian container Linux minimal, pastikan `iputils-ping` terpasang.
+3. **Jalankan Server Produksi** (port `3000`):
+   ```bash
    npm start
    ```
+4. **Opsional — Jalankan Permanen dengan PM2 atau systemd**:
+   ```bash
+   npm install -g pm2
+   pm2 start npm --name "netgov-monitor" -- start
+   pm2 save
+   ```
+   Atau gunakan reverse proxy (Nginx/Caddy) dengan HTTPS mengarah ke `http://127.0.0.1:3000`.

@@ -3,67 +3,88 @@ import {
   CheckCircle2,
   Clock,
   HelpCircle,
+  ShieldCheck,
+  WifiOff,
   Wrench,
   XCircle,
 } from 'lucide-react';
 import {
+  SNMP_STATUS_LABELS,
   STATUS_LABELS,
   TICKET_STATUS_LABELS,
   type DeviceStatus,
+  type SnmpStatus,
   type TicketStatus,
 } from '../types/monitoring';
 
 export function DeviceStatusIndicator({
   status,
-  upsOutputSource,
-  upsBatteryCharge,
-  upsBatteryThreshold,
+  upsSnmpStatus,
 }: {
-  status: DeviceStatus;
-  upsOutputSource?: string | null;
-  upsBatteryCharge?: number | null;
-  upsBatteryThreshold?: number;
+  status: DeviceStatus | string;
+  upsSnmpStatus?: SnmpStatus;
 }) {
-  if (status === 'up') {
+  if (
+    status === 'up_unverified' &&
+    upsSnmpStatus !== undefined &&
+    upsSnmpStatus !== 'ok'
+  ) {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap">
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-normal">
         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-        <span>{STATUS_LABELS.up}</span>
+        <span>Terjangkau, SNMP tidak menjawab</span>
       </span>
     );
   }
-  if (status === 'warning') {
-    const isLow =
-      upsBatteryCharge !== null &&
-      upsBatteryCharge !== undefined &&
-      upsBatteryThreshold !== undefined &&
-      upsBatteryCharge <= upsBatteryThreshold;
-    const label = isLow
-      ? `Baterai Lemah (${upsBatteryCharge}%)`
-      : upsOutputSource === 'Baterai'
-        ? 'Backup Baterai'
-        : STATUS_LABELS.warning;
-
+  if (status === 'up_verified') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap">
+        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+        <span>{STATUS_LABELS.up_verified}</span>
+      </span>
+    );
+  }
+  if (status === 'up_unverified') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap">
+        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+        <span>Terjangkau</span>
+      </span>
+    );
+  }
+  if (status === 'ping_blocked') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-700 whitespace-nowrap">
+        <CheckCircle2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+        <span>
+          {upsSnmpStatus !== undefined
+            ? 'Terjangkau, ping diblokir'
+            : STATUS_LABELS.ping_blocked}
+        </span>
+      </span>
+    );
+  }
+  if (status === 'slow') {
     return (
       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 whitespace-nowrap">
         <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-        <span>{label}</span>
+        <span>{STATUS_LABELS.slow}</span>
       </span>
     );
   }
-  if (status === 'degraded') {
+  if (status === 'location_down') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-700 whitespace-nowrap">
-        <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
-        <span>Internet terganggu</span>
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 whitespace-nowrap">
+        <WifiOff className="w-3.5 h-3.5 text-red-600 shrink-0" />
+        <span>{STATUS_LABELS.location_down}</span>
       </span>
     );
   }
-  if (status === 'down') {
+  if (status === 'unreachable') {
     return (
       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 whitespace-nowrap">
         <XCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-        <span>{STATUS_LABELS.down}</span>
+        <span>{STATUS_LABELS.unreachable}</span>
       </span>
     );
   }
@@ -71,6 +92,24 @@ export function DeviceStatusIndicator({
     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 whitespace-nowrap">
       <HelpCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
       <span>{STATUS_LABELS.unknown}</span>
+    </span>
+  );
+}
+
+export function RouterSnmpBadge({ status }: { status: SnmpStatus }) {
+  if (status === 'disabled') return null;
+  const label = SNMP_STATUS_LABELS[status] ?? status;
+  const toneClass =
+    status === 'ok'
+      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+      : status === 'unknown'
+        ? 'text-slate-600 bg-slate-50 border-slate-200'
+        : 'text-amber-800 bg-amber-50 border-amber-200';
+  return (
+    <span
+      className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium border rounded ${toneClass} whitespace-nowrap`}
+    >
+      {label}
     </span>
   );
 }

@@ -62,8 +62,8 @@ export function CreateTicketModal({
       setManualName(preselectedDevice.name);
       setManualIp(preselectedDevice.ipAddress);
       setTitle(
-        preselectedDevice.lastStatus === 'warning'
-          ? `Peringatan Baterai UPS pada ${preselectedDevice.name}`
+        preselectedDevice.lastStatus === 'slow'
+          ? `Koneksi lambat pada ${preselectedDevice.name}`
           : `Gangguan koneksi pada ${preselectedDevice.name}`,
       );
       setCause(preselectedDevice.lastError ?? '');
@@ -267,7 +267,7 @@ export function CreateTicketModal({
                   rows={2}
                   value={cause}
                   onChange={(e) => setCause(e.target.value)}
-                  placeholder="Contoh: Kabel UTP uplink longgar / adaptor PoE mati"
+                  placeholder="Contoh: Kabel UTP uplink longgar / adaptor PoE rusak"
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 />
               </div>
@@ -390,14 +390,18 @@ export function TicketsView({
     setUploadError(null);
     try {
       const res = await authFetch(`/api/tickets/${ticketId}`);
-      const data = await res.json();
-      if (res.ok && data.ticket) {
-        setActiveTicket(data.ticket);
-        setCauseDraft(data.ticket.cause ?? '');
-        setStatusAfter(data.ticket.status === 'resolved' ? 'resolved' : 'in_progress');
-        setActions(data.actions ?? []);
-        setAttachments(data.attachments ?? []);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ticket) {
+        onNotify?.(data.error ?? 'Gagal memuat detail tiket.', 'error');
+        return;
       }
+      setActiveTicket(data.ticket);
+      setCauseDraft(data.ticket.cause ?? '');
+      setStatusAfter(data.ticket.status === 'resolved' ? 'resolved' : 'in_progress');
+      setActions(data.actions ?? []);
+      setAttachments(data.attachments ?? []);
+    } catch {
+      onNotify?.('Gagal memuat detail tiket.', 'error');
     } finally {
       setLoadingDetail(false);
     }
@@ -411,12 +415,16 @@ export function TicketsView({
         method: 'PATCH',
         body: JSON.stringify({ cause: causeDraft }),
       });
-      const data = await res.json();
-      if (res.ok && data.ticket) {
-        setActiveTicket(data.ticket);
-        await loadTickets();
-        onNotify?.('Cause (penyebab gangguan) disimpan.', 'success');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ticket) {
+        onNotify?.(data.error ?? 'Gagal menyimpan cause.', 'error');
+        return;
       }
+      setActiveTicket(data.ticket);
+      await loadTickets();
+      onNotify?.('Cause (penyebab gangguan) disimpan.', 'success');
+    } catch {
+      onNotify?.('Gagal menyimpan cause.', 'error');
     } finally {
       setSavingCause(false);
     }
@@ -435,14 +443,18 @@ export function TicketsView({
           statusAfter,
         }),
       });
-      const data = await res.json();
-      if (res.ok && data.action) {
-        setActions((prev) => [...prev, data.action]);
-        setActiveTicket(data.ticket);
-        setActionNote('');
-        await loadTickets();
-        onNotify?.('Baris baru ditambahkan ke Tabel Action.', 'success');
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.action) {
+        onNotify?.(data.error ?? 'Gagal menambahkan tindakan.', 'error');
+        return;
       }
+      setActions((prev) => [...prev, data.action]);
+      setActiveTicket(data.ticket);
+      setActionNote('');
+      await loadTickets();
+      onNotify?.('Baris baru ditambahkan ke Tabel Action.', 'success');
+    } catch {
+      onNotify?.('Gagal menambahkan tindakan.', 'error');
     } finally {
       setAddingAction(false);
     }
@@ -513,14 +525,21 @@ export function TicketsView({
 
   const handleDeleteAttachment = async (attachmentId: number) => {
     if (!activeTicket) return;
-    const res = await authFetch(
-      `/api/tickets/${activeTicket.id}/attachments/${attachmentId}`,
-      { method: 'DELETE' },
-    );
-    if (res.ok) {
+    try {
+      const res = await authFetch(
+        `/api/tickets/${activeTicket.id}/attachments/${attachmentId}`,
+        { method: 'DELETE' },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onNotify?.(data.error ?? 'Gagal menghapus lampiran.', 'error');
+        return;
+      }
       setAttachments((prev) => prev.filter((a) => a.id !== attachmentId));
       await loadTickets();
       onNotify?.('Lampiran dihapus.', 'info');
+    } catch {
+      onNotify?.('Gagal menghapus lampiran.', 'error');
     }
   };
 

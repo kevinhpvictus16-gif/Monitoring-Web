@@ -1,14 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  BatteryCharging,
+  Activity,
   Check,
   Copy,
-  Cpu,
+  Eye,
+  EyeOff,
   RefreshCw,
-  Search,
   Server,
-  Upload,
+  ShieldAlert,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { authFetch } from '../lib/api';
@@ -17,6 +18,8 @@ import {
   formatDateTime,
   getDeviceCategoryDisplay,
   normalizeDeviceCategory,
+  STATUS_LABELS,
+  SNMP_STATUS_LABELS,
   SWITCH_TYPE_LABELS,
   type Device,
   type DeviceCategory,
@@ -26,13 +29,106 @@ import {
   type ProbeResult,
   type SwitchType,
 } from '../types/monitoring';
-import { DeviceStatusIndicator } from './StatusIndicator';
+import { DeviceStatusIndicator, RouterSnmpBadge } from './StatusIndicator';
 
 interface AddDeviceModalProps {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
   editingDevice?: Device | null;
+}
+
+interface SavedProbeSummary {
+  device: Device;
+  probes: Array<{
+    probeType: string;
+    status: string;
+    latencyMs: number | null;
+    target: string;
+    errorDetail: string | null;
+  }>;
+}
+
+const UPS_TELEMETRY_LABELS: Record<string, string> = {
+  sysName: 'nama perangkat (sysName)',
+  sysUpTime: 'uptime (sysUpTime)',
+  upsBatteryVoltage: 'tegangan baterai',
+  upsOutputSource: 'sumber daya',
+  upsBackupMinutes: 'estimasi backup',
+};
+
+function isUpsTelemetryMissing(device: Device, field: string): boolean {
+  return (device.upsTelemetryMissing ?? []).includes(field);
+}
+
+function getUpsTelemetryMissingMessage(device: Device): string | null {
+  const missingCodes = device.upsTelemetryMissing ?? [];
+  const missing = missingCodes
+    .map((field) => UPS_TELEMETRY_LABELS[field])
+    .filter((label): label is string => Boolean(label));
+  const messages = missing.length
+    ? [`OID untuk ${missing.join(', ')} tidak tersedia atau tidak dijawab oleh perangkat.`]
+    : [];
+  if (missingCodes.includes('vendorProfile')) {
+    messages.push(
+      'Profil OID vendor belum dapat dipastikan dari sysObjectID; OID vendor tidak dicoba.',
+    );
+  }
+  return messages.length ? messages.join(' ') : null;
+}
+
+function formatDeviceLogMessage(
+  log: DeviceLog,
+  latencyThresholdMs: number,
+  isUps: boolean,
+): string {
+  const message = log.message.trim();
+  if (
+    message.startsWith('SNMP Router Error') ||
+    message.startsWith('SNMP UPS Error') ||
+    message.startsWith('Sumber daya UPS:') ||
+    message.startsWith('Router restart')
+  ) {
+    return message;
+  }
+
+  if (isUps && log.status === 'ping_blocked') {
+    return 'Terjangkau, ping diblokir';
+  }
+  if (isUps && log.status === 'up_unverified' && message.startsWith('SNMP UPS tidak menjawab:')) {
+    return `Terjangkau, SNMP tidak menjawab — ${message.slice('SNMP UPS tidak menjawab:'.length).trim()}`;
+  }
+
+  if (log.status === 'slow' && message.startsWith('Lambat (')) {
+    return message.replace(/latensi (?=\d+ ms > ambang)/i, '');
+  }
+
+  if (
+    (log.status === 'slow' || log.status === 'warning' || log.status === 'degraded') &&
+    log.latencyMs !== null &&
+    log.latencyMs > latencyThresholdMs
+  ) {
+    return `Lambat (${log.latencyMs} ms > ambang ${latencyThresholdMs} ms)`;
+  }
+
+  const labels: Record<string, string> = {
+    up: 'Terjangkau',
+    up_verified: 'Terjangkau',
+    up_unverified: 'Terjangkau',
+    ping_blocked: 'Terjangkau',
+    down: 'Tidak terjangkau',
+    unreachable: 'Tidak terjangkau',
+    location_down: 'Tidak terjangkau',
+    warning: STATUS_LABELS.slow,
+    degraded: STATUS_LABELS.slow,
+    slow: STATUS_LABELS.slow,
+    unknown: STATUS_LABELS.unknown,
+  };
+  const label = labels[log.status];
+  if (label === 'Terjangkau' && log.latencyMs !== null) {
+    return `Terjangkau (${log.latencyMs} ms)`;
+  }
+  return label ?? (message || log.status);
 }
 
 export function AddDeviceModal({
@@ -46,61 +142,64 @@ export function AddDeviceModal({
   const [category, setCategory] = useState<DeviceCategory>('router');
   const [switchType, setSwitchType] = useState<SwitchType>('access');
   const [location, setLocation] = useState('');
-  const [snmpCommunity, setSnmpCommunity] = useState('public');
+  const [snmpCommunity, setSnmpCommunity] = useState('');
+  const [showSnmpCommunity, setShowSnmpCommunity] = useState(false);
   const [snmpVersion, setSnmpVersion] = useState<'2c' | '1'>('2c');
   const [snmpPort, setSnmpPort] = useState(161);
   const [monitorProfile, setMonitorProfile] = useState<MonitorProfile>('snmp');
   const [internetUrl, setInternetUrl] = useState('https://www.google.com/generate_204');
   const [dnsTarget, setDnsTarget] = useState('google.com');
   const [probeMode, setProbeMode] = useState<ProbeMode>('live');
-  const [upsThreshold, setUpsThreshold] = useState(25);
+  const [latencyThresholdMs, setLatencyThresholdMs] = useState(100);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedProbeSummary, setSavedProbeSummary] = useState<SavedProbeSummary | null>(null);
 
   useEffect(() => {
     if (editingDevice) {
+      const normCat = normalizeDeviceCategory(editingDevice.category);
       setName(editingDevice.name);
       setIpAddress(editingDevice.ipAddress);
-      const normCat = normalizeDeviceCategory(editingDevice.category);
       setCategory(normCat);
-      if (editingDevice.category === 'distri' || editingDevice.switchType === 'distri') {
-        setSwitchType('distri');
-      } else if (editingDevice.switchType === 'core') {
-        setSwitchType('core');
-      } else {
-        setSwitchType('access');
-      }
+      if (editingDevice.switchType === 'distri') setSwitchType('distri');
+      else if (editingDevice.switchType === 'core') setSwitchType('core');
+      else setSwitchType('access');
       setLocation(editingDevice.location);
-      setSnmpCommunity(editingDevice.snmpCommunity);
+      setSnmpCommunity('');
+      setShowSnmpCommunity(false);
       setSnmpVersion(editingDevice.snmpVersion === '1' ? '1' : '2c');
       setSnmpPort(editingDevice.snmpPort || 161);
       setMonitorProfile(
-        editingDevice.probeMode === 'ip-only'
-          ? 'ip-only'
-          : editingDevice.monitorProfile ?? 'snmp',
+        normCat === 'router'
+          ? editingDevice.monitorProfile === 'internet'
+            ? 'internet'
+            : 'snmp'
+          : normCat === 'ups'
+            ? 'snmp'
+            : 'ip-only',
       );
       setInternetUrl(editingDevice.internetUrl || 'https://www.google.com/generate_204');
       setDnsTarget(editingDevice.dnsTarget || 'google.com');
-      setProbeMode(
-        editingDevice.probeMode === 'ip-only' ? 'live' : editingDevice.probeMode,
-      );
-      setUpsThreshold(editingDevice.upsBatteryThreshold);
+      setProbeMode(editingDevice.probeMode === 'simulation' ? 'simulation' : 'live');
+      setLatencyThresholdMs(editingDevice.latencyThresholdMs ?? 100);
     } else {
       setName('');
       setIpAddress('');
       setCategory('router');
       setSwitchType('access');
       setLocation('');
-      setSnmpCommunity('public');
+      setSnmpCommunity('');
+      setShowSnmpCommunity(false);
       setSnmpVersion('2c');
       setSnmpPort(161);
       setMonitorProfile('snmp');
       setInternetUrl('https://www.google.com/generate_204');
       setDnsTarget('google.com');
       setProbeMode('live');
-      setUpsThreshold(25);
+      setLatencyThresholdMs(100);
     }
     setError(null);
+    setSavedProbeSummary(null);
   }, [editingDevice, open]);
 
   useEffect(() => {
@@ -112,31 +211,73 @@ export function AddDeviceModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
+  const handleCategoryChange = (nextCategory: DeviceCategory) => {
+    setCategory(nextCategory);
+    if (nextCategory === 'router') {
+      setMonitorProfile((prev) => (prev === 'internet' ? 'internet' : 'snmp'));
+    } else if (nextCategory === 'ups') {
+      setMonitorProfile('snmp');
+    } else {
+      setMonitorProfile('ip-only');
+    }
+    setSnmpCommunity('');
+    setShowSnmpCommunity(false);
+  };
+
+  const isRouter = category === 'router';
+  const isUps = category === 'ups';
+  const showSnmpConfig = (isRouter && monitorProfile === 'snmp') || isUps;
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    setSavedProbeSummary(null);
+
+    const ipv4Regex = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+    const match = ipv4Regex.exec(ipAddress.trim());
+    if (!match || match.slice(1, 5).some((o) => Number(o) < 0 || Number(o) > 255)) {
+      setError('Format Alamat IP harus IPv4 yang valid (contoh: 10.10.1.1).');
+      return;
+    }
+    if (
+      isUps &&
+      !snmpCommunity.trim() &&
+      !(editingDevice?.category === 'ups' && editingDevice.hasSnmpCommunity)
+    ) {
+      setError('Community SNMP wajib diisi untuk perangkat UPS.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const url = editingDevice
         ? `/api/devices/${editingDevice.id}`
         : '/api/devices';
       const method = editingDevice ? 'PATCH' : 'POST';
+      const effectiveProfile: MonitorProfile = isRouter
+        ? monitorProfile === 'internet'
+          ? 'internet'
+          : 'snmp'
+        : isUps
+          ? 'snmp'
+          : 'ip-only';
+
       const res = await authFetch(url, {
         method,
         body: JSON.stringify({
           name,
-          ipAddress,
+          ipAddress: ipAddress.trim(),
           category,
           switchType: category === 'switch' ? switchType : null,
           location,
-          snmpCommunity,
-          snmpVersion,
-          snmpPort: Number(snmpPort) || 161,
-          monitorProfile,
+          snmpCommunity: showSnmpConfig ? snmpCommunity : '',
+          snmpVersion: showSnmpConfig ? snmpVersion : '2c',
+          snmpPort: showSnmpConfig ? Number(snmpPort) || 161 : 161,
+          monitorProfile: effectiveProfile,
           internetUrl,
           dnsTarget,
           probeMode,
-          upsBatteryThreshold: Number(upsThreshold),
+          latencyThresholdMs: Number(latencyThresholdMs) || 100,
         }),
       });
       const data = await res.json();
@@ -145,7 +286,10 @@ export function AddDeviceModal({
         return;
       }
       onSaved();
-      onClose();
+      setSavedProbeSummary({
+        device: data.device,
+        probes: Array.isArray(data.probes) ? data.probes : [],
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Terjadi kesalahan jaringan.');
     } finally {
@@ -175,10 +319,10 @@ export function AddDeviceModal({
             <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-4 shrink-0">
               <div>
                 <h3 className="text-base font-display font-extrabold text-slate-900 tracking-tight">
-                  {editingDevice ? 'Edit Perangkat IP' : 'Tambah Perangkat Melalui IP'}
+                  {editingDevice ? 'Edit Perangkat IP' : 'Tambah Perangkat Manual'}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Dipantau otomatis setiap 60 detik via SNMP dan konektivitas IP.
+                  Router memakai ICMP, TCP (80/443), dan SNMP. UPS memakai SNMP + ICMP (ICMP berlaku per IP); perangkat lain memakai ICMP + TCP (80/443).
                 </p>
               </div>
               <button
@@ -191,177 +335,271 @@ export function AddDeviceModal({
               </button>
             </div>
 
-            <form
-              onSubmit={handleSubmit}
-              className="flex flex-col flex-1 min-h-0"
-            >
-              <div className="p-6 space-y-5 overflow-y-auto smooth-scroll flex-1">
-                {error && (
-                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-                    {error}
-                  </div>
-                )}
-
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Nama Perangkat
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="Contoh: Router Core Lt. 1"
-                        className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+            {savedProbeSummary ? (
+              <div className="flex flex-col flex-1 min-h-0">
+                <div className="p-6 space-y-5 overflow-y-auto smooth-scroll flex-1">
+                  <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-slate-900">
+                          {savedProbeSummary.device.name} ({savedProbeSummary.device.ipAddress}
+                          {savedProbeSummary.device.category === 'ups'
+                            ? `:${savedProbeSummary.device.snmpPort}`
+                            : ''}
+                          )
+                        </p>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          Hasil pemeriksaan awal (probe pertama) selesai dijalankan:
+                        </p>
+                      </div>
+                      <DeviceStatusIndicator
+                        status={savedProbeSummary.device.lastStatus}
+                        upsSnmpStatus={
+                          savedProbeSummary.device.category === 'ups'
+                            ? savedProbeSummary.device.snmpStatus
+                            : undefined
+                        }
                       />
                     </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Alamat IP (IPv4)
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={ipAddress}
-                        onChange={(e) => setIpAddress(e.target.value)}
-                        placeholder="10.10.1.1"
-                        className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
-                      />
-                    </div>
+                    {savedProbeSummary.device.lastError && (
+                      <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                        Penyebab / Catatan: {savedProbeSummary.device.lastError}
+                      </p>
+                    )}
+                    {savedProbeSummary.device.category === 'router' &&
+                      savedProbeSummary.device.monitorProfile === 'snmp' && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                          <span className="text-slate-600">
+                            Status SNMP Router:{' '}
+                            <RouterSnmpBadge status={savedProbeSummary.device.snmpStatus} />
+                          </span>
+                          <span className="font-mono text-slate-700">
+                            Uptime: {savedProbeSummary.device.sysUptime ?? '-'}
+                          </span>
+                        </div>
+                      )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Kategori Perangkat
-                      </label>
-                      <select
-                        value={category}
-                        onChange={(e) => setCategory(e.target.value as DeviceCategory)}
-                        className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
-                      >
-                        {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
-                          <option key={key} value={key}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-slate-800">
+                      Rincian Hasil Tiap Probe
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {savedProbeSummary.probes.map((p) => (
+                        <div
+                          key={p.probeType}
+                          className="p-3 rounded-lg border border-slate-200 bg-slate-50/60"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold uppercase text-slate-700">
+                              {p.probeType}
+                            </span>
+                            <span
+                              className={`text-xs font-semibold ${
+                                p.status === 'ok'
+                                  ? 'text-emerald-700'
+                                  : p.status === 'skipped'
+                                    ? 'text-slate-500'
+                                    : 'text-red-700'
+                              }`}
+                            >
+                              {p.status === 'ok'
+                                ? 'Berhasil'
+                                : p.status === 'skipped'
+                                  ? 'Dilewati'
+                                  : 'Gagal'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-mono text-slate-500 mt-1 break-all">
+                            {p.target}
+                          </p>
+                          <p className="text-[11px] text-slate-700 mt-1">
+                            {p.errorDetail
+                              ? p.errorDetail
+                              : p.latencyMs !== null
+                                ? `Latensi ${p.latencyMs} ms`
+                                : '-'}
+                          </p>
+                          {savedProbeSummary.device.category === 'ups' &&
+                            p.probeType === 'icmp' && (
+                              <p className="text-[11px] text-slate-600 mt-1">
+                                ICMP berlaku per IP
+                              </p>
+                            )}
+                        </div>
+                      ))}
                     </div>
+                  </div>
+                </div>
 
-                    {category === 'switch' ? (
+                <div className="px-6 py-4 border-t border-slate-200/80 bg-slate-50/60 flex items-center justify-end gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-all cursor-pointer"
+                  >
+                    Selesai &amp; Tutup
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleSubmit}
+                className="flex flex-col flex-1 min-h-0"
+              >
+                <div className="p-6 space-y-5 overflow-y-auto smooth-scroll flex-1">
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center gap-2 text-xs font-medium text-amber-900">
+                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Pantau hanya perangkat yang sudah mendapat izin.</span>
+                  </div>
+
+                  {error && (
+                    <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                      {error}
+                    </div>
+                  )}
+
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Jenis / Peran Switch
+                          Nama Perangkat
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          placeholder="Contoh: Router Core Lt. 1"
+                          className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Alamat IP (IPv4)
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={ipAddress}
+                          onChange={(e) => setIpAddress(e.target.value)}
+                          placeholder="10.10.1.1"
+                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Kategori Perangkat
                         </label>
                         <select
-                          value={switchType}
-                          onChange={(e) => setSwitchType(e.target.value as SwitchType)}
+                          value={category}
+                          onChange={(e) => handleCategoryChange(e.target.value as DeviceCategory)}
                           className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
                         >
-                          {Object.entries(SWITCH_TYPE_LABELS).map(([key, label]) => (
+                          {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
                             <option key={key} value={key}>
                               {label}
                             </option>
                           ))}
                         </select>
                       </div>
-                    ) : (
+
+                      {category === 'switch' ? (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Jenis Switch
+                          </label>
+                          <select
+                            value={switchType}
+                            onChange={(e) => setSwitchType(e.target.value as SwitchType)}
+                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                          >
+                            {Object.entries(SWITCH_TYPE_LABELS).map(([key, label]) => (
+                              <option key={key} value={key}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Lokasi
+                          </label>
+                          <input
+                            type="text"
+                            value={location}
+                            onChange={(e) => setLocation(e.target.value)}
+                            placeholder="Contoh: Ruang Server NOC"
+                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {category === 'switch' && (
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                          Lokasi / Gedung
+                          Lokasi
                         </label>
                         <input
                           type="text"
                           value={location}
                           onChange={(e) => setLocation(e.target.value)}
-                          placeholder="Ruang Server NOC"
+                          placeholder="Contoh: Rak Distribusi Lt. 2"
                           className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
                         />
                       </div>
                     )}
-                  </div>
 
-                  {category === 'switch' && (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Lokasi / Gedung
-                      </label>
-                      <input
-                        type="text"
-                        value={location}
-                        onChange={(e) => setLocation(e.target.value)}
-                        placeholder="Contoh: Rak Distribusi Lt. 2 / Loket Pelayanan"
-                        className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
-                      />
-                    </div>
-                  )}
-                </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Profil Monitoring
+                        </label>
+                        {isRouter ? (
+                          <select
+                            value={monitorProfile}
+                            onChange={(e) =>
+                              setMonitorProfile(e.target.value as MonitorProfile)
+                            }
+                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                          >
+                            <option value="snmp">SNMP + IP (Pantau Uptime Router)</option>
+                            <option value="internet">Internet / WAN</option>
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            readOnly
+                            disabled
+                            value={
+                              isUps
+                                ? 'SNMP + ICMP (tanpa TCP)'
+                                : 'IP Only (ICMP + TCP 80/443)'
+                            }
+                            className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg bg-slate-100 text-slate-600 cursor-not-allowed"
+                          />
+                        )}
+                      </div>
 
-                <div className="pt-4 border-t border-slate-200/80 space-y-4">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Konfigurasi SNMP & Pemantauan
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        SNMP Community
-                      </label>
-                      <input
-                        type="text"
-                        value={snmpCommunity}
-                        onChange={(e) => setSnmpCommunity(e.target.value)}
-                        placeholder="public"
-                        className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Versi SNMP
-                      </label>
-                      <select
-                        value={snmpVersion}
-                        onChange={(e) => setSnmpVersion(e.target.value as '2c' | '1')}
-                        className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
-                      >
-                        <option value="2c">SNMP v2c</option>
-                        <option value="1">SNMP v1</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Port SNMP
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={65535}
-                        value={snmpPort}
-                        onChange={(e) => setSnmpPort(Number(e.target.value))}
-                        placeholder="161"
-                        className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 tabular-nums transition-colors"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Profil Monitoring
-                      </label>
-                      <select
-                        value={monitorProfile}
-                        onChange={(e) =>
-                          setMonitorProfile(e.target.value as MonitorProfile)
-                        }
-                        className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
-                      >
-                        <option value="ip-only">IP Only (tanpa SNMP)</option>
-                        <option value="snmp">SNMP + IP</option>
-                        <option value="internet">Internet / WAN</option>
-                      </select>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Ambang Latensi Lambat (ms)
+                        </label>
+                        <input
+                          type="number"
+                          min={10}
+                          max={5000}
+                          value={latencyThresholdMs}
+                          onChange={(e) => setLatencyThresholdMs(Number(e.target.value))}
+                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                        />
+                      </div>
                     </div>
 
                     <div>
@@ -373,339 +611,154 @@ export function AddDeviceModal({
                         onChange={(e) => setProbeMode(e.target.value as ProbeMode)}
                         className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
                       >
-                        <option value="live">Live SNMP Kantor</option>
+                        <option value="live">Live Monitoring Kantor</option>
                         <option value="simulation">Simulasi Lab (Demo)</option>
                       </select>
                     </div>
+                  </div>
 
-                    {monitorProfile === 'internet' && (
-                      <>
+                  {showSnmpConfig && (
+                    <div className="pt-4 border-t border-slate-200/80 space-y-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                        {isUps ? 'Konfigurasi SNMP UPS' : 'Konfigurasi SNMP Router'}
+                      </p>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div className="sm:col-span-1">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Community SNMP
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showSnmpCommunity ? 'text' : 'password'}
+                              value={snmpCommunity}
+                              onChange={(e) => setSnmpCommunity(e.target.value)}
+                              placeholder={
+                                editingDevice?.category === 'ups' &&
+                                !editingDevice.hasSnmpCommunity
+                                  ? 'Community SNMP wajib diisi'
+                                  : editingDevice
+                                    ? 'Kosongkan untuk mempertahankan'
+                                    : 'Masukkan community SNMP'
+                              }
+                              required={
+                                isUps &&
+                                !(
+                                  editingDevice?.category === 'ups' &&
+                                  editingDevice.hasSnmpCommunity
+                                )
+                              }
+                              autoComplete="new-password"
+                              className="w-full px-3.5 py-2 pr-10 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowSnmpCommunity((visible) => !visible)}
+                              className="absolute inset-y-0 right-0 px-3 text-slate-500 hover:text-slate-700 cursor-pointer"
+                              aria-label={
+                                showSnmpCommunity
+                                  ? 'Sembunyikan community yang diketik'
+                                  : 'Lihat community yang diketik'
+                              }
+                              title={
+                                showSnmpCommunity
+                                  ? 'Sembunyikan teks yang diketik'
+                                  : 'Lihat teks yang diketik'
+                              }
+                            >
+                              {showSnmpCommunity ? (
+                                <EyeOff className="w-4 h-4" />
+                              ) : (
+                                <Eye className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            URL Internet Egress
+                            Versi SNMP
                           </label>
-                          <input
-                            type="url"
-                            value={internetUrl}
-                            onChange={(e) => setInternetUrl(e.target.value)}
-                            placeholder="https://www.google.com/generate_204"
-                            className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                          />
+                          <select
+                            value={snmpVersion}
+                            onChange={(e) => setSnmpVersion(e.target.value as '2c' | '1')}
+                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                          >
+                            <option value="2c">SNMP v2c</option>
+                            <option value="1">SNMP v1</option>
+                          </select>
                         </div>
+
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                            Target DNS
+                            Port SNMP
                           </label>
                           <input
-                            type="text"
-                            value={dnsTarget}
-                            onChange={(e) => setDnsTarget(e.target.value)}
-                            placeholder="google.com"
-                            className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                            type="number"
+                            min={1}
+                            max={65535}
+                            value={snmpPort}
+                            onChange={(e) => setSnmpPort(Number(e.target.value))}
+                            placeholder="161"
+                            className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 tabular-nums transition-colors"
                           />
                         </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {category === 'ups' && (
-                  <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200">
-                    <label className="block text-xs font-semibold text-amber-900 mb-1.5">
-                      Batas Alert Baterai UPS (%)
-                    </label>
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="number"
-                        min={5}
-                        max={95}
-                        value={upsThreshold}
-                        onChange={(e) => setUpsThreshold(Number(e.target.value))}
-                        className="w-24 px-3 py-1.5 text-sm font-mono border border-amber-300 rounded-lg bg-white"
-                      />
-                      <span className="text-xs text-amber-800">
-                        Kirim peringatan Telegram jika baterai turun ≤ {upsThreshold}%.
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  Tip: Pilih profil <strong>IP Only</strong> untuk AP/switch tanpa SNMP, <strong>SNMP + IP</strong> untuk perangkat dengan SNMP, dan <strong>Internet/WAN</strong> untuk router atau Starlink.
-                </p>
-              </div>
-
-              <div className="px-6 py-4 border-t border-slate-200/80 bg-slate-50/60 flex items-center justify-end gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 shadow-xs active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer whitespace-nowrap"
-                >
-                  {submitting
-                    ? 'Menyimpan & Menguji IP...'
-                    : editingDevice
-                      ? 'Simpan Perubahan'
-                      : 'Simpan & Cek IP'}
-                </button>
-              </div>
-            </form>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
-}
-
-interface BulkImportModalProps {
-  open: boolean;
-  onClose: () => void;
-  onImported: () => void;
-}
-
-export function BulkImportModal({
-  open,
-  onClose,
-  onImported,
-}: BulkImportModalProps) {
-  const [rawText, setRawText] = useState('');
-  const [defaultCategory, setDefaultCategory] = useState<DeviceCategory>('switch');
-  const [defaultSwitchType, setDefaultSwitchType] = useState<SwitchType>('access');
-  const [snmpCommunity, setSnmpCommunity] = useState('public');
-  const [monitorProfile, setMonitorProfile] = useState<MonitorProfile>('snmp');
-  const [probeMode, setProbeMode] = useState<ProbeMode>('live');
-  const [submitting, setSubmitting] = useState(false);
-  const [resultMsg, setResultMsg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
-  const lineCount = rawText
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !l.startsWith('#')).length;
-
-  const handleImport = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setResultMsg(null);
-    setSubmitting(true);
-    try {
-      const res = await authFetch('/api/devices/bulk', {
-        method: 'POST',
-        body: JSON.stringify({
-          rawText,
-          defaultCategory,
-          defaultSwitchType: defaultCategory === 'switch' ? defaultSwitchType : null,
-          snmpCommunity,
-          monitorProfile,
-          probeMode,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? 'Gagal mengimpor daftar IP.');
-        return;
-      }
-      setResultMsg(
-        `Berhasil menambahkan ${data.insertedCount} perangkat baru (${data.skippedDuplicates} duplikat dilewati, ${data.rejected?.length ?? 0} baris tidak valid).`,
-      );
-      onImported();
-      if (data.insertedCount > 0 && (data.rejected?.length ?? 0) === 0) {
-        setRawText('');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menghubungi server.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.16 }}
-          onClick={onClose}
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4"
-        >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-2xl max-h-[90vh] bg-white border border-slate-200/90 rounded-2xl shadow-xl overflow-hidden flex flex-col"
-          >
-            <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-4 shrink-0">
-              <div>
-                <h3 className="text-base font-display font-extrabold text-slate-900 tracking-tight">
-                  Impor IP Massal (Hingga 500 Perangkat)
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Tempel daftar IP dari Excel/CSV untuk memasukkan banyak perangkat sekaligus.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
-                aria-label="Tutup modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form
-              onSubmit={handleImport}
-              className="flex flex-col flex-1 min-h-0"
-            >
-              <div className="p-6 space-y-5 overflow-y-auto smooth-scroll flex-1">
-                {error && (
-                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-                    {error}
-                  </div>
-                )}
-                {resultMsg && (
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
-                    {resultMsg}
-                  </div>
-                )}
-
-                <div
-                  className={`grid grid-cols-1 gap-3.5 ${
-                    defaultCategory === 'switch' ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
-                  }`}
-                >
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Kategori Default
-                    </label>
-                    <select
-                      value={defaultCategory}
-                      onChange={(e) => setDefaultCategory(e.target.value as DeviceCategory)}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                    >
-                      {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {defaultCategory === 'switch' && (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Jenis Switch Default
-                      </label>
-                      <select
-                        value={defaultSwitchType}
-                        onChange={(e) => setDefaultSwitchType(e.target.value as SwitchType)}
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                      >
-                        {Object.entries(SWITCH_TYPE_LABELS).map(([k, v]) => (
-                          <option key={k} value={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
+                      </div>
                     </div>
                   )}
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      SNMP Community
-                    </label>
-                    <input
-                      type="text"
-                      value={snmpCommunity}
-                      onChange={(e) => setSnmpCommunity(e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Profil Monitoring
-                    </label>
-                    <select
-                      value={monitorProfile}
-                      onChange={(e) =>
-                        setMonitorProfile(e.target.value as MonitorProfile)
-                      }
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                    >
-                      <option value="ip-only">IP Only (tanpa SNMP)</option>
-                      <option value="snmp">SNMP + IP</option>
-                      <option value="internet">Internet / WAN</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Mode Eksekusi
-                    </label>
-                    <select
-                      value={probeMode}
-                      onChange={(e) => setProbeMode(e.target.value as ProbeMode)}
-                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                    >
-                      <option value="live">Live SNMP Kantor</option>
-                      <option value="simulation">Simulasi Lab (Demo)</option>
-                    </select>
-                  </div>
+
+                  {isRouter && monitorProfile === 'internet' && (
+                    <div className="pt-4 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          URL Internet Egress
+                        </label>
+                        <input
+                          type="url"
+                          value={internetUrl}
+                          onChange={(e) => setInternetUrl(e.target.value)}
+                          placeholder="https://www.google.com/generate_204"
+                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Target DNS
+                        </label>
+                        <input
+                          type="text"
+                          value={dnsTarget}
+                          onChange={(e) => setDnsTarget(e.target.value)}
+                          placeholder="google.com"
+                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-xs font-semibold text-slate-700">
-                      Daftar IP (1 perangkat per baris)
-                    </label>
-                    <span className="text-xs text-slate-500 tabular-nums">
-                      {lineCount} baris terdeteksi
-                    </span>
-                  </div>
-                  <textarea
-                    rows={8}
-                    value={rawText}
-                    onChange={(e) => setRawText(e.target.value)}
-                    placeholder={`Format: IP atau IP:PORT, Nama Perangkat, Kategori(router/switch/switch:distri/ap/ups), Lokasi\nContoh:\n10.10.1.1, Core Router Utama, router, Ruang NOC\n10.10.1.2, Switch Distribusi Lt.2, switch:distri, Rak Gedung A\n36.91.81.99:1611, UPS Cabang A, ups, Ruang Server\natau cukup tulis IP saja:\n10.10.4.21`}
-                    className="w-full px-3.5 py-2.5 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
-                  />
+                <div className="px-6 py-4 border-t border-slate-200/80 bg-slate-50/60 flex items-center justify-end gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 shadow-xs active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer whitespace-nowrap"
+                  >
+                    {submitting
+                      ? 'Menyimpan & Menguji IP...'
+                      : editingDevice
+                        ? 'Simpan & Cek Ulang IP'
+                        : 'Simpan & Cek IP'}
+                  </button>
                 </div>
-              </div>
-
-              <div className="px-6 py-4 border-t border-slate-200/80 bg-slate-50/60 flex items-center justify-end gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting || lineCount === 0}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 shadow-xs active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{submitting ? 'Mengimpor...' : `Impor ${lineCount} Perangkat`}</span>
-                </button>
-              </div>
-            </form>
+              </form>
+            )}
           </motion.div>
         </motion.div>
       )}
@@ -713,7 +766,7 @@ export function BulkImportModal({
   );
 }
 
-interface SnmpInspectorDrawerProps {
+interface DeviceDetailDrawerProps {
   device: Device | null;
   onClose: () => void;
   onProbe: (device: Device) => Promise<void>;
@@ -721,32 +774,20 @@ interface SnmpInspectorDrawerProps {
   onNotify?: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-interface SnmpWalkResult {
-  sysObjectId: string | null;
-  usedVersion: string;
-  entries: Array<{ oid: string; value: string }>;
-  error: string | null;
-}
-
-export function SnmpInspectorDrawer({
+export function DeviceDetailDrawer({
   device,
   onClose,
   onProbe,
   onCreateTicket,
   onNotify,
-}: SnmpInspectorDrawerProps) {
+}: DeviceDetailDrawerProps) {
   const [logs, setLogs] = useState<DeviceLog[]>([]);
   const [probeResults, setProbeResults] = useState<ProbeResult[]>([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [probing, setProbing] = useState(false);
-  const [walking, setWalking] = useState(false);
-  const [walkResult, setWalkResult] = useState<SnmpWalkResult | null>(null);
-  const [oidFilter, setOidFilter] = useState('');
   const [copiedIp, setCopiedIp] = useState(false);
 
   useEffect(() => {
-    setWalkResult(null);
-    setOidFilter('');
     setCopiedIp(false);
   }, [device?.id]);
 
@@ -807,60 +848,23 @@ export function SnmpInspectorDrawer({
 
   const handleCopyIp = async () => {
     if (!device) return;
-    const text =
-      device.snmpPort !== 161
-        ? `${device.ipAddress}:${device.snmpPort}`
-        : device.ipAddress;
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(displayedAddress);
       setCopiedIp(true);
-      onNotify?.(`Alamat IP ${text} disalin.`, 'info');
+      onNotify?.(`Alamat ${displayedAddress} disalin.`, 'info');
       setTimeout(() => setCopiedIp(false), 1600);
     } catch {
       onNotify?.('Gagal menyalin IP ke clipboard.', 'error');
     }
   };
 
-  const handleWalkSnmp = async () => {
-    if (!device) return;
-    setWalking(true);
-    setWalkResult(null);
-    setOidFilter('');
-    try {
-      const res = await authFetch(`/api/devices/${device.id}/snmp-walk`);
-      const data = await res.json();
-      if (!res.ok) {
-        setWalkResult({
-          sysObjectId: null,
-          usedVersion: device.snmpVersion,
-          entries: [],
-          error: data.error ?? 'Gagal menjalankan scan OID SNMP.',
-        });
-      } else {
-        setWalkResult(data);
-      }
-    } catch (err) {
-      setWalkResult({
-        sysObjectId: null,
-        usedVersion: device.snmpVersion,
-        entries: [],
-        error: err instanceof Error ? err.message : 'Gagal menghubungi server.',
-      });
-    } finally {
-      setWalking(false);
-    }
-  };
-
-  const filteredEntries = walkResult
-    ? walkResult.entries.filter((entry) => {
-        const q = oidFilter.trim().toLowerCase();
-        if (!q) return true;
-        return (
-          entry.oid.toLowerCase().includes(q) ||
-          entry.value.toLowerCase().includes(q)
-        );
-      })
-    : [];
+  const isRouter = device ? normalizeDeviceCategory(device.category) === 'router' : false;
+  const isUps = device ? normalizeDeviceCategory(device.category) === 'ups' : false;
+  const displayedAddress = device
+    ? isUps
+      ? `${device.ipAddress}:${device.snmpPort}`
+      : device.ipAddress
+    : '';
 
   return (
     <AnimatePresence>
@@ -892,16 +896,19 @@ export function SnmpInspectorDrawer({
                     title="Salin alamat IP"
                     className="inline-flex items-center gap-1 font-mono hover:text-blue-700 transition-colors cursor-pointer"
                   >
-                    <span>
-                      {device.ipAddress}
-                      {device.snmpPort !== 161 ? `:${device.snmpPort}` : ''}
-                    </span>
+                    <span>{displayedAddress}</span>
                     {copiedIp ? (
                       <Check className="w-3 h-3 text-emerald-600" />
                     ) : (
                       <Copy className="w-3 h-3 text-slate-400" />
                     )}
                   </button>
+                  {device.location && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">{device.location}</span>
+                    </>
+                  )}
                 </div>
                 <h3 className="text-base font-display font-bold text-slate-900 mt-0.5 truncate">
                   {device.name}
@@ -923,9 +930,7 @@ export function SnmpInspectorDrawer({
                 <div className="space-y-1">
                   <DeviceStatusIndicator
                     status={device.lastStatus}
-                    upsOutputSource={device.upsOutputSource}
-                    upsBatteryCharge={device.upsBatteryCharge}
-                    upsBatteryThreshold={device.upsBatteryThreshold}
+                    upsSnmpStatus={isUps ? device.snmpStatus : undefined}
                   />
                   <p className="text-xs text-slate-500 tabular-nums">
                     Cek terakhir: {formatDateTime(device.lastCheckedAt)}
@@ -957,10 +962,12 @@ export function SnmpInspectorDrawer({
                 </div>
               )}
 
+              {/* Probe Results */}
               {probeResults.length > 0 && (
                 <div>
-                  <h4 className="text-xs font-semibold text-slate-900 mb-3">
-                    Hasil Probe Terpisah
+                  <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
+                    <Activity className="w-4 h-4 text-blue-700" />
+                    <span>Hasil Probe</span>
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {probeResults.map((probe) => (
@@ -975,10 +982,10 @@ export function SnmpInspectorDrawer({
                           <span
                             className={
                               probe.status === 'ok'
-                                ? 'text-xs text-emerald-700'
+                                ? 'text-xs font-semibold text-emerald-700'
                                 : probe.status === 'skipped'
                                   ? 'text-xs text-slate-500'
-                                  : 'text-xs text-red-700'
+                                  : 'text-xs font-semibold text-red-700'
                             }
                           >
                             {probe.status === 'ok'
@@ -988,198 +995,206 @@ export function SnmpInspectorDrawer({
                                 : 'Gagal'}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-1 break-all">
+                        <p className="text-[11px] font-mono text-slate-500 mt-1 break-all">
                           {probe.target}
                         </p>
-                        <p className="text-[11px] text-slate-600 mt-1">
-                          {probe.latencyMs !== null
-                            ? `${probe.latencyMs} ms`
-                            : probe.errorDetail ?? 'Tidak ada latency'}
+                        <p className="text-[11px] text-slate-700 mt-1">
+                          {probe.errorDetail
+                            ? probe.errorDetail
+                            : probe.latencyMs !== null
+                              ? `${probe.latencyMs} ms`
+                              : '-'}
                         </p>
+                        {isUps && probe.probeType === 'icmp' && (
+                          <p className="text-[11px] text-slate-600 mt-1">
+                            ICMP berlaku per IP
+                          </p>
+                        )}
                       </div>
                     ))}
                   </div>
                 </div>
               )}
 
-              {/* UPS Battery Telemetry */}
-              {device.category === 'ups' && (
+              {/* Router/UPS monitoring details or the IP-only summary */}
+              {isRouter ? (
                 <div>
                   <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
-                    <BatteryCharging className="w-4 h-4 text-amber-600" />
-                    <span>Telemetry Baterai UPS</span>
+                    <ShieldCheck className="w-4 h-4 text-blue-700" />
+                    <span>Uptime &amp; Status SNMP Router</span>
                   </h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/60">
-                      <p className="text-[11px] text-slate-500">Kapasitas</p>
-                      <p className="text-lg font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
-                        {device.upsBatteryCharge !== null
-                          ? `${device.upsBatteryCharge}%`
+                  <dl className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-xs">
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Uptime (sysUpTime)</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-right tabular-nums">
+                        {device.sysUptime ?? '-'}
+                      </dd>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Nama perangkat (sysName)</dt>
+                      <dd className="font-semibold text-slate-900 text-right">
+                        {device.snmpStatus === 'ok'
+                          ? device.sysName
+                            ? `${device.name} (${device.sysName})`
+                            : 'Tidak diatur di perangkat'
                           : '-'}
-                      </p>
+                      </dd>
                     </div>
-                    <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/60">
-                      <p className="text-[11px] text-slate-500">Estimasi Backup</p>
-                      <p className="text-lg font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
-                        {device.upsBatteryMinutes !== null
-                          ? `${device.upsBatteryMinutes} mnt`
-                          : '-'}
-                      </p>
+                    <div className="px-4 py-2.5 flex justify-between gap-4 items-center">
+                      <dt className="text-slate-500">Status SNMP (Terpisah)</dt>
+                      <dd className="text-right">
+                        {device.monitorProfile === 'snmp' ? (
+                          <RouterSnmpBadge status={device.snmpStatus} />
+                        ) : (
+                          <span className="text-slate-500">Profil Internet/WAN</span>
+                        )}
+                      </dd>
                     </div>
-                    <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/60">
-                      <p className="text-[11px] text-slate-500">Tegangan</p>
-                      <p className="text-lg font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
-                        {device.upsBatteryVoltage ?? '-'}
-                      </p>
+                    {device.snmpStatus !== 'ok' && device.snmpStatus !== 'disabled' && (
+                      <div className="px-4 py-2.5 flex justify-between gap-4 bg-amber-50/70">
+                        <dt className="text-amber-800 shrink-0">Error SNMP</dt>
+                        <dd className="text-amber-900 text-right">
+                          {device.snmpError ??
+                            SNMP_STATUS_LABELS[device.snmpStatus] ??
+                            'SNMP gagal'}
+                        </dd>
+                      </div>
+                    )}
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Konfigurasi SNMP</dt>
+                      <dd className="font-mono text-slate-800 text-right">
+                        {device.monitorProfile === 'snmp'
+                          ? `${device.hasSnmpCommunity ? '****' : 'Belum diatur'} · v${device.snmpVersion} (Port ${device.snmpPort})`
+                          : 'Nonaktif'}
+                      </dd>
                     </div>
-                    <div
-                      className={`p-3 rounded-lg border ${
-                        device.upsOutputSource === 'Baterai'
-                          ? 'border-amber-300 bg-amber-50/80'
-                          : 'border-slate-200 bg-slate-50/60'
-                      }`}
-                    >
-                      <p className="text-[11px] text-slate-500">Sumber Daya</p>
-                      <p
-                        className={`text-sm font-semibold mt-1 ${
-                          device.upsOutputSource === 'Baterai'
-                            ? 'text-amber-800'
-                            : device.upsOutputSource === 'Normal (PLN)'
-                              ? 'text-emerald-700'
-                              : 'text-slate-900'
-                        }`}
-                      >
-                        {device.upsOutputSource === 'Baterai'
-                          ? 'Backup (Baterai)'
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Latensi &amp; Ambang Lambat</dt>
+                      <dd className="font-mono text-slate-900 text-right tabular-nums">
+                        {device.lastLatencyMs !== null ? `${device.lastLatencyMs} ms` : '-'} (batas{' '}
+                        {device.latencyThresholdMs} ms)
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              ) : isUps ? (
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
+                    <ShieldCheck className="w-4 h-4 text-blue-700" />
+                    <span>Telemetri SNMP UPS</span>
+                  </h4>
+                  <dl className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-xs">
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Nama perangkat (sysName)</dt>
+                      <dd className="font-semibold text-slate-900 text-right">
+                        {isUpsTelemetryMissing(device, 'sysName') ? '-' : device.sysName ?? '-'}
+                      </dd>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Uptime (hari/jam/menit)</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-right tabular-nums">
+                        {isUpsTelemetryMissing(device, 'sysUpTime') ? '-' : device.sysUptime ?? '-'}
+                      </dd>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Tegangan baterai</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-right">
+                        {isUpsTelemetryMissing(device, 'upsBatteryVoltage')
+                          ? '-'
+                          : device.upsBatteryVoltage ?? '-'}
+                      </dd>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Sumber daya</dt>
+                      <dd className="font-semibold text-slate-900 text-right">
+                        {isUpsTelemetryMissing(device, 'upsOutputSource')
+                          ? '-'
                           : device.upsOutputSource ?? '-'}
-                      </p>
+                      </dd>
                     </div>
-                  </div>
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Estimasi backup</dt>
+                      <dd className="font-mono font-semibold text-slate-900 text-right tabular-nums">
+                        {isUpsTelemetryMissing(device, 'upsBackupMinutes') ||
+                        device.upsBackupMinutes === null
+                          ? '-'
+                          : `${device.upsBackupMinutes} menit`}
+                      </dd>
+                    </div>
+                    {getUpsTelemetryMissingMessage(device) && (
+                      <div className="px-4 py-2.5 flex justify-between gap-4 bg-amber-50/70">
+                        <dt className="text-amber-800 shrink-0">Data OID</dt>
+                        <dd className="text-amber-900 text-right">
+                          {getUpsTelemetryMissingMessage(device)}
+                        </dd>
+                      </div>
+                    )}
+                    <div className="px-4 py-2.5 flex justify-between gap-4 items-center">
+                      <dt className="text-slate-500">Status SNMP</dt>
+                      <dd className="text-right">
+                        <RouterSnmpBadge status={device.snmpStatus} />
+                      </dd>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Latensi &amp; Ambang Lambat</dt>
+                      <dd className="font-mono text-slate-900 text-right tabular-nums">
+                        {device.lastLatencyMs !== null
+                          ? `${device.lastLatencyMs} ms (${device.snmpStatus === 'ok' ? 'SNMP' : 'ICMP'})`
+                          : '-'}{' '}
+                        (batas {device.latencyThresholdMs} ms, dihitung dari ICMP)
+                      </dd>
+                    </div>
+                    {device.snmpStatus !== 'ok' && device.snmpStatus !== 'disabled' && (
+                      <div className="px-4 py-2.5 flex justify-between gap-4 bg-amber-50/70">
+                        <dt className="text-amber-800 shrink-0">Penyebab</dt>
+                        <dd className="text-amber-900 text-right">
+                          {device.snmpError ??
+                            SNMP_STATUS_LABELS[device.snmpStatus] ??
+                            'SNMP gagal'}
+                        </dd>
+                      </div>
+                    )}
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Konfigurasi SNMP</dt>
+                      <dd className="font-mono text-slate-800 text-right">
+                        {`${device.hasSnmpCommunity ? '****' : 'Belum diatur'} · v${device.snmpVersion} (Port ${device.snmpPort})`}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              ) : (
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
+                    <ShieldCheck className="w-4 h-4 text-blue-700" />
+                    <span>Informasi Pemantauan (IP Only)</span>
+                  </h4>
+                  <dl className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-xs">
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Metode Probe</dt>
+                      <dd className="font-mono text-slate-900 text-right">
+                        ICMP (4 paket) + TCP (Port 80/443)
+                      </dd>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Uptime</dt>
+                      <dd className="text-slate-500 text-right">-</dd>
+                    </div>
+                    <div className="px-4 py-2.5 flex justify-between gap-4">
+                      <dt className="text-slate-500">Latensi &amp; Ambang Lambat</dt>
+                      <dd className="font-mono text-slate-900 text-right tabular-nums">
+                        {device.lastLatencyMs !== null ? `${device.lastLatencyMs} ms` : '-'} (batas{' '}
+                        {device.latencyThresholdMs} ms)
+                      </dd>
+                    </div>
+                  </dl>
                 </div>
               )}
 
-              {/* SNMP MIB-2 Details + OID Walk Scanner */}
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                    <Cpu className="w-4 h-4 text-blue-700" />
-                    <span>Pembacaan SNMP (MIB-2)</span>
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={handleWalkSnmp}
-                    disabled={walking}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 active:scale-[0.97] transition-all cursor-pointer disabled:opacity-60"
-                  >
-                    <Search className={`w-3 h-3 ${walking ? 'animate-spin' : ''}`} />
-                    <span>{walking ? 'Memindai OID...' : 'Scan OID Perangkat'}</span>
-                  </button>
-                </div>
-                <dl className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-xs">
-                  <div className="px-4 py-2.5 flex justify-between gap-4">
-                    <dt className="text-slate-500">sysName</dt>
-                    <dd className="font-mono text-slate-900 text-right">
-                      {device.sysName ?? '-'}
-                    </dd>
-                  </div>
-                  <div className="px-4 py-2.5 flex justify-between gap-4">
-                    <dt className="text-slate-500">sysUpTime</dt>
-                    <dd className="font-mono text-slate-900 text-right tabular-nums">
-                      {device.sysUptime ?? '-'}
-                    </dd>
-                  </div>
-                  <div className="px-4 py-2.5 flex justify-between gap-4">
-                    <dt className="text-slate-500">Latensi Respons</dt>
-                    <dd className="font-mono text-slate-900 text-right tabular-nums">
-                      {device.lastLatencyMs !== null ? `${device.lastLatencyMs} ms` : '-'}
-                    </dd>
-                  </div>
-                  <div className="px-4 py-2.5 flex justify-between gap-4">
-                    <dt className="text-slate-500">SNMP Community / Versi</dt>
-                    <dd className="font-mono text-slate-900 text-right">
-                      {device.snmpCommunity} · v{device.snmpVersion} (Port {device.snmpPort})
-                    </dd>
-                  </div>
-                </dl>
-
-                <AnimatePresence>
-                  {walkResult && (
-                    <motion.div
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                      className="mt-3 border border-slate-200 rounded-lg overflow-hidden"
-                    >
-                      <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <span className="font-semibold text-slate-700">
-                          Hasil Scan OID (SNMP v{walkResult.usedVersion} · {walkResult.entries.length} OID)
-                        </span>
-                        {walkResult.sysObjectId && (
-                          <span className="font-mono text-slate-500">
-                            {walkResult.sysObjectId}
-                          </span>
-                        )}
-                      </div>
-                      {walkResult.error ? (
-                        <p className="p-3 text-xs text-red-700 bg-red-50">{walkResult.error}</p>
-                      ) : walkResult.entries.length === 0 ? (
-                        <p className="p-3 text-xs text-slate-500">
-                          Tidak ada OID yang terbaca.
-                        </p>
-                      ) : (
-                        <>
-                          <div className="px-3 py-2 bg-white border-b border-slate-100 relative">
-                            <Search className="w-3 h-3 text-slate-400 absolute left-5 top-1/2 -translate-y-1/2" />
-                            <input
-                              type="text"
-                              value={oidFilter}
-                              onChange={(e) => setOidFilter(e.target.value)}
-                              placeholder="Filter OID atau nilai..."
-                              className="w-full pl-6 pr-6 py-1 text-[11px] font-mono border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-600/30 focus:border-blue-600"
-                            />
-                            {oidFilter && (
-                              <button
-                                type="button"
-                                onClick={() => setOidFilter('')}
-                                className="absolute right-5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                                aria-label="Hapus filter OID"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            )}
-                          </div>
-                          <div className="max-h-56 overflow-y-auto smooth-scroll divide-y divide-slate-100 text-[11px] font-mono">
-                            {filteredEntries.length === 0 ? (
-                              <p className="p-3 text-xs font-sans text-slate-500 text-center">
-                                Tidak ada OID yang cocok dengan "{oidFilter}".
-                              </p>
-                            ) : (
-                              filteredEntries.map((entry) => (
-                                <div
-                                  key={entry.oid}
-                                  className="px-3 py-1.5 flex items-start justify-between gap-3 hover:bg-slate-50 transition-colors"
-                                >
-                                  <span className="text-slate-500 shrink-0">{entry.oid}</span>
-                                  <span className="text-slate-900 text-right break-all">
-                                    {entry.value || '-'}
-                                  </span>
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-              </div>
-
-              {/* Transition History */}
+              {/* Status History */}
               <div>
                 <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
                   <Server className="w-4 h-4 text-slate-600" />
-                  <span>Riwayat Perubahan Status</span>
+                  <span>Riwayat Status</span>
                 </h4>
                 {loadingLogs ? (
                   <p className="text-xs text-slate-500">Memuat riwayat...</p>
@@ -1193,14 +1208,17 @@ export function SnmpInspectorDrawer({
                         className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70 transition-colors"
                       >
                         <div className="min-w-0">
-                          <p className="text-slate-800 truncate">{log.message}</p>
+                          <p className="text-slate-800 break-words">
+                            {formatDeviceLogMessage(
+                              log,
+                              device.latencyThresholdMs,
+                              isUps,
+                            )}
+                          </p>
                           <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
                             {formatDateTime(log.checkedAt)}
                           </p>
                         </div>
-                        <span className="font-mono text-[11px] text-slate-600 shrink-0 tabular-nums">
-                          {log.latencyMs !== null ? `${log.latencyMs} ms` : log.status.toUpperCase()}
-                        </span>
                       </div>
                     ))}
                   </div>

@@ -32,32 +32,44 @@ export const devices = pgTable(
     category: text('category').notNull(), // 'router' | 'switch' | 'ap' | 'ups'
     switchType: text('switch_type'), // 'access' | 'distri' | 'core' (when category === 'switch')
     location: text('location').notNull().default(''),
-    snmpCommunity: text('snmp_community').notNull().default('public'),
+    snmpCommunity: text('snmp_community').notNull().default(''),
     snmpVersion: text('snmp_version').notNull().default('2c'), // '1' | '2c'
     snmpPort: integer('snmp_port').notNull().default(161),
-    monitorProfile: text('monitor_profile').notNull().default('snmp'), // 'ip-only' | 'snmp' | 'internet'
+    monitorProfile: text('monitor_profile').notNull().default('ip-only'), // 'ip-only' | 'snmp' | 'internet'
     internetUrl: text('internet_url').notNull().default('https://www.google.com/generate_204'),
     dnsTarget: text('dns_target').notNull().default('google.com'),
-    probeMode: text('probe_mode').notNull().default('live'), // 'live' | 'ip-only' | 'simulation'
-    simState: text('sim_state').notNull().default('normal'), // 'normal' | 'down' | 'low_battery'
-    upsBatteryThreshold: integer('ups_battery_threshold').notNull().default(25),
-    lastStatus: text('last_status').notNull().default('unknown'), // 'up' | 'warning' | 'down' | 'unknown'
+    probeMode: text('probe_mode').notNull().default('live'), // 'live' | 'simulation'
+    simState: text('sim_state').notNull().default('normal'), // 'normal' | 'down' | 'slow' | 'ping_blocked'
+    latencyThresholdMs: integer('latency_threshold_ms').notNull().default(100),
+    expectedIdentity: text('expected_identity').notNull().default(''),
+    identityVerified: boolean('identity_verified').notNull().default(false),
+    consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+    downSince: timestamp('down_since'),
+    lastStatus: text('last_status').notNull().default('unknown'), // 'unknown' | 'up_verified' | 'up_unverified' | 'ping_blocked' | 'slow' | 'unreachable' | 'location_down'
     lastLatencyMs: integer('last_latency_ms'),
-    sysName: text('sys_name'),
-    sysDescr: text('sys_descr'),
+    snmpStatus: text('snmp_status').notNull().default('disabled'), // 'unknown' | 'ok' | 'timeout' | 'auth_error' | 'oid_missing' | 'disabled'
+    snmpError: text('snmp_error'),
     sysUptime: text('sys_uptime'),
-    upsBatteryCharge: integer('ups_battery_charge'),
-    upsBatteryMinutes: integer('ups_battery_minutes'),
-    upsBatteryVoltage: text('ups_battery_voltage'),
-    upsBatteryTemp: integer('ups_battery_temp'),
+    sysUptimeSeconds: integer('sys_uptime_seconds'),
+    sysName: text('sys_name'),
     upsOutputSource: text('ups_output_source'),
+    upsBatteryVoltage: text('ups_battery_voltage'),
+    upsBackupMinutes: integer('ups_backup_minutes'),
+    upsTelemetryMissing: text('ups_telemetry_missing').notNull().default(''),
+    upsBatterySince: timestamp('ups_battery_since'),
     lastError: text('last_error'),
     lastCheckedAt: timestamp('last_checked_at'),
     createdByUid: text('created_by_uid'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
-  (table) => [unique('devices_ip_port_unique').on(table.ipAddress, table.snmpPort)],
+  (table) => [
+    unique('devices_ip_port_category_unique').on(
+      table.ipAddress,
+      table.snmpPort,
+      table.category,
+    ),
+  ],
 );
 
 export const deviceLogs = pgTable('device_logs', {
@@ -65,9 +77,8 @@ export const deviceLogs = pgTable('device_logs', {
   deviceId: integer('device_id')
     .references(() => devices.id, { onDelete: 'cascade' })
     .notNull(),
-  status: text('status').notNull(), // 'up' | 'warning' | 'down'
+  status: text('status').notNull(),
   latencyMs: integer('latency_ms'),
-  upsBatteryCharge: integer('ups_battery_charge'),
   message: text('message').notNull().default(''),
   isTransition: boolean('is_transition').notNull().default(false),
   checkedAt: timestamp('checked_at').defaultNow().notNull(),
@@ -153,8 +164,9 @@ export const telegramSettings = pgTable('telegram_settings', {
   enabled: boolean('enabled').notNull().default(true),
   alertOnDown: boolean('alert_on_down').notNull().default(true),
   alertOnRecovery: boolean('alert_on_recovery').notNull().default(true),
-  alertOnUpsLow: boolean('alert_on_ups_low').notNull().default(true),
-  upsThresholdDefault: integer('ups_threshold_default').notNull().default(25),
+  alertOnRestart: boolean('alert_on_restart').notNull().default(true),
+  referenceIp1: text('reference_ip_1').notNull().default(''),
+  referenceIp2: text('reference_ip_2').notNull().default(''),
   pollIntervalSec: integer('poll_interval_sec').notNull().default(60),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

@@ -6,31 +6,29 @@ import {
   ClipboardList,
   LogOut,
   Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
+  Moon,
   RefreshCw,
   Router,
   Settings,
+  Sun,
   X,
 } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
-import {
-  AddDeviceModal,
-  BulkImportModal,
-  SnmpInspectorDrawer,
-} from './components/DeviceModals';
+import { AddDeviceModal, DeviceDetailDrawer } from './components/DeviceModals';
 import { DevicesView } from './components/DevicesView';
 import { LoginView } from './components/LoginView';
 import { SettingsView } from './components/SettingsView';
 import { CreateTicketModal, TicketsView } from './components/TicketsView';
 import { ToastContainer, type ToastMessage } from './components/Toast';
 import { authFetch, setSessionToken } from './lib/api';
-import type {
-  AppUser,
-  Device,
-  DevicesResponse,
-  SimState,
+import {
+  isUnreachableStatus,
+  STATUS_LABELS,
+  type AppUser,
+  type Device,
+  type DeviceStatus,
+  type DevicesResponse,
+  type SimState,
 } from './types/monitoring';
 
 type ActiveTab = 'dashboard' | 'devices' | 'tickets' | 'settings';
@@ -42,10 +40,16 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const sidebarCollapsed = true;
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [darkMode, setDarkMode] = useState(() => {
+    const savedTheme = window.localStorage.getItem('theme');
+    return savedTheme
+      ? savedTheme === 'dark'
+      : window.matchMedia('(prefers-color-scheme: dark)').matches;
+  });
 
   // Devices & Monitoring State
   const [devicesData, setDevicesData] = useState<DevicesResponse | null>(null);
@@ -54,6 +58,7 @@ export default function App() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [switchTypeFilter, setSwitchTypeFilter] = useState('all');
+  const [locationFilter, setLocationFilter] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [pollingNow, setPollingNow] = useState(false);
@@ -62,7 +67,6 @@ export default function App() {
   // Modals & Drawers
   const [addDeviceOpen, setAddDeviceOpen] = useState(false);
   const [editingDevice, setEditingDevice] = useState<Device | null>(null);
-  const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [inspectingDevice, setInspectingDevice] = useState<Device | null>(null);
   const [createTicketOpen, setCreateTicketOpen] = useState(false);
   const [ticketDeviceTarget, setTicketDeviceTarget] = useState<Device | null>(null);
@@ -98,6 +102,12 @@ export default function App() {
   useEffect(() => {
     refreshAuthStatus();
   }, [refreshAuthStatus]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    document.documentElement.style.colorScheme = darkMode ? 'dark' : 'light';
+    window.localStorage.setItem('theme', darkMode ? 'dark' : 'light');
+  }, [darkMode]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -150,6 +160,7 @@ export default function App() {
       if (categoryFilter === 'switch' && switchTypeFilter !== 'all') {
         params.set('switchType', switchTypeFilter);
       }
+      if (locationFilter.trim()) params.set('location', locationFilter.trim());
 
       const res = await authFetch(`/api/devices?${params.toString()}`);
       if (res.status === 401) {
@@ -177,6 +188,7 @@ export default function App() {
     statusFilter,
     categoryFilter,
     switchTypeFilter,
+    locationFilter,
     inspectingDevice?.id,
   ]);
 
@@ -192,7 +204,7 @@ export default function App() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, statusFilter, categoryFilter, switchTypeFilter, pageSize]);
+  }, [search, statusFilter, categoryFilter, switchTypeFilter, locationFilter, pageSize]);
 
   useEffect(() => {
     if (!appUser) return;
@@ -229,10 +241,17 @@ export default function App() {
       const data = await res.json();
       await fetchDevices();
       if (res.ok && data.result) {
-        pushToast(
-          `Pemindaian selesai (${data.result.checked} perangkat diperiksa).`,
-          'success',
-        );
+        if (data.result.monitorDisconnected) {
+          pushToast(
+            'Monitor terputus — IP referensi tidak merespons, status ditahan.',
+            'error',
+          );
+        } else {
+          pushToast(
+            `Pemindaian selesai (${data.result.checked} perangkat diperiksa).`,
+            'success',
+          );
+        }
       }
     } catch {
       pushToast('Gagal memindai perangkat.', 'error');
@@ -242,43 +261,71 @@ export default function App() {
   };
 
   const handleProbeSingle = async (device: Device) => {
-    const res = await authFetch(`/api/devices/${device.id}/probe`, { method: 'POST' });
-    await fetchDevices();
-    if (res.ok) {
-      const data = await res.json();
-      const statusLabel =
-        data.device?.lastStatus === 'up'
-          ? 'Probe Berhasil'
-          : data.device?.lastStatus === 'warning'
-            ? 'Peringatan UPS'
-            : 'Perangkat Mati';
-      pushToast(`${device.name}: ${statusLabel}`, data.device?.lastStatus === 'down' ? 'error' : 'success');
+    try {
+      const res = await authFetch(`/api/devices/${device.id}/probe`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      await fetchDevices();
+      if (!res.ok) {
+        pushToast(data.error ?? `Gagal memeriksa ${device.name}.`, 'error');
+        return;
+      }
+      const status = (data.device?.lastStatus ?? 'unknown') as DeviceStatus;
+      const statusLabel = STATUS_LABELS[status] ?? 'Belum dicek';
+      pushToast(
+        `${device.name}: ${statusLabel}`,
+        isUnreachableStatus(status) ? 'error' : status === 'slow' ? 'info' : 'success',
+      );
+    } catch {
+      pushToast(`Gagal memeriksa ${device.name}.`, 'error');
     }
   };
 
   const handleDeleteDevice = async (device: Device) => {
-    const res = await authFetch(`/api/devices/${device.id}`, { method: 'DELETE' });
-    await fetchDevices();
-    if (res.ok) {
+    try {
+      const res = await authFetch(`/api/devices/${device.id}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      await fetchDevices();
+      if (!res.ok) {
+        pushToast(data.error ?? `Gagal menghapus "${device.name}".`, 'error');
+        return;
+      }
       pushToast(`Perangkat "${device.name}" berhasil dihapus.`, 'info');
+    } catch {
+      pushToast(`Gagal menghapus "${device.name}".`, 'error');
     }
   };
 
   const handleSeedDemo = async () => {
-    const res = await authFetch('/api/devices/seed-demo', { method: 'POST' });
-    await fetchDevices();
-    if (res.ok) {
+    try {
+      const res = await authFetch('/api/devices/seed-demo', { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      await fetchDevices();
+      if (!res.ok) {
+        pushToast(data.error ?? 'Gagal membuat data contoh perangkat.', 'error');
+        return;
+      }
       pushToast('Perangkat contoh simulasi lab siap dipantau.', 'success');
+    } catch {
+      pushToast('Gagal membuat data contoh perangkat.', 'error');
     }
   };
 
   const handleSimStateChange = async (device: Device, simState: SimState) => {
-    await authFetch(`/api/devices/${device.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ simState }),
-    });
-    await fetchDevices();
-    pushToast(`Simulasi "${device.name}" diubah ke ${simState}.`, 'info');
+    try {
+      const res = await authFetch(`/api/devices/${device.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ simState }),
+      });
+      const data = await res.json().catch(() => ({}));
+      await fetchDevices();
+      if (!res.ok) {
+        pushToast(data.error ?? `Gagal mengubah simulasi "${device.name}".`, 'error');
+        return;
+      }
+      pushToast(`Simulasi "${device.name}" diubah ke ${simState}.`, 'info');
+    } catch {
+      pushToast(`Gagal mengubah simulasi "${device.name}".`, 'error');
+    }
   };
 
   if (!authReady) {
@@ -315,14 +362,14 @@ export default function App() {
       label: 'Monitoring 60 Detik',
       icon: Activity,
       meta:
-        devicesData?.summary.down && devicesData.summary.down > 0
-          ? `${devicesData.summary.down} mati`
+        devicesData?.summary.unreachable && devicesData.summary.unreachable > 0
+          ? `${devicesData.summary.unreachable} gangguan`
           : undefined,
       metaTone: 'alert',
     },
     {
       id: 'devices',
-      label: 'Perangkat & SNMP',
+      label: 'Perangkat Jaringan',
       icon: Router,
       meta: devicesData ? String(devicesData.summary.total) : undefined,
       metaTone: 'default',
@@ -338,7 +385,7 @@ export default function App() {
     },
     devices: {
       section: 'Inventaris',
-      title: 'Perangkat Jaringan & SNMP',
+      title: 'Perangkat Jaringan & Pemantauan IP',
     },
     tickets: {
       section: 'Operasional',
@@ -355,6 +402,10 @@ export default function App() {
   const ringOffset = ringCircumference * (1 - pollProgress);
   const sidebarExpanded = !sidebarCollapsed || sidebarHovered;
   const isHoverRevealed = sidebarCollapsed && sidebarHovered;
+  const detailDevice = inspectingDevice
+    ? (devicesData?.devices.find((device) => device.id === inspectingDevice.id) ??
+      inspectingDevice)
+    : null;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -398,32 +449,6 @@ export default function App() {
               )}
             </div>
 
-            {sidebarExpanded && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSidebarCollapsed((prev) => !prev);
-                  setSidebarHovered(false);
-                }}
-                title={
-                  sidebarCollapsed
-                    ? 'Tampilkan sidebar permanen'
-                    : 'Perkecil ke mode ikon (hover untuk reveal)'
-                }
-                aria-label={
-                  sidebarCollapsed
-                    ? 'Tampilkan sidebar permanen'
-                    : 'Perkecil sidebar'
-                }
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
-              >
-                {sidebarCollapsed ? (
-                  <PanelLeftOpen className="w-4 h-4" />
-                ) : (
-                  <PanelLeftClose className="w-4 h-4" />
-                )}
-              </button>
-            )}
           </div>
 
           <nav className="flex-1 px-3 py-4 space-y-1">
@@ -431,63 +456,65 @@ export default function App() {
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (
-                <motion.button
-                  key={item.id}
-                  type="button"
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{
-                    duration: 0.2,
-                    delay: idx * 0.04,
-                    ease: [0.16, 1, 0.3, 1],
-                  }}
-                  onClick={() => handleTabChange(item.id)}
-                  title={!sidebarExpanded ? item.label : undefined}
-                  className={`relative w-full flex items-center py-2.5 rounded-lg text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
-                    sidebarExpanded
-                      ? 'justify-between gap-2 px-3'
-                      : 'justify-center px-2'
-                  } ${
-                    active
-                      ? 'text-blue-700 font-semibold'
-                      : 'text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-900'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="sidebarActiveNav"
-                      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0 bg-blue-50/90 border border-blue-100 rounded-lg"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="relative z-10 flex items-center gap-2.5 min-w-0">
-                    <Icon className="w-4 h-4 shrink-0" />
-                    {sidebarExpanded && (
+                <div key={item.id}>
+                  <motion.button
+                    type="button"
+                    initial={{ opacity: 0, x: -10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{
+                      duration: 0.2,
+                      delay: idx * 0.04,
+                      ease: [0.16, 1, 0.3, 1],
+                    }}
+                    onClick={() => handleTabChange(item.id)}
+                    title={!sidebarExpanded ? item.label : undefined}
+                    className={`relative w-full flex items-center py-2.5 rounded-lg text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
+                      sidebarExpanded
+                        ? 'justify-between gap-2 px-3'
+                        : 'justify-center px-2'
+                    } ${
+                      active
+                        ? 'text-blue-700 font-semibold'
+                        : 'text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-900'
+                    }`}
+                  >
+                    {active && (
                       <motion.span
-                        initial={{ opacity: 0, x: -6 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                        className="truncate"
-                      >
-                        {item.label}
-                      </motion.span>
+                        layoutId="sidebarActiveNav"
+                        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-0 bg-blue-50/90 border border-blue-100 rounded-lg"
+                        aria-hidden="true"
+                      />
                     )}
-                  </span>
-                  {sidebarExpanded && item.meta && (
-                    <span
-                      className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
-                        item.metaTone === 'alert'
-                          ? 'text-red-600 font-semibold'
-                          : active
-                            ? 'text-blue-700'
-                            : 'text-slate-400'
-                      }`}
-                    >
-                      {item.meta}
+                    <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {sidebarExpanded && (
+                        <motion.span
+                          initial={{ opacity: 0, x: -6 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                          className="truncate"
+                        >
+                          {item.label}
+                        </motion.span>
+                      )}
                     </span>
-                  )}
-                </motion.button>
+                    {sidebarExpanded && item.meta && (
+                      <span
+                        className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
+                          item.metaTone === 'alert'
+                            ? 'text-red-600 font-semibold'
+                            : active
+                              ? 'text-blue-700'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {item.meta}
+                      </span>
+                    )}
+                  </motion.button>
+
+                </div>
               );
             })}
           </nav>
@@ -580,36 +607,38 @@ export default function App() {
                     const Icon = item.icon;
                     const active = activeTab === item.id;
                     return (
-                      <motion.button
-                        key={item.id}
-                        type="button"
-                        initial={{ opacity: 0, x: -12 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        transition={{
-                          duration: 0.18,
-                          delay: 0.05 + idx * 0.04,
-                          ease: [0.16, 1, 0.3, 1],
-                        }}
-                        onClick={() => {
-                          handleTabChange(item.id);
-                          setMobileMenuOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-blue-50 text-blue-700 font-semibold'
-                            : 'text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Icon className="w-4 h-4" />
-                          <span>{item.label}</span>
-                        </span>
-                        {item.meta && (
-                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                            {item.meta}
+                      <div key={item.id}>
+                        <motion.button
+                          type="button"
+                          initial={{ opacity: 0, x: -12 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          transition={{
+                            duration: 0.18,
+                            delay: 0.05 + idx * 0.04,
+                            ease: [0.16, 1, 0.3, 1],
+                          }}
+                          onClick={() => {
+                            handleTabChange(item.id);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-blue-50 text-blue-700 font-semibold'
+                              : 'text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Icon className="w-4 h-4" />
+                            <span>{item.label}</span>
                           </span>
-                        )}
-                      </motion.button>
+                          {item.meta && (
+                            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                              {item.meta}
+                            </span>
+                          )}
+                        </motion.button>
+
+                      </div>
                     );
                   })}
                 </nav>
@@ -700,23 +729,25 @@ export default function App() {
                 />
                 <span>{pollingNow ? 'Memindai...' : 'Cek Sekarang'}</span>
               </button>
-              {appUser.role === 'admin' && activeTab === 'dashboard' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingDevice(null);
-                    setAddDeviceOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] rounded-lg transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Tambah IP</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setDarkMode((current) => !current)}
+                aria-label={darkMode ? 'Aktifkan mode terang' : 'Aktifkan mode malam'}
+                aria-pressed={darkMode}
+                title={darkMode ? 'Mode terang' : 'Mode malam'}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 active:scale-[0.98] transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {darkMode ? (
+                  <Sun className="w-3.5 h-3.5" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">{darkMode ? 'Mode Terang' : 'Mode Malam'}</span>
+              </button>
             </div>
           </header>
 
-          <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+          <main className="flex-1 p-4 sm:p-8 w-full min-w-0">
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeTab}
@@ -736,6 +767,8 @@ export default function App() {
                     onStatusFilterChange={setStatusFilter}
                     categoryFilter={categoryFilter}
                     onCategoryFilterChange={setCategoryFilter}
+                    locationFilter={locationFilter}
+                    onLocationFilterChange={setLocationFilter}
                     page={page}
                     pageSize={pageSize}
                     onPageChange={setPage}
@@ -771,7 +804,6 @@ export default function App() {
                       setEditingDevice(null);
                       setAddDeviceOpen(true);
                     }}
-                    onOpenBulkModal={() => setBulkImportOpen(true)}
                     onEditDevice={(d) => {
                       setEditingDevice(d);
                       setAddDeviceOpen(true);
@@ -833,24 +865,17 @@ export default function App() {
           onSaved={() => {
             fetchDevices();
             pushToast(
-              editingDevice ? 'Perubahan perangkat disimpan.' : 'Perangkat baru ditambahkan & diuji.',
+              editingDevice
+                ? 'Perubahan perangkat disimpan.'
+                : 'Perangkat baru ditambahkan & diuji.',
               'success',
             );
           }}
           editingDevice={editingDevice}
         />
 
-        <BulkImportModal
-          open={bulkImportOpen}
-          onClose={() => setBulkImportOpen(false)}
-          onImported={() => {
-            fetchDevices();
-            pushToast('Impor daftar IP selesai diproses.', 'success');
-          }}
-        />
-
-        <SnmpInspectorDrawer
-          device={inspectingDevice}
+        <DeviceDetailDrawer
+          device={detailDevice}
           onClose={() => setInspectingDevice(null)}
           onProbe={handleProbeSingle}
           onCreateTicket={(d) => {

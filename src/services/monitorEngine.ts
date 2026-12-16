@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import { resolve4 } from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import { promisify } from 'node:util';
 import { eq } from 'drizzle-orm';
@@ -12,13 +14,20 @@ import {
   probeResults,
   telegramSettings,
 } from '../db/schema.ts';
+import { decryptSecret } from '../lib/crypto.ts';
+import {
+  formatDurationId,
+  isReachableStatus,
+  isUnreachableStatus,
+  type DeviceStatus,
+  type SnmpStatus,
+} from '../types/monitoring.ts';
 
 const execFileAsync = promisify(execFile);
 
-const OID_SYS_DESCR = '1.3.6.1.2.1.1.1.0';
-const OID_SYS_OBJECT_ID = '1.3.6.1.2.1.1.2.0';
 const OID_SYS_UPTIME = '1.3.6.1.2.1.1.3.0';
 const OID_SYS_NAME = '1.3.6.1.2.1.1.5.0';
+const OID_SYS_OBJECT_ID = '1.3.6.1.2.1.1.2.0';
 
 export interface ProbeStepResult {
   probeType: 'icmp' | 'tcp' | 'dns' | 'http' | 'snmp';
@@ -28,24 +37,25 @@ export interface ProbeStepResult {
   errorDetail: string | null;
 }
 
-export interface ProbeResult {
-  status: 'up' | 'warning' | 'degraded' | 'down';
+export interface EvaluatedDeviceOutcome {
+  nextStatus: DeviceStatus;
   latencyMs: number | null;
-  sysName: string | null;
-  sysDescr: string | null;
+  identityVerified: boolean;
+  consecutiveFailures: number;
+  downSince: Date | null;
+  snmpStatus: SnmpStatus;
+  snmpError: string | null;
   sysUptime: string | null;
-  upsBatteryCharge: number | null;
-  upsBatteryMinutes: number | null;
-  upsBatteryVoltage: string | null;
-  upsBatteryTemp: number | null;
-  upsOutputSource: string | null;
+  sysUptimeSeconds: number | null;
+  sysName: string | null;
+  upsOutputSource?: string | null;
+  upsBatteryVoltage?: string | null;
+  upsBackupMinutes?: number | null;
+  upsTelemetryMissing?: string[];
+  routerRestarted: boolean;
+  prevUptimeLabel: string | null;
   error: string | null;
   probeResults: ProbeStepResult[];
-}
-
-export interface SnmpWalkEntry {
-  oid: string;
-  value: string;
 }
 
 export interface MonitorRuntimeState {
@@ -56,6 +66,8 @@ export interface MonitorRuntimeState {
   lastPollDurationMs: number | null;
   nextPollAt: string | null;
   lastCycleCount: number;
+  monitorDisconnected: boolean;
+  monitorDisconnectReason: string | null;
 }
 
 const runtimeState: MonitorRuntimeState = {
@@ -66,12 +78,29 @@ const runtimeState: MonitorRuntimeState = {
   lastPollDurationMs: null,
   nextPollAt: null,
   lastCycleCount: 0,
+  monitorDisconnected: false,
+  monitorDisconnectReason: null,
 };
 
 let pollTimer: NodeJS.Timeout | null = null;
 
 export function getMonitorRuntimeState(): MonitorRuntimeState {
   return { ...runtimeState };
+}
+
+export function formatWibTime(date: Date = new Date()): string {
+  return (
+    date.toLocaleString('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }) + ' WIB'
+  );
 }
 
 /**
@@ -92,18 +121,11 @@ export function validateTargetIpv4(ip: string): { valid: boolean; reason?: strin
   if (a === 0 || a === 127 || (a === 169 && b === 254) || a >= 224) {
     return {
       valid: false,
-      reason: 'Alamat IP loopback (127.x), link-local (169.254.x), atau multicast tidak diizinkan.',
+      reason:
+        'Alamat IP loopback (127.x), link-local (169.254.x), atau multicast tidak diizinkan.',
     };
   }
   return { valid: true };
-}
-
-function formatTimeticks(ticks: number): string {
-  const totalSeconds = Math.floor(ticks / 100);
-  const days = Math.floor(totalSeconds / 86400);
-  const hours = Math.floor((totalSeconds % 86400) / 3600);
-  const mins = Math.floor((totalSeconds % 3600) / 60);
-  return `${days}h ${hours}j ${mins}m`;
 }
 
 function parseSnmpString(val: unknown): string | null {
@@ -114,137 +136,269 @@ function parseSnmpString(val: unknown): string | null {
   return text.length > 0 ? text : null;
 }
 
-function parseSnmpNumber(val: unknown): number | null {
-  if (typeof val === 'number') {
-    return Number.isFinite(val) ? val : null;
-  }
-  const str = parseSnmpString(val);
-  if (!str) return null;
-  const match = /-?\d+(?:\.\d+)?/.exec(str);
-  if (!match) return null;
-  const num = Number(match[0]);
-  return Number.isFinite(num) ? num : null;
+interface IcmpOutcome {
+  step: ProbeStepResult;
+  packetLossPct: number;
+  received: number;
 }
 
-function formatVoltage(raw: number, unitScale: '0.1V' | '1V'): string {
-  if (unitScale === '1V') {
-    return `${raw.toFixed(1)} V`;
-  }
-  if (!Number.isInteger(raw)) {
-    return `${raw.toFixed(1)} V`;
-  }
-  // Standard UPS-MIB & XPPC report 0.1 VDC (e.g., 136 = 13.6V, 542 = 54.2V).
-  // If an agent returns < 100 as whole volts (e.g. 24 or 48), preserve as-is.
-  const volts = raw >= 100 ? raw / 10 : raw;
-  return `${volts.toFixed(1)} V`;
-}
-
-function mapUpsOutputSource(code: number): string {
-  switch (code) {
-    case 2:
-      return 'Mati';
-    case 3:
-      return 'Normal (PLN)';
-    case 4:
-      return 'Bypass';
-    case 5:
-      return 'Baterai';
-    case 6:
-      return 'Booster';
-    case 7:
-      return 'Reducer';
-    default:
-      return 'Lainnya';
-  }
-}
-
-function mapApcOutputStatus(code: number): string {
-  switch (code) {
-    case 2:
-      return 'Normal (PLN)';
-    case 3:
-      return 'Baterai';
-    case 4:
-      return 'Booster';
-    case 5:
-    case 7:
-    case 11:
-      return 'Mati';
-    case 6:
-    case 9:
-    case 10:
-      return 'Bypass';
-    case 12:
-      return 'Reducer';
-    default:
-      return 'Lainnya';
-  }
-}
-
-async function probeIcmp(ip: string): Promise<ProbeStepResult> {
+/**
+ * ICMP probe: 4 packets, 2 second timeout per packet.
+ */
+async function probeIcmp(ip: string): Promise<IcmpOutcome> {
   const started = Date.now();
+  const isWin = process.platform === 'win32';
+  const args = isWin ? ['-n', '4', '-w', '2000', ip] : ['-c', '4', '-W', '2', ip];
+
   try {
-    const isWin = process.platform === 'win32';
-    const args = isWin ? ['-n', '1', '-w', '1200', ip] : ['-c', '1', '-W', '1', ip];
-    const { stdout } = await execFileAsync('ping', args, { timeout: 2000 });
-    const match = /time[=<]\s*([\d.]+)\s*ms/i.exec(stdout);
-    const parsedMs = match ? Math.round(Number(match[1])) : Date.now() - started;
+    const { stdout } = await execFileAsync('ping', args, { timeout: 12_000 });
+
+    let received = 0;
+    let packetLossPct = 100;
+
+    if (isWin) {
+      const rxMatch = /Received\s*=\s*(\d+)/i.exec(stdout);
+      const lossMatch = /\((\d+)%\s*loss\)/i.exec(stdout);
+      received = rxMatch ? Number(rxMatch[1]) : 0;
+      packetLossPct = lossMatch ? Number(lossMatch[1]) : Math.round(((4 - received) / 4) * 100);
+    } else {
+      const txRxMatch = /(\d+)\s+packets?\s+transmitted,\s+(\d+)\s+(?:packets?\s+)?received/i.exec(
+        stdout,
+      );
+      const lossMatch = /(\d+(?:\.\d+)?)%\s*packet\s*loss/i.exec(stdout);
+      if (txRxMatch) {
+        const tx = Math.max(1, Number(txRxMatch[1]));
+        received = Number(txRxMatch[2]);
+        packetLossPct = Math.round(((tx - received) / tx) * 100);
+      } else if (lossMatch) {
+        packetLossPct = Math.round(Number(lossMatch[1]));
+        received = Math.round(4 * (1 - packetLossPct / 100));
+      }
+    }
+
+    if (received <= 0) {
+      return {
+        step: {
+          probeType: 'icmp',
+          status: 'failed',
+          latencyMs: null,
+          target: `${ip} (4 paket)`,
+          errorDetail: 'ICMP timeout atau diblokir (100% packet loss)',
+        },
+        packetLossPct: 100,
+        received: 0,
+      };
+    }
+
+    let avgMs: number | null = null;
+    if (isWin) {
+      const avgMatch = /Average\s*=\s*(\d+)\s*ms/i.exec(stdout);
+      if (avgMatch) avgMs = Math.max(1, Number(avgMatch[1]));
+    } else {
+      const rttMatch = /rtt\s+min\/avg\/max\/[^=]*=\s*[\d.]+\/([\d.]+)\//i.exec(stdout);
+      if (rttMatch) avgMs = Math.max(1, Math.round(Number(rttMatch[1])));
+    }
+
+    if (avgMs === null) {
+      const times = [...stdout.matchAll(/time[=<]\s*([\d.]+)\s*ms/gi)].map((m) =>
+        Number(m[1]),
+      );
+      if (times.length > 0) {
+        avgMs = Math.max(1, Math.round(times.reduce((a, b) => a + b, 0) / times.length));
+      } else {
+        avgMs = Math.max(1, Math.round((Date.now() - started) / 4));
+      }
+    }
+
     return {
-      probeType: 'icmp',
-      status: 'ok',
-      latencyMs: Math.max(1, parsedMs),
-      target: ip,
-      errorDetail: null,
+      step: {
+        probeType: 'icmp',
+        status: 'ok',
+        latencyMs: avgMs,
+        target: `${ip} (${received}/4 paket)`,
+        errorDetail:
+          packetLossPct > 0 ? `Packet loss ${packetLossPct}% (${received}/4 diterima)` : null,
+      },
+      packetLossPct,
+      received,
     };
   } catch {
     return {
-      probeType: 'icmp',
-      status: 'failed',
-      latencyMs: null,
-      target: ip,
-      errorDetail: 'ICMP timeout atau diblokir',
+      step: {
+        probeType: 'icmp',
+        status: 'failed',
+        latencyMs: null,
+        target: `${ip} (4 paket)`,
+        errorDetail: 'ICMP timeout atau diblokir (100% packet loss)',
+      },
+      packetLossPct: 100,
+      received: 0,
     };
   }
 }
 
-async function probeTcp(ip: string): Promise<ProbeStepResult> {
-  const started = Date.now();
-  const ports = [80, 443, 22, 23, 8291];
-  for (const port of ports) {
-    const ok = await new Promise<boolean>((resolve) => {
-      const socket = new net.Socket();
-      socket.setTimeout(800);
-      socket.once('connect', () => {
-        socket.destroy();
-        resolve(true);
-      });
-      socket.once('timeout', () => {
-        socket.destroy();
-        resolve(false);
-      });
-      socket.once('error', () => {
-        socket.destroy();
-        resolve(false);
-      });
-      socket.connect(port, ip);
+interface TcpOutcome {
+  step: ProbeStepResult;
+  openPort: number | null;
+}
+
+/**
+ * TCP probe: ports 80 and 443 only (timeout 2s).
+ */
+async function probeTcp(ip: string): Promise<TcpOutcome> {
+  const ports = [80, 443];
+  const sockets: net.Socket[] = [];
+  let finished = false;
+
+  const cleanupAll = (except?: net.Socket) => {
+    for (const s of sockets) {
+      if (s !== except && !s.destroyed) {
+        s.destroy();
+      }
+    }
+  };
+
+  try {
+    const winner = await new Promise<{ port: number; latencyMs: number } | null>((resolve) => {
+      let remaining = ports.length;
+
+      for (const port of ports) {
+        const socket = new net.Socket();
+        sockets.push(socket);
+        const portStarted = Date.now();
+        let settled = false;
+
+        const failOne = () => {
+          if (settled) return;
+          settled = true;
+          if (!socket.destroyed) socket.destroy();
+          remaining -= 1;
+          if (remaining === 0 && !finished) {
+            finished = true;
+            resolve(null);
+          }
+        };
+
+        socket.setTimeout(2000);
+        socket.once('connect', () => {
+          if (settled || finished) {
+            socket.destroy();
+            return;
+          }
+          settled = true;
+          finished = true;
+          const latencyMs = Math.max(1, Date.now() - portStarted);
+          socket.destroy();
+          cleanupAll(socket);
+          resolve({ port, latencyMs });
+        });
+        socket.once('timeout', failOne);
+        socket.once('error', failOne);
+        socket.connect(port, ip);
+      }
     });
-    if (ok) {
+
+    if (winner) {
       return {
-        probeType: 'tcp',
-        status: 'ok',
-        latencyMs: Math.max(1, Date.now() - started),
-        target: `${ip}:${port}`,
-        errorDetail: null,
+        step: {
+          probeType: 'tcp',
+          status: 'ok',
+          latencyMs: winner.latencyMs,
+          target: `${ip}:${winner.port}`,
+          errorDetail: null,
+        },
+        openPort: winner.port,
       };
     }
+
+    return {
+      step: {
+        probeType: 'tcp',
+        status: 'failed',
+        latencyMs: null,
+        target: `${ip}:80/443`,
+        errorDetail: 'Port TCP 80 dan 443 tidak merespons',
+      },
+      openPort: null,
+    };
+  } finally {
+    cleanupAll();
   }
-  return {
-    probeType: 'tcp',
-    status: 'failed',
-    latencyMs: null,
-    target: `${ip}:80/443/22/23/8291`,
-    errorDetail: 'Tidak ada port management TCP umum yang terbuka',
-  };
+}
+
+/**
+ * Safely inspect HTTP/HTTPS <title> or Server banner strictly on the target device IP (no redirects).
+ */
+async function probeHttpDeviceBanner(ip: string, port: number): Promise<string | null> {
+  const validation = validateTargetIpv4(ip);
+  if (!validation.valid) return null;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+
+    const timer = setTimeout(() => finish(null), 1800);
+    const requester = port === 443 ? https.request : http.request;
+
+    try {
+      const req = requester(
+        {
+          host: ip,
+          port,
+          path: '/',
+          method: 'GET',
+          timeout: 1600,
+          rejectUnauthorized: false,
+          headers: {
+            'User-Agent': 'NetGov-Monitor/1.0',
+            Accept: 'text/html,*/*',
+          },
+        },
+        (res) => {
+          const serverHeader =
+            typeof res.headers.server === 'string' ? res.headers.server.trim() : '';
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (chunk: string) => {
+            if (body.length < 16_384) {
+              body += chunk;
+            } else {
+              res.destroy();
+            }
+          });
+          res.on('end', () => {
+            clearTimeout(timer);
+            const titleMatch = /<title[^>]*>([^<]{1,120})<\/title>/i.exec(body);
+            const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
+            const combined = [title, serverHeader].filter(Boolean).join(' · ');
+            finish(combined || null);
+          });
+          res.on('error', () => {
+            clearTimeout(timer);
+            finish(serverHeader || null);
+          });
+        },
+      );
+
+      req.on('timeout', () => {
+        req.destroy();
+        clearTimeout(timer);
+        finish(null);
+      });
+      req.on('error', () => {
+        clearTimeout(timer);
+        finish(null);
+      });
+      req.end();
+    } catch {
+      clearTimeout(timer);
+      finish(null);
+    }
+  });
 }
 
 async function probeDns(target: string): Promise<ProbeStepResult> {
@@ -300,6 +454,85 @@ async function probeHttp(url: string): Promise<ProbeStepResult> {
   }
 }
 
+interface RouterSnmpResult {
+  ok: boolean;
+  snmpStatus: SnmpStatus;
+  latencyMs: number | null;
+  sysUptime: string | null;
+  sysUptimeSeconds: number | null;
+  sysNameInternal: string | null;
+  error: string | null;
+  upsOutputSource?: string | null;
+  upsBatteryVoltage?: string | null;
+  upsBackupMinutes?: number | null;
+  upsTelemetryMissing?: string[];
+}
+
+function classifySnmpFailure(
+  err: Error | null,
+  varbinds?: snmp.Varbind[],
+): { snmpStatus: SnmpStatus; error: string } {
+  if (err) {
+    const msg = err.message || '';
+    if (/timed?\s*out/i.test(msg) || err.name === 'RequestTimedOutError') {
+      return {
+        snmpStatus: 'timeout',
+        error: 'Timeout — perangkat tidak merespons SNMP UDP (periksa firewall/ACL atau SNMP aktif)',
+      };
+    }
+    if (/authorization|community|badcommunity|authentication/i.test(msg)) {
+      return {
+        snmpStatus: 'auth_error',
+        error: 'Community salah atau akses SNMP ditolak perangkat',
+      };
+    }
+    if (/nosuchname|nosuchobject|nosuchinstance/i.test(msg)) {
+      return {
+        snmpStatus: 'oid_missing',
+        error: 'OID sysUpTime (1.3.6.1.2.1.1.3.0) tidak ditemukan pada perangkat',
+      };
+    }
+    return {
+      snmpStatus: 'timeout',
+      error: 'Gagal query SNMP',
+    };
+  }
+
+  if (!varbinds || varbinds.length === 0) {
+    return {
+      snmpStatus: 'oid_missing',
+      error: 'OID sysUpTime tidak dikembalikan oleh agen SNMP',
+    };
+  }
+
+  return {
+    snmpStatus: 'oid_missing',
+    error: 'OID sysUpTime (1.3.6.1.2.1.1.3.0) tidak tersedia',
+  };
+}
+
+function createMonitoredSnmpSession(
+  ip: string,
+  community: string,
+  version: number,
+  port: number,
+): snmp.Session {
+  const session = snmp.createSession(ip, community, {
+    port: port || 161,
+    retries: 1,
+    timeout: 3000,
+    version,
+  });
+  let errorLogged = false;
+  session.on('error', (error) => {
+    if (errorLogged) return;
+    errorLogged = true;
+    const errorType = error instanceof Error ? error.name : 'UnknownError';
+    console.error(`SNMP response processing failed for ${ip}:${port} (${errorType}).`);
+  });
+  return session;
+}
+
 function getSingleOid(
   session: snmp.Session,
   oid: string,
@@ -320,7 +553,7 @@ function getSingleOid(
   });
 }
 
-async function getOidsResilient(
+async function getRouterOidsResilient(
   session: snmp.Session,
   oids: string[],
 ): Promise<{ values: Map<string, unknown>; error: string | null }> {
@@ -331,1123 +564,755 @@ async function getOidsResilient(
   }>((resolve) => {
     session.get(oids, (err, varbinds) => {
       const map = new Map<string, unknown>();
-      if (err || !varbinds) {
-        resolve({ ok: false, values: map, error: err?.message ?? 'SNMP timeout' });
-        return;
-      }
-      for (const vb of varbinds) {
-        if (!snmp.isVarbindError(vb)) {
-          map.set(vb.oid, vb.value);
+      if (varbinds) {
+        for (const vb of varbinds) {
+          if (!snmp.isVarbindError(vb)) {
+            map.set(vb.oid, vb.value);
+          }
         }
       }
-      resolve({ ok: true, values: map, error: null });
+      resolve({
+        ok: !err,
+        values: map,
+        error: err?.message ?? null,
+      });
     });
   });
 
-  if (batchResult.ok) {
+  const missingOids = oids.filter((oid) => !batchResult.values.has(oid));
+  if (batchResult.ok && missingOids.length === 0) {
     return { values: batchResult.values, error: null };
   }
 
-  // On SNMPv1 agents, a single unsupported OID causes NoSuchName for the whole batch.
-  // Retry individually unless the batch timed out completely.
-  const isTimeout = /timed? out/i.test(batchResult.error ?? '');
-  if (!isTimeout && oids.length > 1) {
-    const map = new Map<string, unknown>();
-    const singles = await Promise.all(oids.map((oid) => getSingleOid(session, oid)));
-    let anySuccess = false;
+  const isTimeout = /timed?\s*out/i.test(batchResult.error ?? '');
+  if (!isTimeout && missingOids.length > 0) {
+    const singles = await Promise.all(missingOids.map((oid) => getSingleOid(session, oid)));
     singles.forEach((res, idx) => {
-      if (res.ok) {
-        anySuccess = true;
-        map.set(oids[idx], res.value);
-      }
+      if (res.ok) batchResult.values.set(missingOids[idx], res.value);
     });
-    if (anySuccess) {
-      return { values: map, error: null };
+    if (batchResult.values.size > 0) {
+      return { values: batchResult.values, error: null };
     }
   }
 
-  return { values: new Map(), error: batchResult.error };
+  return {
+    values: batchResult.values,
+    error: batchResult.error,
+  };
 }
 
-function walkSubtree(
-  session: snmp.Session,
-  baseOid: string,
-  maxItems = 80,
-  timeoutMs = 2000,
-): Promise<Map<string, unknown>> {
-  return new Promise((resolve) => {
-    const map = new Map<string, unknown>();
-    let settled = false;
-
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(map);
-    };
-
-    const timer = setTimeout(finish, timeoutMs);
-
-    try {
-      session.subtree(
-        baseOid,
-        20,
-        (varbinds) => {
-          for (const vb of varbinds) {
-            if (!snmp.isVarbindError(vb)) {
-              map.set(vb.oid, vb.value);
-            }
-            if (map.size >= maxItems) {
-              return true;
-            }
-          }
-          return false;
-        },
-        () => {
-          finish();
-        },
-      );
-    } catch {
-      finish();
-    }
-  });
+interface UpsOidProfile {
+  enterpriseIds: string[];
+  backupOids: string[];
+  voltageOids: string[];
+  sourceOids: string[];
+  onBatteryOids?: string[];
+  inputVoltageOids?: string[];
+  inputVoltageBatteryThreshold?: number;
+  runtimeFormat: 'minutes' | 'seconds' | 'hundredths' | 'mixed' | 'huawei';
+  voltageFormat: 'tenths' | 'whole';
+  sourceFormat: 'standard' | 'apc' | 'huawei';
 }
 
-function findPrefixValue(map: Map<string, unknown>, prefix: string): unknown {
-  if (map.has(`${prefix}.0`)) return map.get(`${prefix}.0`);
-  if (map.has(`${prefix}.1`)) return map.get(`${prefix}.1`);
-  if (map.has(prefix)) return map.get(prefix);
-  for (const [oid, val] of map.entries()) {
-    if (oid === prefix || oid.startsWith(`${prefix}.`)) {
-      return val;
-    }
-  }
-  return undefined;
-}
-
-function findAllPrefixNumbers(map: Map<string, unknown>, prefix: string): number[] {
-  const nums: number[] = [];
-  for (const [oid, val] of map.entries()) {
-    if (oid === prefix || oid.startsWith(`${prefix}.`)) {
-      const n = parseSnmpNumber(val);
-      if (n !== null) nums.push(n);
-    }
-  }
-  return nums;
-}
+const UPS_OID_PROFILES: UpsOidProfile[] = [
+  {
+    enterpriseIds: [],
+    backupOids: ['1.3.6.1.2.1.33.1.2.3'],
+    voltageOids: ['1.3.6.1.2.1.33.1.2.5'],
+    sourceOids: ['1.3.6.1.2.1.33.1.4.1'],
+    onBatteryOids: ['1.3.6.1.2.1.33.1.2.2'],
+    inputVoltageOids: ['1.3.6.1.2.1.33.1.3.3.1.3'],
+    inputVoltageBatteryThreshold: 0,
+    runtimeFormat: 'minutes',
+    voltageFormat: 'tenths',
+    sourceFormat: 'standard',
+  },
+  {
+    enterpriseIds: ['935'],
+    backupOids: ['1.3.6.1.4.1.935.1.1.1.2.2.4'],
+    voltageOids: ['1.3.6.1.4.1.935.1.1.1.2.2.2'],
+    sourceOids: ['1.3.6.1.4.1.935.1.1.1.4.1.1'],
+    onBatteryOids: ['1.3.6.1.4.1.935.1.1.1.2.1.2'],
+    inputVoltageOids: ['1.3.6.1.4.1.935.1.1.1.3.2.1'],
+    inputVoltageBatteryThreshold: 50,
+    runtimeFormat: 'mixed',
+    voltageFormat: 'tenths',
+    sourceFormat: 'apc',
+  },
+  {
+    enterpriseIds: ['318'],
+    backupOids: ['1.3.6.1.4.1.318.1.1.1.2.2.3'],
+    voltageOids: ['1.3.6.1.4.1.318.1.1.1.2.2.8'],
+    sourceOids: ['1.3.6.1.4.1.318.1.1.1.4.1.1'],
+    onBatteryOids: ['1.3.6.1.4.1.318.1.1.1.2.1.2'],
+    runtimeFormat: 'hundredths',
+    voltageFormat: 'whole',
+    sourceFormat: 'apc',
+  },
+  {
+    enterpriseIds: ['4555'],
+    backupOids: ['1.3.6.1.4.1.4555.1.1.1.1.2.3'],
+    voltageOids: ['1.3.6.1.4.1.4555.1.1.1.1.2.5'],
+    sourceOids: ['1.3.6.1.4.1.4555.1.1.1.1.4.1'],
+    onBatteryOids: ['1.3.6.1.4.1.4555.1.1.1.1.2.2'],
+    runtimeFormat: 'minutes',
+    voltageFormat: 'tenths',
+    sourceFormat: 'standard',
+  },
+  {
+    enterpriseIds: ['534'],
+    backupOids: ['1.3.6.1.4.1.534.1.2.1'],
+    voltageOids: ['1.3.6.1.4.1.534.1.2.2'],
+    sourceOids: ['1.3.6.1.4.1.534.1.4.5'],
+    runtimeFormat: 'seconds',
+    voltageFormat: 'whole',
+    sourceFormat: 'standard',
+  },
+  {
+    enterpriseIds: ['3808'],
+    backupOids: ['1.3.6.1.4.1.3808.1.1.1.2.2.4'],
+    voltageOids: ['1.3.6.1.4.1.3808.1.1.1.2.2.2'],
+    sourceOids: ['1.3.6.1.4.1.3808.1.1.1.4.1.1'],
+    onBatteryOids: ['1.3.6.1.4.1.3808.1.1.1.2.1.2'],
+    runtimeFormat: 'hundredths',
+    voltageFormat: 'tenths',
+    sourceFormat: 'apc',
+  },
+  {
+    enterpriseIds: ['5491'],
+    backupOids: [
+      '1.3.6.1.4.1.5491.10.1.3.1.3',
+      '1.3.6.1.4.1.5491.1.3.1.3',
+    ],
+    voltageOids: [
+      '1.3.6.1.4.1.5491.10.1.3.1.4',
+      '1.3.6.1.4.1.5491.1.3.1.4',
+    ],
+    sourceOids: [
+      '1.3.6.1.4.1.5491.10.1.5.1.1',
+      '1.3.6.1.4.1.5491.1.5.1.1',
+    ],
+    runtimeFormat: 'minutes',
+    voltageFormat: 'tenths',
+    sourceFormat: 'standard',
+  },
+  {
+    enterpriseIds: ['476'],
+    backupOids: ['1.3.6.1.4.1.476.1.42.3.5.1.19'],
+    voltageOids: ['1.3.6.1.4.1.476.1.42.3.5.1.20'],
+    sourceOids: ['1.3.6.1.4.1.476.1.42.3.5.2.1'],
+    runtimeFormat: 'minutes',
+    voltageFormat: 'tenths',
+    sourceFormat: 'standard',
+  },
+  {
+    enterpriseIds: ['2011'],
+    backupOids: ['1.3.6.1.4.1.2011.6.174.1.6.2'],
+    voltageOids: ['1.3.6.1.4.1.2011.6.174.1.6.3'],
+    sourceOids: ['1.3.6.1.4.1.2011.6.174.1.2.102.1.1'],
+    runtimeFormat: 'huawei',
+    voltageFormat: 'tenths',
+    sourceFormat: 'huawei',
+  },
+  {
+    enterpriseIds: ['2254'],
+    backupOids: ['1.3.6.1.4.1.2254.2.4.7.7'],
+    voltageOids: ['1.3.6.1.4.1.2254.2.4.7.3'],
+    sourceOids: ['1.3.6.1.4.1.2254.2.4.5.1'],
+    runtimeFormat: 'minutes',
+    voltageFormat: 'tenths',
+    sourceFormat: 'standard',
+  },
+];
 
 interface UpsTelemetry {
-  upsBatteryCharge: number | null;
-  upsBatteryMinutes: number | null;
-  upsBatteryVoltage: string | null;
-  upsBatteryTemp: number | null;
   upsOutputSource: string | null;
-  upsBatteryLowFlag: boolean;
+  upsBatteryVoltage: string | null;
+  upsBackupMinutes: number | null;
 }
 
-function parseRfc1628Map(map: Map<string, unknown>): UpsTelemetry {
-  let upsBatteryCharge: number | null = null;
-  let upsBatteryMinutes: number | null = null;
-  let upsBatteryVoltage: string | null = null;
-  let upsBatteryTemp: number | null = null;
-  let upsOutputSource: string | null = null;
-  let upsBatteryLowFlag = false;
+async function readKnownUpsOidValues(
+  session: snmp.Session,
+  prefixes: string[],
+): Promise<Map<string, unknown>> {
+  const values = new Map<string, unknown>();
+  await Promise.all(
+    prefixes.map(
+      (prefix) =>
+        new Promise<void>((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve();
+          };
+          const timer = setTimeout(finish, 6500);
 
-  const battStatus = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.2.1.33.1.2.1'));
-  if (battStatus === 3 || battStatus === 4) {
-    upsBatteryLowFlag = true;
+          try {
+            session.subtree(
+              prefix,
+              1,
+              (varbinds) => {
+                for (const varbind of varbinds) {
+                  if (
+                    !snmp.isVarbindError(varbind) &&
+                    varbind.oid.startsWith(`${prefix}.`)
+                  ) {
+                    values.set(prefix, varbind.value);
+                    finish();
+                    return true;
+                  }
+                }
+                return false;
+              },
+              () => finish(),
+            );
+          } catch {
+            finish();
+          }
+        }),
+    ),
+  );
+  return values;
+}
+
+function parseUpsNumber(value: unknown): number | null {
+  const text = parseSnmpString(value);
+  if (text === null) return null;
+  const parsed = Number(text);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function convertUpsMinutes(value: number, format: UpsOidProfile['runtimeFormat']): number {
+  if (format === 'seconds') return Math.round(value / 60);
+  if (format === 'hundredths') return Math.round(value / 6000);
+  if (format === 'mixed') {
+    if (value > 100_000) return Math.round(value / 6000);
+    if (value > 300) return Math.round(value / 60);
   }
+  if (format === 'huawei' && value > 300) return Math.round(value / 60);
+  return Math.round(value);
+}
 
-  const secondsOnBatt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.2.1.33.1.2.2'));
-  const mins = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.2.1.33.1.2.3'));
-  if (mins !== null && mins >= 0) upsBatteryMinutes = Math.round(mins);
+function formatUpsVoltage(value: number, format: UpsOidProfile['voltageFormat']): string {
+  const volts = format === 'tenths' ? value / 10 : value;
+  return `${volts.toFixed(1)} V`;
+}
 
-  const charge = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.2.1.33.1.2.4'));
-  if (charge !== null && charge >= 0 && charge <= 100) {
-    upsBatteryCharge = Math.round(charge);
+function mapUpsSource(value: number, format: UpsOidProfile['sourceFormat']): string {
+  if (format === 'huawei') {
+    if (value === 4) return 'Baterai';
+    if (value === 3 || value === 5) return 'Normal (PLN)';
+    if (value === 2) return 'Bypass';
+    if (value === 1) return 'Output nonaktif';
+    return 'Lainnya';
   }
-
-  const volt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.2.1.33.1.2.5'));
-  if (volt !== null && volt >= 0) {
-    upsBatteryVoltage = formatVoltage(volt, '0.1V');
+  if (format === 'apc') {
+    if (value === 2) return 'Normal (PLN)';
+    if (value === 3) return 'Baterai';
+    if (value === 4 || value === 12) return value === 4 ? 'Booster' : 'Reducer';
+    if ([6, 9, 10].includes(value)) return 'Bypass';
+    if ([5, 7, 11].includes(value)) return 'Output nonaktif';
+    return 'Lainnya';
   }
-
-  const temp = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.2.1.33.1.2.7'));
-  if (temp !== null && temp > -30 && temp < 150) {
-    upsBatteryTemp = Math.round(temp);
+  switch (value) {
+    case 2:
+      return 'Output nonaktif';
+    case 3:
+      return 'Normal (PLN)';
+    case 4:
+      return 'Bypass';
+    case 5:
+      return 'Baterai';
+    case 6:
+      return 'Booster';
+    case 7:
+      return 'Reducer';
+    default:
+      return 'Lainnya';
   }
+}
 
-  const src = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.2.1.33.1.4.1'));
-  if (src !== null) {
-    upsOutputSource = mapUpsOutputSource(src);
-  }
-
-  const inputVoltages = findAllPrefixNumbers(map, '1.3.6.1.2.1.33.1.3.3.1.3');
-  const inputIsZero =
-    inputVoltages.length > 0 && inputVoltages.every((v) => v >= 0 && v <= 50);
-
-  if (
-    ((secondsOnBatt !== null && secondsOnBatt > 0) || inputIsZero) &&
-    upsOutputSource !== 'Mati'
-  ) {
-    upsOutputSource = 'Baterai';
-  }
-
-  return {
-    upsBatteryCharge,
-    upsBatteryMinutes,
-    upsBatteryVoltage,
-    upsBatteryTemp,
-    upsOutputSource,
-    upsBatteryLowFlag,
+async function queryUpsProfile(
+  session: snmp.Session,
+  profile: UpsOidProfile,
+): Promise<UpsTelemetry> {
+  const prefixes = [
+    ...new Set([
+      ...profile.backupOids,
+      ...profile.voltageOids,
+      ...profile.sourceOids,
+      ...(profile.onBatteryOids ?? []),
+      ...(profile.inputVoltageOids ?? []),
+    ]),
+  ];
+  const values = await readKnownUpsOidValues(session, prefixes);
+  const firstValue = (oids: string[]) => {
+    for (const oid of oids) {
+      const value = parseUpsNumber(values.get(oid));
+      if (value !== null && value >= 0) return value;
+    }
+    return null;
   };
-}
-
-function parseXppc935Map(map: Map<string, unknown>): UpsTelemetry {
-  let upsBatteryCharge: number | null = null;
-  let upsBatteryMinutes: number | null = null;
-  let upsBatteryVoltage: string | null = null;
-  let upsBatteryTemp: number | null = null;
-  let upsOutputSource: string | null = null;
-  let upsBatteryLowFlag = false;
-
-  const battStatus = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.935.1.1.1.2.1.1'));
-  if (battStatus === 3 || battStatus === 4) upsBatteryLowFlag = true;
-
-  const secOnBatt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.935.1.1.1.2.1.2'));
-  const charge = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.935.1.1.1.2.2.1'));
-  if (charge !== null && charge >= 0 && charge <= 100) {
-    upsBatteryCharge = Math.round(charge);
-  }
-
-  const volt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.935.1.1.1.2.2.2'));
-  if (volt !== null && volt >= 0) {
-    upsBatteryVoltage = formatVoltage(volt, '0.1V');
-  }
-
-  const rawTemp = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.935.1.1.1.2.2.3'));
-  if (rawTemp !== null && rawTemp > -30) {
-    upsBatteryTemp = rawTemp > 100 ? Math.round(rawTemp / 10) : Math.round(rawTemp);
-  }
-
-  const runtime = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.935.1.1.1.2.2.4'));
-  if (runtime !== null && runtime >= 0) {
-    if (runtime > 100_000) upsBatteryMinutes = Math.round(runtime / 6000);
-    else if (runtime > 300) upsBatteryMinutes = Math.round(runtime / 60);
-    else upsBatteryMinutes = Math.round(runtime);
-  }
-
-  const outStatus = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.935.1.1.1.4.1.1'));
-  if (outStatus !== null) {
-    upsOutputSource = mapApcOutputStatus(outStatus);
-  }
-
-  const inVolt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.935.1.1.1.3.2.1'));
-  if (
-    ((secOnBatt !== null && secOnBatt > 0) || (inVolt !== null && inVolt <= 50)) &&
-    upsOutputSource !== 'Mati'
-  ) {
-    upsOutputSource = 'Baterai';
-  }
-
-  return {
-    upsBatteryCharge,
-    upsBatteryMinutes,
-    upsBatteryVoltage,
-    upsBatteryTemp,
-    upsOutputSource,
-    upsBatteryLowFlag,
-  };
-}
-
-function parseApc318Map(map: Map<string, unknown>): UpsTelemetry {
-  let upsBatteryCharge: number | null = null;
-  let upsBatteryMinutes: number | null = null;
-  let upsBatteryVoltage: string | null = null;
-  let upsBatteryTemp: number | null = null;
-  let upsOutputSource: string | null = null;
-  let upsBatteryLowFlag = false;
-
-  const battStatus = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.318.1.1.1.2.1.1'));
-  if (battStatus === 3 || battStatus === 4) upsBatteryLowFlag = true;
-
-  const ticksOnBatt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.318.1.1.1.2.1.2'));
-  const charge = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.318.1.1.1.2.2.1'));
-  if (charge !== null && charge >= 0 && charge <= 100) {
-    upsBatteryCharge = Math.round(charge);
-  }
-
-  const temp = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.318.1.1.1.2.2.2'));
-  if (temp !== null && temp > -30 && temp < 150) upsBatteryTemp = Math.round(temp);
-
-  const ticksRem = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.318.1.1.1.2.2.3'));
-  if (ticksRem !== null && ticksRem >= 0) {
-    upsBatteryMinutes = Math.round(ticksRem / 6000);
-  }
-
-  const volt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.318.1.1.1.2.2.8'));
-  if (volt !== null && volt >= 0) {
-    upsBatteryVoltage = formatVoltage(volt, '1V');
-  }
-
-  const outStatus = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.318.1.1.1.4.1.1'));
-  if (outStatus !== null) {
-    upsOutputSource = mapApcOutputStatus(outStatus);
-  }
-
-  if (ticksOnBatt !== null && ticksOnBatt > 0 && upsOutputSource !== 'Mati') {
-    upsOutputSource = 'Baterai';
-  }
-
-  return {
-    upsBatteryCharge,
-    upsBatteryMinutes,
-    upsBatteryVoltage,
-    upsBatteryTemp,
-    upsOutputSource,
-    upsBatteryLowFlag,
-  };
-}
-
-function parseSocomec4555Map(map: Map<string, unknown>): UpsTelemetry {
-  let upsBatteryCharge: number | null = null;
-  let upsBatteryMinutes: number | null = null;
-  let upsBatteryVoltage: string | null = null;
-  let upsBatteryTemp: number | null = null;
-  let upsOutputSource: string | null = null;
-  let upsBatteryLowFlag = false;
-
-  const status = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.4555.1.1.1.1.2.1'));
-  if (status === 3 || status === 4) upsBatteryLowFlag = true;
-  const secOnBatt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.4555.1.1.1.1.2.2'));
-  const mins = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.4555.1.1.1.1.2.3'));
-  if (mins !== null && mins >= 0) upsBatteryMinutes = Math.round(mins);
-  const charge = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.4555.1.1.1.1.2.4'));
-  if (charge !== null && charge >= 0 && charge <= 100) upsBatteryCharge = Math.round(charge);
-  const volt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.4555.1.1.1.1.2.5'));
-  if (volt !== null && volt >= 0) upsBatteryVoltage = formatVoltage(volt, '0.1V');
-  const temp = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.4555.1.1.1.1.2.6'));
-  if (temp !== null && temp > -30 && temp < 150) upsBatteryTemp = Math.round(temp);
-  const src = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.4555.1.1.1.1.4.1'));
-  if (src !== null) upsOutputSource = mapUpsOutputSource(src);
-  if (secOnBatt !== null && secOnBatt > 0 && upsOutputSource !== 'Mati') {
+  const backup = firstValue(profile.backupOids);
+  const voltage = firstValue(profile.voltageOids);
+  const source = firstValue(profile.sourceOids);
+  const onBattery = firstValue(profile.onBatteryOids ?? []);
+  const inputVoltage = firstValue(profile.inputVoltageOids ?? []);
+  const batteryDetected =
+    (onBattery !== null && onBattery > 0) ||
+    (inputVoltage !== null &&
+      profile.inputVoltageBatteryThreshold !== undefined &&
+      inputVoltage <= profile.inputVoltageBatteryThreshold);
+  let upsOutputSource = source === null ? null : mapUpsSource(source, profile.sourceFormat);
+  if (batteryDetected && upsOutputSource !== 'Output nonaktif') {
     upsOutputSource = 'Baterai';
   }
   return {
-    upsBatteryCharge,
-    upsBatteryMinutes,
-    upsBatteryVoltage,
-    upsBatteryTemp,
+    upsBackupMinutes: backup === null ? null : convertUpsMinutes(backup, profile.runtimeFormat),
+    upsBatteryVoltage:
+      voltage === null ? null : formatUpsVoltage(voltage, profile.voltageFormat),
     upsOutputSource,
-    upsBatteryLowFlag,
-  };
-}
-
-function parseEaton534Map(map: Map<string, unknown>): UpsTelemetry {
-  let upsBatteryCharge: number | null = null;
-  let upsBatteryMinutes: number | null = null;
-  let upsBatteryVoltage: string | null = null;
-  let upsOutputSource: string | null = null;
-  let upsBatteryLowFlag = false;
-
-  const secRem = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.534.1.2.1'));
-  if (secRem !== null && secRem >= 0) upsBatteryMinutes = Math.round(secRem / 60);
-  const volt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.534.1.2.2'));
-  if (volt !== null && volt >= 0) upsBatteryVoltage = formatVoltage(volt, '1V');
-  const charge = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.534.1.2.4'));
-  if (charge !== null && charge >= 0 && charge <= 100) upsBatteryCharge = Math.round(charge);
-  const lowStatus = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.534.1.2.5'));
-  if (lowStatus === 2 || lowStatus === 3 || lowStatus === 4) upsBatteryLowFlag = true;
-  const src = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.534.1.4.5'));
-  if (src !== null) upsOutputSource = mapUpsOutputSource(src);
-
-  return {
-    upsBatteryCharge,
-    upsBatteryMinutes,
-    upsBatteryVoltage,
-    upsBatteryTemp: null,
-    upsOutputSource,
-    upsBatteryLowFlag,
-  };
-}
-
-function parseCyberPower3808Map(map: Map<string, unknown>): UpsTelemetry {
-  let upsBatteryCharge: number | null = null;
-  let upsBatteryMinutes: number | null = null;
-  let upsBatteryVoltage: string | null = null;
-  let upsBatteryTemp: number | null = null;
-  let upsOutputSource: string | null = null;
-  let upsBatteryLowFlag = false;
-
-  const status = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.3808.1.1.1.2.1.1'));
-  if (status === 3 || status === 4) upsBatteryLowFlag = true;
-  const ticksOnBatt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.3808.1.1.1.2.1.2'));
-  const charge = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.3808.1.1.1.2.2.1'));
-  if (charge !== null && charge >= 0 && charge <= 100) upsBatteryCharge = Math.round(charge);
-  const volt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.3808.1.1.1.2.2.2'));
-  if (volt !== null && volt >= 0) upsBatteryVoltage = formatVoltage(volt, '0.1V');
-  const temp = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.3808.1.1.1.2.2.3'));
-  if (temp !== null && temp > -30 && temp < 150) upsBatteryTemp = Math.round(temp);
-  const ticksRem = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.3808.1.1.1.2.2.4'));
-  if (ticksRem !== null && ticksRem >= 0) upsBatteryMinutes = Math.round(ticksRem / 6000);
-  const outStatus = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.3808.1.1.1.4.1.1'));
-  if (outStatus !== null) upsOutputSource = mapApcOutputStatus(outStatus);
-  if (ticksOnBatt !== null && ticksOnBatt > 0 && upsOutputSource !== 'Mati') {
-    upsOutputSource = 'Baterai';
-  }
-  return {
-    upsBatteryCharge,
-    upsBatteryMinutes,
-    upsBatteryVoltage,
-    upsBatteryTemp,
-    upsOutputSource,
-    upsBatteryLowFlag,
   };
 }
 
 function mergeUpsTelemetry(base: UpsTelemetry, next: UpsTelemetry): UpsTelemetry {
   return {
-    upsBatteryCharge: base.upsBatteryCharge ?? next.upsBatteryCharge,
-    upsBatteryMinutes: base.upsBatteryMinutes ?? next.upsBatteryMinutes,
-    upsBatteryVoltage: base.upsBatteryVoltage ?? next.upsBatteryVoltage,
-    upsBatteryTemp: base.upsBatteryTemp ?? next.upsBatteryTemp,
     upsOutputSource:
       next.upsOutputSource === 'Baterai'
         ? 'Baterai'
         : base.upsOutputSource ?? next.upsOutputSource,
-    upsBatteryLowFlag: base.upsBatteryLowFlag || next.upsBatteryLowFlag,
+    upsBatteryVoltage: base.upsBatteryVoltage ?? next.upsBatteryVoltage,
+    upsBackupMinutes: base.upsBackupMinutes ?? next.upsBackupMinutes,
   };
 }
 
-function hasUsableUpsData(t: UpsTelemetry): boolean {
-  return (
-    t.upsBatteryCharge !== null ||
-    t.upsOutputSource !== null ||
-    t.upsBatteryVoltage !== null
+function hasUpsTelemetry(telemetry: UpsTelemetry): boolean {
+  return Boolean(
+    telemetry.upsOutputSource ||
+      telemetry.upsBatteryVoltage ||
+      telemetry.upsBackupMinutes !== null,
   );
 }
 
-function parseRiello5491Map(map: Map<string, unknown>): UpsTelemetry {
-  let upsBatteryCharge: number | null = null;
-  let upsBatteryMinutes: number | null = null;
-  let upsBatteryVoltage: string | null = null;
-  let upsBatteryTemp: number | null = null;
-  let upsOutputSource: string | null = null;
-  let upsBatteryLowFlag = false;
-
-  // Riello UPS MIB (1.3.6.1.4.1.5491.10.1 or .1.3.6.1.4.1.5491.1)
-  const charge = parseSnmpNumber(
-    findPrefixValue(map, '1.3.6.1.4.1.5491.10.1.3.1.2') ??
-      findPrefixValue(map, '1.3.6.1.4.1.5491.1.3.1.2'),
-  );
-  if (charge !== null && charge >= 0 && charge <= 100) upsBatteryCharge = Math.round(charge);
-
-  const mins = parseSnmpNumber(
-    findPrefixValue(map, '1.3.6.1.4.1.5491.10.1.3.1.3') ??
-      findPrefixValue(map, '1.3.6.1.4.1.5491.1.3.1.3'),
-  );
-  if (mins !== null && mins >= 0) upsBatteryMinutes = Math.round(mins);
-
-  const volt = parseSnmpNumber(
-    findPrefixValue(map, '1.3.6.1.4.1.5491.10.1.3.1.4') ??
-      findPrefixValue(map, '1.3.6.1.4.1.5491.1.3.1.4'),
-  );
-  if (volt !== null && volt >= 0) upsBatteryVoltage = formatVoltage(volt, '0.1V');
-
-  const temp = parseSnmpNumber(
-    findPrefixValue(map, '1.3.6.1.4.1.5491.10.1.3.1.6') ??
-      findPrefixValue(map, '1.3.6.1.4.1.5491.1.3.1.6'),
-  );
-  if (temp !== null && temp > -30 && temp < 150) upsBatteryTemp = Math.round(temp);
-
-  const low = parseSnmpNumber(
-    findPrefixValue(map, '1.3.6.1.4.1.5491.10.1.3.1.1') ??
-      findPrefixValue(map, '1.3.6.1.4.1.5491.1.3.1.1'),
-  );
-  if (low === 3 || low === 4) upsBatteryLowFlag = true;
-
-  const src = parseSnmpNumber(
-    findPrefixValue(map, '1.3.6.1.4.1.5491.10.1.5.1.1') ??
-      findPrefixValue(map, '1.3.6.1.4.1.5491.1.5.1.1'),
-  );
-  if (src !== null) upsOutputSource = mapUpsOutputSource(src);
-
-  return {
-    upsBatteryCharge,
-    upsBatteryMinutes,
-    upsBatteryVoltage,
-    upsBatteryTemp,
-    upsOutputSource,
-    upsBatteryLowFlag,
-  };
-}
-
-function parseLiebert476Map(map: Map<string, unknown>): UpsTelemetry {
-  let upsBatteryCharge: number | null = null;
-  let upsBatteryMinutes: number | null = null;
-  let upsBatteryVoltage: string | null = null;
-  let upsBatteryTemp: number | null = null;
-  let upsOutputSource: string | null = null;
-  let upsBatteryLowFlag = false;
-
-  const charge = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.476.1.42.3.5.1.18'));
-  if (charge !== null && charge >= 0 && charge <= 100) upsBatteryCharge = Math.round(charge);
-  const mins = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.476.1.42.3.5.1.19'));
-  if (mins !== null && mins >= 0) upsBatteryMinutes = Math.round(mins);
-  const volt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.476.1.42.3.5.1.20'));
-  if (volt !== null && volt >= 0) upsBatteryVoltage = formatVoltage(volt, '0.1V');
-  const temp = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.476.1.42.3.5.1.22'));
-  if (temp !== null && temp > -30 && temp < 150) upsBatteryTemp = Math.round(temp);
-  const src = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.476.1.42.3.5.2.1'));
-  if (src !== null) upsOutputSource = mapUpsOutputSource(src);
-  const battLow = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.476.1.42.3.5.1.2'));
-  if (battLow === 2 || battLow === 3) upsBatteryLowFlag = true;
-
-  return {
-    upsBatteryCharge,
-    upsBatteryMinutes,
-    upsBatteryVoltage,
-    upsBatteryTemp,
-    upsOutputSource,
-    upsBatteryLowFlag,
-  };
-}
-
-function parseHuawei2011Map(map: Map<string, unknown>): UpsTelemetry {
-  let upsBatteryCharge: number | null = null;
-  let upsBatteryMinutes: number | null = null;
-  let upsBatteryVoltage: string | null = null;
-  let upsBatteryTemp: number | null = null;
-  let upsOutputSource: string | null = null;
-  const upsBatteryLowFlag = false;
-
-  const charge = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2011.6.174.1.6.1'));
-  if (charge !== null && charge >= 0 && charge <= 100) upsBatteryCharge = Math.round(charge);
-  const secRem = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2011.6.174.1.6.2'));
-  if (secRem !== null && secRem >= 0) {
-    upsBatteryMinutes = secRem > 300 ? Math.round(secRem / 60) : Math.round(secRem);
-  }
-  const volt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2011.6.174.1.6.3'));
-  if (volt !== null && volt >= 0) upsBatteryVoltage = formatVoltage(volt, '0.1V');
-  const temp = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2011.6.174.1.6.5'));
-  if (temp !== null && temp > -30 && temp < 150) upsBatteryTemp = Math.round(temp);
-  const src = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2011.6.174.1.2.102.1.1'));
-  if (src !== null) {
-    // Huawei: 1=no power, 2=bypass, 3=normal, 4=battery, 5=combined
-    if (src === 4) upsOutputSource = 'Baterai';
-    else if (src === 3 || src === 5) upsOutputSource = 'Normal (PLN)';
-    else if (src === 2) upsOutputSource = 'Bypass';
-    else if (src === 1) upsOutputSource = 'Mati';
-  }
-
-  return {
-    upsBatteryCharge,
-    upsBatteryMinutes,
-    upsBatteryVoltage,
-    upsBatteryTemp,
-    upsOutputSource,
-    upsBatteryLowFlag,
-  };
-}
-
-function parseDelta2254Map(map: Map<string, unknown>): UpsTelemetry {
-  let upsBatteryCharge: number | null = null;
-  let upsBatteryMinutes: number | null = null;
-  let upsBatteryVoltage: string | null = null;
-  let upsBatteryTemp: number | null = null;
-  let upsOutputSource: string | null = null;
-  let upsBatteryLowFlag = false;
-
-  const status = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2254.2.4.7.1'));
-  if (status === 2 || status === 3) upsBatteryLowFlag = true;
-  const volt = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2254.2.4.7.3'));
-  if (volt !== null && volt >= 0) upsBatteryVoltage = formatVoltage(volt, '0.1V');
-  const charge = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2254.2.4.7.6'));
-  if (charge !== null && charge >= 0 && charge <= 100) upsBatteryCharge = Math.round(charge);
-  const mins = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2254.2.4.7.7'));
-  if (mins !== null && mins >= 0) upsBatteryMinutes = Math.round(mins);
-  const temp = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2254.2.4.7.8'));
-  if (temp !== null && temp > -30 && temp < 150) upsBatteryTemp = Math.round(temp);
-  const src = parseSnmpNumber(findPrefixValue(map, '1.3.6.1.4.1.2254.2.4.5.1'));
-  if (src !== null) upsOutputSource = mapUpsOutputSource(src);
-
-  return {
-    upsBatteryCharge,
-    upsBatteryMinutes,
-    upsBatteryVoltage,
-    upsBatteryTemp,
-    upsOutputSource,
-    upsBatteryLowFlag,
-  };
-}
-
-async function queryUpsTelemetry(
-  session: snmp.Session,
-  sysObjectId: string | null,
-): Promise<UpsTelemetry> {
-  let telemetry: UpsTelemetry = {
-    upsBatteryCharge: null,
-    upsBatteryMinutes: null,
-    upsBatteryVoltage: null,
-    upsBatteryTemp: null,
-    upsOutputSource: null,
-    upsBatteryLowFlag: false,
-  };
-
-  // 1. Standard RFC 1628 UPS-MIB (Battery + Input Voltage + Output Source)
-  const rfcMap = await walkSubtree(session, '1.3.6.1.2.1.33.1', 80, 4500);
-  if (rfcMap.size > 0) {
-    telemetry = mergeUpsTelemetry(telemetry, parseRfc1628Map(rfcMap));
-  }
-
-  if (telemetry.upsBatteryCharge !== null && telemetry.upsOutputSource !== null) {
-    return telemetry;
-  }
-
-  // 2. Vendor Enterprise MIBs (prioritize vendor matching sysObjectID if available)
-  const vendorProbes: Array<{
-    enterpriseId: string;
-    run: () => Promise<UpsTelemetry>;
-  }> = [
-    {
-      enterpriseId: '935',
-      run: async () =>
-        parseXppc935Map(await walkSubtree(session, '1.3.6.1.4.1.935.1.1.1', 60, 4000)),
-    },
-    {
-      enterpriseId: '318',
-      run: async () =>
-        parseApc318Map(await walkSubtree(session, '1.3.6.1.4.1.318.1.1.1', 60, 4000)),
-    },
-    {
-      enterpriseId: '4555',
-      run: async () =>
-        parseSocomec4555Map(
-          await walkSubtree(session, '1.3.6.1.4.1.4555.1.1.1.1', 50, 4000),
-        ),
-    },
-    {
-      enterpriseId: '534',
-      run: async () =>
-        parseEaton534Map(await walkSubtree(session, '1.3.6.1.4.1.534.1', 50, 4000)),
-    },
-    {
-      enterpriseId: '3808',
-      run: async () =>
-        parseCyberPower3808Map(
-          await walkSubtree(session, '1.3.6.1.4.1.3808.1.1.1', 55, 4000),
-        ),
-    },
-    {
-      enterpriseId: '5491',
-      run: async () =>
-        parseRiello5491Map(await walkSubtree(session, '1.3.6.1.4.1.5491', 55, 4000)),
-    },
-    {
-      enterpriseId: '476',
-      run: async () =>
-        parseLiebert476Map(
-          await walkSubtree(session, '1.3.6.1.4.1.476.1.42.3.5', 50, 4000),
-        ),
-    },
-    {
-      enterpriseId: '2011',
-      run: async () =>
-        parseHuawei2011Map(
-          await walkSubtree(session, '1.3.6.1.4.1.2011.6.174', 50, 4000),
-        ),
-    },
-    {
-      enterpriseId: '2254',
-      run: async () =>
-        parseDelta2254Map(await walkSubtree(session, '1.3.6.1.4.1.2254.2.4', 50, 4000)),
-    },
-  ];
-
-  const matchEnt = sysObjectId ? /1\.3\.6\.1\.4\.1\.(\d+)/.exec(sysObjectId) : null;
-  const preferredId = matchEnt?.[1] ?? null;
-
-  if (preferredId) {
-    const exact = vendorProbes.filter((p) => p.enterpriseId === preferredId);
-    if (exact.length > 0) {
-      // Check matching enterprise vendor first; avoid slow multi-vendor scans on matched hardware
-      const parsed = await exact[0].run();
-      if (hasUsableUpsData(parsed)) {
-        telemetry = mergeUpsTelemetry(telemetry, parsed);
-      }
-      return telemetry;
-    }
-    if (preferredId === '8072') {
-      // Linux Net-SNMP host: only probe common UPS agents if RFC 1628 wasn't present
-      for (const id of ['935', '318']) {
-        const p = vendorProbes.find((v) => v.enterpriseId === id);
-        if (p) {
-          const parsed = await p.run();
-          if (hasUsableUpsData(parsed)) {
-            telemetry = mergeUpsTelemetry(telemetry, parsed);
-            break;
-          }
-        }
-      }
-      return telemetry;
-    }
-  }
-
-  for (const probe of vendorProbes) {
-    const parsed = await probe.run();
-    if (hasUsableUpsData(parsed)) {
-      telemetry = mergeUpsTelemetry(telemetry, parsed);
-      if (telemetry.upsBatteryCharge !== null && telemetry.upsOutputSource !== null) {
-        break;
-      }
-    }
-  }
-
-  return telemetry;
-}
-
-async function querySnmpWithVersion(
+/**
+ * Router SNMP query: ONLY sysUpTime (1.3.6.1.2.1.1.3.0) + internal sysName (1.3.6.1.2.1.1.5.0).
+ * Timeout 3000 ms, retry 1x. Never exposes community string in logs/errors.
+ */
+async function queryRouterSnmp(
   ip: string,
-  community: string,
-  snmpVersionCode: number,
+  configuredCommunity: string,
+  version: string,
   port: number,
-  isUps: boolean,
-): Promise<{
-  ok: boolean;
-  timedOut: boolean;
-  latencyMs: number | null;
-  sysName: string | null;
-  sysDescr: string | null;
-  sysUptime: string | null;
-  sysObjectId: string | null;
-  upsBatteryCharge: number | null;
-  upsBatteryMinutes: number | null;
-  upsBatteryVoltage: string | null;
-  upsBatteryTemp: number | null;
-  upsOutputSource: string | null;
-  upsBatteryLowFlag: boolean;
-  error: string | null;
-}> {
+): Promise<RouterSnmpResult> {
+  const community = configuredCommunity.trim();
+  if (!community) {
+    return {
+      ok: false,
+      snmpStatus: 'auth_error',
+      latencyMs: null,
+      sysUptime: null,
+      sysUptimeSeconds: null,
+      sysNameInternal: null,
+      error: 'Community SNMP belum diatur pada perangkat ini',
+    };
+  }
+
   const started = Date.now();
-  const session = snmp.createSession(ip, community || 'public', {
-    port: port || 161,
-    retries: 1,
-    timeout: 3500,
-    version: snmpVersionCode,
-  });
+  const verCode = version === '1' ? snmp.Version1 : snmp.Version2c;
+  let session: snmp.Session | undefined;
 
   try {
-    const mib2 = await getOidsResilient(session, [
-      OID_SYS_NAME,
+    session = createMonitoredSnmpSession(ip, community, verCode, port);
+    const { values, error } = await getRouterOidsResilient(session, [
       OID_SYS_UPTIME,
-      OID_SYS_DESCR,
-      OID_SYS_OBJECT_ID,
+      OID_SYS_NAME,
     ]);
 
-    if (mib2.values.size === 0) {
-      const errMsg = mib2.error ?? 'SNMP timeout';
+    if (values.size === 0) {
+      const classified = classifySnmpFailure(error ? new Error(error) : null, undefined);
       return {
         ok: false,
-        timedOut: /timed? out/i.test(errMsg),
+        snmpStatus: classified.snmpStatus,
         latencyMs: null,
-        sysName: null,
-        sysDescr: null,
         sysUptime: null,
-        sysObjectId: null,
-        upsBatteryCharge: null,
-        upsBatteryMinutes: null,
-        upsBatteryVoltage: null,
-        upsBatteryTemp: null,
-        upsOutputSource: null,
-        upsBatteryLowFlag: false,
-        error: errMsg,
+        sysUptimeSeconds: null,
+        sysNameInternal: null,
+        error: classified.error,
       };
     }
 
     const latencyMs = Math.max(1, Date.now() - started);
-    const sysName = parseSnmpString(mib2.values.get(OID_SYS_NAME));
-    const rawDescr = parseSnmpString(mib2.values.get(OID_SYS_DESCR));
-    const sysObjectId = parseSnmpString(mib2.values.get(OID_SYS_OBJECT_ID));
-    const sysDescr = rawDescr
-      ? rawDescr.slice(0, 180)
-      : sysObjectId
-        ? `OID: ${sysObjectId}`
-        : null;
-    const rawUptime = mib2.values.get(OID_SYS_UPTIME);
-    const sysUptime = typeof rawUptime === 'number' ? formatTimeticks(rawUptime) : null;
+    const rawUptime = values.get(OID_SYS_UPTIME);
+    const sysNameInternal = parseSnmpString(values.get(OID_SYS_NAME));
 
-    let ups: UpsTelemetry = {
-      upsBatteryCharge: null,
-      upsBatteryMinutes: null,
-      upsBatteryVoltage: null,
-      upsBatteryTemp: null,
-      upsOutputSource: null,
-      upsBatteryLowFlag: false,
-    };
-
-    if (isUps) {
-      ups = await queryUpsTelemetry(session, sysObjectId);
+    if (typeof rawUptime !== 'number' || !Number.isFinite(rawUptime)) {
+      return {
+        ok: false,
+        snmpStatus: 'oid_missing',
+        latencyMs,
+        sysUptime: null,
+        sysUptimeSeconds: null,
+        sysNameInternal,
+        error: 'OID sysUpTime (1.3.6.1.2.1.1.3.0) tidak ditemukan atau tidak valid',
+      };
     }
 
+    const uptimeSeconds = Math.floor(Math.max(0, rawUptime) / 100);
     return {
       ok: true,
-      timedOut: false,
+      snmpStatus: 'ok',
       latencyMs,
-      sysName,
-      sysDescr,
-      sysUptime,
-      sysObjectId,
-      upsBatteryCharge: ups.upsBatteryCharge,
-      upsBatteryMinutes: ups.upsBatteryMinutes,
-      upsBatteryVoltage: ups.upsBatteryVoltage,
-      upsBatteryTemp: ups.upsBatteryTemp,
-      upsOutputSource: ups.upsOutputSource,
-      upsBatteryLowFlag: ups.upsBatteryLowFlag,
+      sysUptime: formatDurationId(uptimeSeconds),
+      sysUptimeSeconds: uptimeSeconds,
+      sysNameInternal,
       error: null,
+    };
+  } catch (error) {
+    const classified = classifySnmpFailure(
+      error instanceof Error ? error : new Error('SNMP query failed'),
+    );
+    return {
+      ok: false,
+      snmpStatus: classified.snmpStatus,
+      latencyMs: null,
+      sysUptime: null,
+      sysUptimeSeconds: null,
+      sysNameInternal: null,
+      error: classified.error,
     };
   } finally {
     try {
-      session.close();
+      session?.close();
     } catch {
-      // ignore close errors
+      // ignore close error
     }
   }
 }
 
-async function querySnmp(
+type UpsSnmpResult = RouterSnmpResult & UpsTelemetry;
+
+function getUpsSnmpError(status: SnmpStatus, ip: string, port: number): string {
+  if (status === 'timeout') {
+    return `Tidak ada jawaban dari ${ip}:${port}. Periksa port, community, dan apakah SNMP aktif.`;
+  }
+  if (status === 'auth_error') {
+    return `Community SNMP ditolak pada ${ip}:${port}. Periksa community yang diatur.`;
+  }
+  if (status === 'oid_missing') {
+    return `Agen SNMP ${ip}:${port} merespons, tetapi OID yang diperlukan tidak tersedia.`;
+  }
+  return `Gagal query SNMP pada ${ip}:${port}.`;
+}
+
+async function queryUpsSnmp(
   ip: string,
-  community: string,
+  configuredCommunity: string,
   version: string,
   port: number,
-  isUps: boolean,
-) {
-  const primaryVersion = version === '1' ? snmp.Version1 : snmp.Version2c;
-  const primary = await querySnmpWithVersion(ip, community, primaryVersion, port, isUps);
-  if (primary.ok) {
-    return primary;
+): Promise<UpsSnmpResult> {
+  const community = configuredCommunity.trim();
+  const emptyTelemetry: UpsTelemetry = {
+    upsOutputSource: null,
+    upsBatteryVoltage: null,
+    upsBackupMinutes: null,
+  };
+  if (!community) {
+    return {
+      ok: false,
+      snmpStatus: 'auth_error',
+      latencyMs: null,
+      sysUptime: null,
+      sysUptimeSeconds: null,
+      sysNameInternal: null,
+      error: 'Community SNMP belum diatur pada perangkat ini.',
+      ...emptyTelemetry,
+    };
   }
 
-  // Many UPS SNMP cards (e.g. NetAgent/Megatec/older APC) only answer SNMPv1 even when v2c is selected.
-  if (primary.timedOut && version !== '1') {
-    const fallbackV1 = await querySnmpWithVersion(
-      ip,
-      community,
-      snmp.Version1,
-      port,
-      isUps,
+  const started = Date.now();
+  const verCode = version === '1' ? snmp.Version1 : snmp.Version2c;
+  let session: snmp.Session | undefined;
+
+  try {
+    const activeSession = createMonitoredSnmpSession(ip, community, verCode, port);
+    session = activeSession;
+
+    const mibResult = await getRouterOidsResilient(activeSession, [
+      OID_SYS_UPTIME,
+      OID_SYS_NAME,
+      OID_SYS_OBJECT_ID,
+    ]);
+    const sysObjectId = parseSnmpString(mibResult.values.get(OID_SYS_OBJECT_ID));
+    let telemetry = await queryUpsProfile(activeSession, UPS_OID_PROFILES[0]);
+    const enterpriseMatch = sysObjectId
+      ? /1\.3\.6\.1\.4\.1\.(\d+)/.exec(sysObjectId)
+      : null;
+    const vendorProfiles = enterpriseMatch
+      ? UPS_OID_PROFILES.slice(1).filter((profile) =>
+          profile.enterpriseIds.includes(enterpriseMatch[1]),
+        )
+      : [];
+
+    if (
+      !hasUpsTelemetry(telemetry) ||
+      !telemetry.upsOutputSource ||
+      !telemetry.upsBatteryVoltage ||
+      telemetry.upsBackupMinutes === null
+    ) {
+      const vendorResults = await Promise.all(
+        vendorProfiles.map((profile) => queryUpsProfile(activeSession, profile)),
+      );
+      for (const result of vendorResults) {
+        telemetry = mergeUpsTelemetry(telemetry, result);
+      }
+    }
+
+    const rawUptime = mibResult.values.get(OID_SYS_UPTIME);
+    const uptimeNumber =
+      typeof rawUptime === 'number' && Number.isFinite(rawUptime) ? rawUptime : null;
+    const sysUptimeSeconds =
+      uptimeNumber === null ? null : Math.floor(Math.max(0, uptimeNumber) / 100);
+    const sysNameInternal = parseSnmpString(mibResult.values.get(OID_SYS_NAME));
+    const ok = mibResult.values.size > 0 || hasUpsTelemetry(telemetry);
+
+    if (!ok) {
+      const classified = classifySnmpFailure(
+        mibResult.error ? new Error(mibResult.error) : null,
+      );
+      return {
+        ok: false,
+        snmpStatus: classified.snmpStatus,
+        latencyMs: null,
+        sysUptime: null,
+        sysUptimeSeconds: null,
+        sysNameInternal: null,
+        error: getUpsSnmpError(classified.snmpStatus, ip, port),
+        ...telemetry,
+      };
+    }
+
+    const vendorProfileUnconfirmed =
+      vendorProfiles.length === 0 &&
+      (!telemetry.upsBatteryVoltage ||
+        !telemetry.upsOutputSource ||
+        telemetry.upsBackupMinutes === null);
+    const upsTelemetryMissing = [
+      !sysNameInternal ? 'sysName' : null,
+      sysUptimeSeconds === null ? 'sysUpTime' : null,
+      !telemetry.upsBatteryVoltage ? 'upsBatteryVoltage' : null,
+      !telemetry.upsOutputSource ? 'upsOutputSource' : null,
+      telemetry.upsBackupMinutes === null ? 'upsBackupMinutes' : null,
+      vendorProfileUnconfirmed ? 'vendorProfile' : null,
+    ].filter((field): field is string => field !== null);
+
+    return {
+      ok: true,
+      snmpStatus: 'ok',
+      latencyMs: Math.max(1, Date.now() - started),
+      sysUptime:
+        sysUptimeSeconds === null ? null : formatDurationId(sysUptimeSeconds),
+      sysUptimeSeconds,
+      sysNameInternal,
+      error: null,
+      upsTelemetryMissing,
+      ...telemetry,
+    };
+  } catch (error) {
+    const classified = classifySnmpFailure(
+      error instanceof Error ? error : new Error('SNMP query failed'),
     );
-    if (fallbackV1.ok) {
-      return fallbackV1;
-    }
-  }
-
-  return primary;
-}
-
-function checkTcpPort(ip: string, port: number, timeoutMs = 1000): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = new net.Socket();
-    let settled = false;
-    const finish = (ok: boolean) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      resolve(ok);
+    return {
+      ok: false,
+      snmpStatus: classified.snmpStatus,
+      latencyMs: null,
+      sysUptime: null,
+      sysUptimeSeconds: null,
+      sysNameInternal: null,
+      error: getUpsSnmpError(classified.snmpStatus, ip, port),
+      ...emptyTelemetry,
     };
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => finish(true));
-    socket.once('timeout', () => finish(false));
-    socket.once('error', () => finish(false));
-    socket.connect(port, ip);
-  });
-}
-
-async function scanOpenPorts(ip: string): Promise<string[]> {
-  const targets = [
-    { port: 80, label: '80 (HTTP Web)' },
-    { port: 443, label: '443 (HTTPS)' },
-    { port: 22, label: '22 (SSH)' },
-    { port: 23, label: '23 (Telnet)' },
-    { port: 3493, label: '3493 (NUT UPS)' },
-    { port: 3551, label: '3551 (apcupsd)' },
-    { port: 502, label: '502 (Modbus)' },
-  ];
-  const results = await Promise.all(
-    targets.map(async (t) => ((await checkTcpPort(ip, t.port, 1100)) ? t.label : null)),
-  );
-  return results.filter((x): x is string => x !== null);
-}
-
-async function queryNutUps(ip: string): Promise<UpsTelemetry | null> {
-  return new Promise((resolve) => {
-    const socket = new net.Socket();
-    let settled = false;
-    let stage: 'list_ups' | 'list_var' = 'list_ups';
-    let buffer = '';
-    let upsName = '';
-
-    const finish = (res: UpsTelemetry | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(res);
-    };
-
-    const timer = setTimeout(() => finish(null), 2000);
-    socket.setTimeout(1500);
-
-    socket.once('connect', () => {
-      socket.write('LIST UPS\n');
-    });
-
-    socket.on('data', (chunk) => {
-      buffer += chunk.toString('utf8');
-      if (stage === 'list_ups' && buffer.includes('END LIST UPS')) {
-        const m = /^UPS\s+([A-Za-z0-9_.-]+)/m.exec(buffer);
-        if (!m) {
-          finish(null);
-          return;
-        }
-        upsName = m[1];
-        stage = 'list_var';
-        buffer = '';
-        socket.write(`LIST VAR ${upsName}\n`);
-        return;
-      }
-
-      if (stage === 'list_var' && buffer.includes('END LIST VAR')) {
-        const vars = new Map<string, string>();
-        const lineRegex = /^VAR\s+\S+\s+([A-Za-z0-9_.-]+)\s+"([^"]*)"/gm;
-        let match: RegExpExecArray | null;
-        while ((match = lineRegex.exec(buffer)) !== null) {
-          vars.set(match[1], match[2]);
-        }
-
-        const chargeNum = parseSnmpNumber(vars.get('battery.charge'));
-        const runtimeSec = parseSnmpNumber(vars.get('battery.runtime'));
-        const voltNum = parseSnmpNumber(vars.get('battery.voltage'));
-        const tempNum = parseSnmpNumber(vars.get('ups.temperature'));
-        const statusStr = (vars.get('ups.status') ?? '').toUpperCase();
-
-        let upsOutputSource: string | null = null;
-        let upsBatteryLowFlag = false;
-        if (statusStr.includes('OB')) upsOutputSource = 'Baterai';
-        else if (statusStr.includes('OL')) upsOutputSource = 'Normal (PLN)';
-        else if (statusStr.includes('BYPASS')) upsOutputSource = 'Bypass';
-        if (statusStr.includes('LB')) upsBatteryLowFlag = true;
-
-        const out: UpsTelemetry = {
-          upsBatteryCharge:
-            chargeNum !== null && chargeNum >= 0 && chargeNum <= 100
-              ? Math.round(chargeNum)
-              : null,
-          upsBatteryMinutes:
-            runtimeSec !== null && runtimeSec >= 0 ? Math.round(runtimeSec / 60) : null,
-          upsBatteryVoltage: voltNum !== null ? `${voltNum.toFixed(1)} V` : null,
-          upsBatteryTemp: tempNum !== null ? Math.round(tempNum) : null,
-          upsOutputSource,
-          upsBatteryLowFlag,
-        };
-        finish(hasUsableUpsData(out) ? out : null);
-      }
-    });
-
-    socket.once('timeout', () => finish(null));
-    socket.once('error', () => finish(null));
-    socket.connect(3493, ip);
-  });
-}
-
-export async function walkDeviceSnmp(
-  device: typeof devices.$inferSelect,
-): Promise<{
-  sysObjectId: string | null;
-  usedVersion: string;
-  entries: SnmpWalkEntry[];
-  error: string | null;
-}> {
-  const tryWalk = async (verCode: number, verLabel: string, community: string) => {
-    const session = snmp.createSession(device.ipAddress, community, {
-      port: device.snmpPort || 161,
-      retries: 1,
-      timeout: 4000,
-      version: verCode,
-    });
+  } finally {
     try {
-      const mib2Basic = await getOidsResilient(session, [
-        OID_SYS_DESCR,
-        OID_SYS_OBJECT_ID,
-        OID_SYS_UPTIME,
-        OID_SYS_NAME,
-      ]);
-      const mib2Walk = await walkSubtree(session, '1.3.6.1.2.1.1', 15, 5000);
-      const mib2 = new Map<string, unknown>([...mib2Basic.values, ...mib2Walk]);
-
-      if (mib2.size === 0) {
-        return null;
-      }
-      const sysObjectId = parseSnmpString(mib2.get(OID_SYS_OBJECT_ID));
-      const rfcUps = await walkSubtree(session, '1.3.6.1.2.1.33.1', 60, 5000);
-      const entMatch = sysObjectId ? /1\.3\.6\.1\.4\.1\.(\d+)/.exec(sysObjectId) : null;
-      const enterpriseBase = entMatch
-        ? `1.3.6.1.4.1.${entMatch[1]}`
-        : '1.3.6.1.4.1';
-      const entMap = await walkSubtree(session, enterpriseBase, 65, 5500);
-      const extendMap =
-        entMatch?.[1] === '8072'
-          ? await walkSubtree(session, '1.3.6.1.4.1.8072.1.3.2', 40, 5000)
-          : new Map<string, unknown>();
-
-      const combined = new Map<string, unknown>([
-        ...mib2,
-        ...rfcUps,
-        ...entMap,
-        ...extendMap,
-      ]);
-      const entries: SnmpWalkEntry[] = [];
-      for (const [oid, val] of combined.entries()) {
-        const formatted = parseSnmpString(val) ?? String(val ?? '');
-        entries.push({ oid, value: formatted.slice(0, 140) });
-      }
-      return { sysObjectId, usedVersion: verLabel, entries, error: null };
-    } finally {
-      try {
-        session.close();
-      } catch {
-        // ignore
-      }
-    }
-  };
-
-  const configuredCommunity = device.snmpCommunity || 'public';
-  const primaryVer = device.snmpVersion === '1' ? snmp.Version1 : snmp.Version2c;
-  const primaryLabel = device.snmpVersion === '1' ? '1' : '2c';
-
-  const res = await tryWalk(primaryVer, primaryLabel, configuredCommunity);
-  if (res) return res;
-
-  if (device.snmpVersion !== '1') {
-    const v1Res = await tryWalk(snmp.Version1, '1', configuredCommunity);
-    if (v1Res) return v1Res;
-  }
-
-  // Test 'public' community if configured community differed, to pinpoint community mismatch immediately
-  if (configuredCommunity.toLowerCase() !== 'public') {
-    const pubV2 = await tryWalk(snmp.Version2c, '2c', 'public');
-    if (pubV2) {
-      return {
-        ...pubV2,
-        error: `Community '${configuredCommunity}' tidak dijawab, tetapi community 'public' BERHASIL! Edit perangkat ini dan ganti SNMP Community menjadi 'public'.`,
-      };
-    }
-    const pubV1 = await tryWalk(snmp.Version1, '1', 'public');
-    if (pubV1) {
-      return {
-        ...pubV1,
-        error: `Community '${configuredCommunity}' tidak dijawab, tetapi SNMP v1 community 'public' BERHASIL! Edit perangkat ini dan ubah ke v1 + 'public'.`,
-      };
+      session?.close();
+    } catch {
+      // ignore close error
     }
   }
-
-  const openPorts = await scanOpenPorts(device.ipAddress);
-  const portHint =
-    openPorts.length > 0
-      ? `Port TCP terbuka: ${openPorts.join(', ')}.`
-      : 'Tidak ada port manajemen TCP umum yang terbuka (hanya Ping ICMP).';
-
-  return {
-    sysObjectId: null,
-    usedVersion: primaryLabel,
-    entries: [],
-    error: `Perangkat tidak merespons SNMP (v2c/v1 community '${configuredCommunity}') dari laptop ini. Kemungkinan SNMP belum diaktifkan di perangkat, diblokir firewall/ACL di perangkat untuk IP Anda, atau SNMP memakai v3. ${portHint}`,
-  };
 }
 
-function probeDeviceSimulation(device: typeof devices.$inferSelect): ProbeResult {
+function matchesExpectedIdentity(
+  actual: string | null | undefined,
+  expected: string | null | undefined,
+): boolean {
+  const exp = (expected ?? '').trim().toLowerCase();
+  const act = (actual ?? '').trim().toLowerCase();
+  if (!exp || !act) return false;
+  return act.includes(exp) || exp.includes(act);
+}
+
+function evaluateSimulationDevice(
+  device: typeof devices.$inferSelect,
+): EvaluatedDeviceOutcome {
+  const isRouter = device.category === 'router';
+  const profile = isRouter ? device.monitorProfile : 'ip-only';
+  const runSnmp = isRouter && profile === 'snmp';
   const seed = device.id * 17 + Math.floor(Date.now() / 60000);
   const jitter = seed % 9;
+  const threshold = device.latencyThresholdMs || 100;
 
   if (device.simState === 'down') {
+    const newFailures = (device.consecutiveFailures ?? 0) + 1;
+    const isConfirmedDown = newFailures >= 3;
+    const simProbes: ProbeStepResult[] = [
+      {
+        probeType: 'icmp',
+        status: 'failed',
+        latencyMs: null,
+        target: `${device.ipAddress} (4 paket)`,
+        errorDetail: 'ICMP timeout 100% packet loss (Simulasi)',
+      },
+      {
+        probeType: 'tcp',
+        status: 'failed',
+        latencyMs: null,
+        target: `${device.ipAddress}:80/443`,
+        errorDetail: 'Port TCP 80 dan 443 tidak merespons (Simulasi)',
+      },
+    ];
+    if (runSnmp) {
+      simProbes.push({
+        probeType: 'snmp',
+        status: 'failed',
+        latencyMs: null,
+        target: `${device.ipAddress}:${device.snmpPort}`,
+        errorDetail: 'Timeout — perangkat tidak merespons SNMP UDP (Simulasi)',
+      });
+    }
+
+    const prevStatus = (device.lastStatus as DeviceStatus) || 'unknown';
+    const nextStatus: DeviceStatus = isConfirmedDown
+      ? 'unreachable'
+      : prevStatus === 'unreachable' || prevStatus === 'location_down'
+        ? 'unreachable'
+        : prevStatus;
+
     return {
-      status: 'down',
+      nextStatus,
       latencyMs: null,
-      sysName: device.sysName ?? device.name,
-      sysDescr: device.sysDescr ?? 'SNMP Simulasi Lab',
-      sysUptime: '0h 0j 0m',
-      upsBatteryCharge: device.category === 'ups' ? 0 : null,
-      upsBatteryMinutes: device.category === 'ups' ? 0 : null,
-      upsBatteryVoltage: device.category === 'ups' ? '0.0 V' : null,
-      upsBatteryTemp: device.category === 'ups' ? 29 : null,
-      upsOutputSource: device.category === 'ups' ? 'Mati' : null,
-      error: 'Request timed out (Simulasi Gangguan)',
-      probeResults: [],
+      identityVerified: false,
+      consecutiveFailures: newFailures,
+      downSince: isConfirmedDown ? device.downSince ?? new Date() : device.downSince,
+      snmpStatus: runSnmp ? 'timeout' : 'disabled',
+      snmpError: runSnmp ? 'Timeout — tidak ada respons SNMP (Simulasi)' : null,
+      sysUptime: isRouter ? device.sysUptime : null,
+      sysUptimeSeconds: isRouter ? device.sysUptimeSeconds : null,
+      sysName: isRouter ? device.sysName : null,
+      routerRestarted: false,
+      prevUptimeLabel: null,
+      error: isConfirmedDown
+        ? 'Semua probe gagal 3 siklus berturut-turut (Simulasi)'
+        : `Semua probe gagal (percobaan ${newFailures}/3 — menunggu konfirmasi)`,
+      probeResults: simProbes,
     };
   }
 
-  if (device.category === 'ups') {
-    const isLow = device.simState === 'low_battery';
-    const charge = isLow ? 16 + (jitter % 5) : 92 + (jitter % 7);
-    const mins = isLow ? 8 + (jitter % 4) : 54 + jitter;
-    const voltage = isLow ? '46.8 V' : '54.2 V';
-    const temp = isLow ? 36 : 27 + (jitter % 3);
-    const source = isLow ? 'Baterai' : 'Normal (PLN)';
-    const status =
-      charge <= device.upsBatteryThreshold || isLow ? 'warning' : 'up';
+  const isSlow = device.simState === 'slow';
+  const isPingBlocked = device.simState === 'ping_blocked';
+  const latencyMs = isSlow ? Math.max(threshold + 35, 135 + jitter) : 4 + jitter;
 
-    return {
-      status,
-      latencyMs: 3 + jitter,
-      sysName: `${device.name.toUpperCase().replace(/\s+/g, '-')}`,
-      sysDescr: 'Smart-UPS SNMPv2c Power Agent (Simulasi Lab)',
-      sysUptime: `${12 + (device.id % 40)}h ${4 + (jitter % 15)}j ${seed % 55}m`,
-      upsBatteryCharge: charge,
-      upsBatteryMinutes: mins,
-      upsBatteryVoltage: voltage,
-      upsBatteryTemp: temp,
-      upsOutputSource: source,
-      error:
-        status === 'warning'
-          ? `Baterai UPS rendah (${charge}% ≤ batas ${device.upsBatteryThreshold}%)`
-          : null,
-      probeResults: [],
-    };
+  const simProbes: ProbeStepResult[] = [
+    isPingBlocked
+      ? {
+          probeType: 'icmp',
+          status: 'failed',
+          latencyMs: null,
+          target: `${device.ipAddress} (4 paket)`,
+          errorDetail: 'ICMP diblokir firewall (100% packet loss)',
+        }
+      : {
+          probeType: 'icmp',
+          status: 'ok',
+          latencyMs,
+          target: `${device.ipAddress} (${isSlow ? '3/4' : '4/4'} paket)`,
+          errorDetail: isSlow ? 'Packet loss 25% (3/4 diterima)' : null,
+        },
+    {
+      probeType: 'tcp',
+      status: 'ok',
+      latencyMs: latencyMs + 2,
+      target: `${device.ipAddress}:443`,
+      errorDetail: null,
+    },
+  ];
+
+  let snmpStatus: SnmpStatus = 'disabled';
+  let sysUptime: string | null = null;
+  let sysUptimeSeconds: number | null = null;
+  let sysName: string | null = null;
+
+  if (runSnmp) {
+    snmpStatus = 'ok';
+    sysUptimeSeconds = 12 * 86400 + 4 * 3600 + ((seed % 50) + 10) * 60;
+    sysUptime = formatDurationId(sysUptimeSeconds);
+    sysName = `ROUTER-${device.ipAddress.replace(/\./g, '-')}`;
+    simProbes.push({
+      probeType: 'snmp',
+      status: 'ok',
+      latencyMs: latencyMs + 1,
+      target: `${device.ipAddress}:${device.snmpPort}`,
+      errorDetail: null,
+    });
   }
 
-  const switchVendorMap: Record<string, string> = {
-    access: 'Manageable L2 Gigabit Access Switch (SNMPv2c)',
-    distri: 'Distribution Switch Rack Gedung (SNMPv2c)',
-    core: 'Core L3 Fiber Switch Ruang Server (SNMPv2c)',
-  };
+  const simulatedIdentity = isRouter
+    ? `ROUTER-${device.ipAddress.replace(/\./g, '-')}`
+    : `${device.name} Management`;
+  const hasExpected = Boolean(device.expectedIdentity?.trim());
+  const identityVerified = hasExpected
+    ? matchesExpectedIdentity(simulatedIdentity, device.expectedIdentity)
+    : false;
 
-  const vendorMap: Record<string, string> = {
-    router: 'MikroTik / Cisco IOS Core Router (SNMPv2c)',
-    switch:
-      switchVendorMap[device.switchType ?? ''] ??
-      'Manageable L2/L3 Gigabit Switch (SNMPv2c)',
-    distri: switchVendorMap.distri,
-    ap: 'Enterprise Dual-Band Access Point (SNMPv2c)',
-  };
-
-  const labelPrefix =
-    device.category === 'switch' && device.switchType
-      ? `SW-${device.switchType.toUpperCase()}`
-      : device.category.toUpperCase();
+  let nextStatus: DeviceStatus;
+  if (isSlow) {
+    nextStatus = 'slow';
+  } else if (isPingBlocked) {
+    nextStatus = 'ping_blocked';
+  } else {
+    nextStatus = 'up_verified';
+  }
 
   return {
-    status: 'up',
-    latencyMs: 2 + jitter,
-    sysName: `${labelPrefix}-${device.ipAddress.replace(/\./g, '-')}`,
-    sysDescr: vendorMap[device.category] ?? 'Network Device (SNMPv2c)',
-    sysUptime: `${18 + (device.id % 60)}h ${(device.id * 3) % 24}j ${seed % 59}m`,
-    upsBatteryCharge: null,
-    upsBatteryMinutes: null,
-    upsBatteryVoltage: null,
-    upsBatteryTemp: null,
-    upsOutputSource: null,
-    error: null,
-    probeResults: [],
+    nextStatus,
+    latencyMs,
+    identityVerified,
+    consecutiveFailures: 0,
+    downSince: null,
+    snmpStatus,
+    snmpError: null,
+    sysUptime,
+    sysUptimeSeconds,
+    sysName,
+    routerRestarted: false,
+    prevUptimeLabel: null,
+    error: isSlow
+      ? `Latensi tinggi (${latencyMs} ms > ambang ${threshold} ms)`
+      : isPingBlocked
+        ? 'ICMP diblokir, layanan TCP/SNMP tetap terjangkau'
+        : null,
+    probeResults: simProbes,
   };
+}
+
+function sanitizeProbeResults(results: ProbeStepResult[]): ProbeStepResult[] {
+  return results.map((result) => ({
+    ...result,
+    errorDetail:
+      result.probeType === 'snmp' && result.errorDetail?.startsWith('Gagal query SNMP:')
+        ? 'Gagal query SNMP'
+        : result.errorDetail,
+  }));
 }
 
 async function saveProbeResults(
@@ -1455,242 +1320,73 @@ async function saveProbeResults(
   results: ProbeStepResult[],
 ): Promise<void> {
   try {
-    await db.delete(probeResults).where(eq(probeResults.deviceId, deviceId));
-    if (results.length > 0) {
-      await db.insert(probeResults).values(
-        results.map((result) => ({
-          deviceId,
-          probeType: result.probeType,
-          status: result.status,
-          latencyMs: result.latencyMs,
-          target: result.target,
-          errorDetail: result.errorDetail,
-          checkedAt: new Date(),
-        })),
-      );
-    }
+    await db.transaction(async (tx) => {
+      await tx.delete(probeResults).where(eq(probeResults.deviceId, deviceId));
+      if (results.length > 0) {
+        await tx.insert(probeResults).values(
+          results.map((result) => ({
+            deviceId,
+            probeType: result.probeType,
+            status: result.status,
+            latencyMs: result.latencyMs,
+            target: result.target,
+            errorDetail: result.errorDetail,
+            checkedAt: new Date(),
+          })),
+        );
+      }
+    });
   } catch (error) {
     const cause =
-      typeof error === 'object' && error !== null && 'cause' in error
-        ? error.cause
-        : null;
+      typeof error === 'object' && error !== null && 'cause' in error ? error.cause : null;
     const code =
-      typeof cause === 'object' && cause !== null && 'code' in cause
-        ? cause.code
-        : null;
-    if (code === '23503') {
+      typeof cause === 'object' && cause !== null && 'code' in cause ? cause.code : null;
+    if (code === '23503' || code === '23505') {
       return;
     }
     throw error;
   }
 }
 
+/**
+ * Evaluates a device using mentor-compliant category rules:
+ * - Router: ICMP + TCP (80/443) + SNMP, or DNS/HTTP when profile === 'internet'
+ * - UPS: ICMP + SNMP, with no TCP probes
+ * - Switch / AP: ICMP + TCP (80/443)
+ */
 export async function probeSingleDevice(
   device: typeof devices.$inferSelect,
-): Promise<ProbeResult> {
+  sharedUpsIcmp?: Promise<IcmpOutcome>,
+): Promise<EvaluatedDeviceOutcome> {
   if (device.probeMode === 'simulation') {
-    return probeDeviceSimulation(device);
+    const simOutcome = evaluateSimulationDevice(device);
+    if (device.category === 'ups') {
+      simOutcome.probeResults = simOutcome.probeResults.filter(
+        (result) => result.probeType === 'icmp',
+      );
+      const simulatedSnmpOk = device.simState !== 'down';
+      simOutcome.snmpStatus = simulatedSnmpOk ? 'ok' : 'timeout';
+      simOutcome.snmpError = simulatedSnmpOk
+        ? null
+        : 'Timeout — tidak ada respons SNMP (Simulasi)';
+      simOutcome.probeResults.push({
+        probeType: 'snmp',
+        status: simulatedSnmpOk ? 'ok' : 'failed',
+        latencyMs: simulatedSnmpOk ? simOutcome.latencyMs : null,
+        target: `${device.ipAddress}:${device.snmpPort}`,
+        errorDetail: simOutcome.snmpError,
+      });
+    }
+    const probeResults = sanitizeProbeResults(simOutcome.probeResults);
+    await saveProbeResults(device.id, probeResults);
+    return { ...simOutcome, probeResults };
   }
 
+  const isRouter = device.category === 'router';
   const isUps = device.category === 'ups';
-  const profile =
-    device.probeMode === 'ip-only'
-      ? 'ip-only'
-      : device.monitorProfile || 'snmp';
-  const runSnmp = profile === 'snmp';
-  const runInternet = profile === 'internet';
-
-  const [icmpResult, tcpResult, snmpResult, dnsResult, httpResult] =
-    await Promise.all([
-      probeIcmp(device.ipAddress),
-      probeTcp(device.ipAddress),
-      runSnmp
-        ? querySnmp(
-            device.ipAddress,
-            device.snmpCommunity,
-            device.snmpVersion,
-            device.snmpPort,
-            isUps,
-          )
-        : Promise.resolve(null),
-      runInternet ? probeDns(device.dnsTarget) : Promise.resolve(null),
-      runInternet ? probeHttp(device.internetUrl) : Promise.resolve(null),
-    ]);
-
-  const ipReachable =
-    icmpResult.status === 'ok' || tcpResult.status === 'ok';
-  const snmpStep: ProbeStepResult = snmpResult
-    ? {
-        probeType: 'snmp',
-        status: snmpResult.ok ? 'ok' : 'failed',
-        latencyMs: snmpResult.latencyMs,
-        target: `${device.ipAddress}:${device.snmpPort}`,
-        errorDetail: snmpResult.ok ? null : snmpResult.error,
-      }
-    : {
-        probeType: 'snmp',
-        status: 'skipped',
-        latencyMs: null,
-        target: `${device.ipAddress}:${device.snmpPort}`,
-        errorDetail: 'SNMP dinonaktifkan oleh profil monitoring',
-      };
-  const probeResultsForRun = [
-    icmpResult,
-    tcpResult,
-    snmpStep,
-    ...(dnsResult ? [dnsResult] : []),
-    ...(httpResult ? [httpResult] : []),
-  ];
-  await saveProbeResults(device.id, probeResultsForRun);
-
-  const routerControlPlaneFailed =
-    device.category === 'router' &&
-    profile === 'snmp' &&
-    icmpResult.status === 'failed' &&
-    snmpStep.status === 'failed';
-
-  if (routerControlPlaneFailed) {
-    return {
-      status: 'down',
-      latencyMs: null,
-      sysName: device.sysName,
-      sysDescr: device.sysDescr,
-      sysUptime: device.sysUptime,
-      upsBatteryCharge: device.upsBatteryCharge,
-      upsBatteryMinutes: device.upsBatteryMinutes,
-      upsBatteryVoltage: device.upsBatteryVoltage,
-      upsBatteryTemp: device.upsBatteryTemp,
-      upsOutputSource: device.upsOutputSource,
-      error:
-        'Router mati / tidak terjangkau: ICMP dan SNMP gagal. Port TCP terbuka tidak cukup untuk menyatakan router aktif.',
-      probeResults: probeResultsForRun,
-    };
-  }
-
-  if (snmpResult?.ok) {
-    const snmpRes = snmpResult;
-    let upsCharge = snmpRes.upsBatteryCharge;
-    let upsMins = snmpRes.upsBatteryMinutes;
-    let upsVolt = snmpRes.upsBatteryVoltage;
-    let upsTemp = snmpRes.upsBatteryTemp;
-    let upsSrc = snmpRes.upsOutputSource;
-    let upsLow = snmpRes.upsBatteryLowFlag;
-
-    if (isUps && upsCharge === null && upsSrc === null) {
-      const nut = await queryNutUps(device.ipAddress);
-      if (nut) {
-        upsCharge = nut.upsBatteryCharge;
-        upsMins = nut.upsBatteryMinutes;
-        upsVolt = nut.upsBatteryVoltage;
-        upsTemp = nut.upsBatteryTemp;
-        upsSrc = nut.upsOutputSource;
-        upsLow = nut.upsBatteryLowFlag;
-      }
-    }
-
-    let status: 'up' | 'warning' | 'degraded' | 'down' = 'up';
-    let errMsg: string | null = null;
-    if (
-      isUps &&
-      (upsLow ||
-        (upsCharge !== null && upsCharge <= device.upsBatteryThreshold) ||
-        upsSrc === 'Baterai')
-    ) {
-      status = 'warning';
-      errMsg =
-        upsSrc === 'Baterai'
-          ? `UPS sedang mode Backup Baterai (${upsCharge ?? '-'}%)`
-          : `Peringatan baterai UPS lemah (${upsCharge ?? '-'}%)`;
-    } else if (isUps && upsCharge === null && upsSrc === null) {
-      errMsg =
-        'SNMP MIB-2 aktif, namun OID baterai UPS belum terbaca. Klik tombol SNMP lalu "Scan OID Perangkat" untuk melihat OID bawaan UPS ini.';
-    }
-
-    return {
-      status,
-      latencyMs: snmpRes.latencyMs,
-      sysName: snmpRes.sysName,
-      sysDescr: snmpRes.sysDescr,
-      sysUptime: snmpRes.sysUptime,
-      upsBatteryCharge: upsCharge,
-      upsBatteryMinutes: upsMins,
-      upsBatteryVoltage: upsVolt,
-      upsBatteryTemp: upsTemp,
-      upsOutputSource: upsSrc,
-      error: errMsg,
-      probeResults: probeResultsForRun,
-    };
-  }
-
-  if (ipReachable) {
-    const fallbackLatency =
-      icmpResult.status === 'ok'
-        ? icmpResult.latencyMs
-        : tcpResult.latencyMs;
-
-    if (runInternet && (dnsResult?.status !== 'ok' || httpResult?.status !== 'ok')) {
-      return {
-        status: 'degraded',
-        latencyMs: fallbackLatency,
-        sysName: device.sysName,
-        sysDescr: device.sysDescr,
-        sysUptime: device.sysUptime,
-        upsBatteryCharge: device.upsBatteryCharge,
-        upsBatteryMinutes: device.upsBatteryMinutes,
-        upsBatteryVoltage: device.upsBatteryVoltage,
-        upsBatteryTemp: device.upsBatteryTemp,
-        upsOutputSource: device.upsOutputSource,
-        error: 'Gateway terjangkau, tetapi Internet/DNS tidak tersedia',
-        probeResults: probeResultsForRun,
-      };
-    }
-
-    if (isUps) {
-      const nut = await queryNutUps(device.ipAddress);
-      if (nut) {
-        const isWarn =
-          nut.upsBatteryLowFlag ||
-          (nut.upsBatteryCharge !== null &&
-            nut.upsBatteryCharge <= device.upsBatteryThreshold) ||
-          nut.upsOutputSource === 'Baterai';
-        return {
-          status: isWarn ? 'warning' : 'up',
-          latencyMs: fallbackLatency,
-          sysName: device.sysName ?? 'NUT-UPS',
-          sysDescr: device.sysDescr ?? 'Network UPS Tools (Port 3493)',
-          sysUptime: device.sysUptime,
-          upsBatteryCharge: nut.upsBatteryCharge,
-          upsBatteryMinutes: nut.upsBatteryMinutes,
-          upsBatteryVoltage: nut.upsBatteryVoltage,
-          upsBatteryTemp: nut.upsBatteryTemp,
-          upsOutputSource: nut.upsOutputSource,
-          error: isWarn
-            ? `UPS mode ${nut.upsOutputSource ?? 'Baterai'} (${nut.upsBatteryCharge ?? '-'}%)`
-            : null,
-          probeResults: probeResultsForRun,
-        };
-      }
-    }
-    return {
-      status: 'up',
-      latencyMs: fallbackLatency,
-      sysName: device.sysName,
-      sysDescr: device.sysDescr,
-      sysUptime: device.sysUptime,
-      upsBatteryCharge: device.upsBatteryCharge,
-      upsBatteryMinutes: device.upsBatteryMinutes,
-      upsBatteryVoltage: device.upsBatteryVoltage,
-      upsBatteryTemp: device.upsBatteryTemp,
-      upsOutputSource: device.upsOutputSource,
-      error:
-        profile === 'ip-only'
-          ? 'IP terjangkau — SNMP dinonaktifkan'
-          : profile === 'internet'
-            ? 'Gateway dan Internet terjangkau'
-            : `IP terjangkau — SNMP tidak tersedia: ${snmpResult?.error ?? 'timeout'}`,
-      probeResults: probeResultsForRun,
-    };
-  }
+  const profile = isRouter ? device.monitorProfile : isUps ? 'snmp' : 'ip-only';
+  const runSnmp = (isRouter || isUps) && profile === 'snmp';
+  const runInternet = isRouter && profile === 'internet';
 
   const isPrivateIp =
     /^10\./.test(device.ipAddress) ||
@@ -1699,23 +1395,244 @@ export async function probeSingleDevice(
   const isCloudPreview = Boolean(
     process.env['K_SERVICE'] || (process.env['APP_URL'] ?? '').includes('run.app'),
   );
+  const community = runSnmp ? decryptSecret(device.snmpCommunity) : '';
+  const icmpPromise = isUps && sharedUpsIcmp ? sharedUpsIcmp : probeIcmp(device.ipAddress);
+  const tcpPromise = isUps ? Promise.resolve(null) : probeTcp(device.ipAddress);
+  const snmpPromise = runSnmp
+    ? isUps
+      ? queryUpsSnmp(device.ipAddress, community, device.snmpVersion, device.snmpPort)
+      : queryRouterSnmp(device.ipAddress, community, device.snmpVersion, device.snmpPort)
+    : Promise.resolve(null);
+
+  const [icmpOutcome, tcpOutcome, snmpResult, dnsResult, httpResult] = await Promise.all([
+    icmpPromise,
+    tcpPromise,
+    snmpPromise,
+    runInternet ? probeDns(device.dnsTarget) : Promise.resolve(null),
+    runInternet ? probeHttp(device.internetUrl) : Promise.resolve(null),
+  ]);
+
+  const probeResultsForRun: ProbeStepResult[] = [icmpOutcome.step];
+  if (tcpOutcome) probeResultsForRun.push(tcpOutcome.step);
+  if (runSnmp) {
+    probeResultsForRun.push(
+      snmpResult
+        ? {
+            probeType: 'snmp',
+            status: snmpResult.ok ? 'ok' : 'failed',
+            latencyMs: snmpResult.latencyMs,
+            target: `${device.ipAddress}:${device.snmpPort}`,
+            errorDetail: snmpResult.ok ? null : snmpResult.error,
+          }
+        : {
+            probeType: 'snmp',
+            status: 'skipped',
+            latencyMs: null,
+            target: `${device.ipAddress}:${device.snmpPort}`,
+            errorDetail: 'SNMP dinonaktifkan',
+          },
+    );
+  }
+  if (dnsResult) probeResultsForRun.push(dnsResult);
+  if (httpResult) probeResultsForRun.push(httpResult);
+
+  const safeProbeResults = sanitizeProbeResults(probeResultsForRun);
+  await saveProbeResults(device.id, safeProbeResults);
+
+  // Separate Router SNMP status & uptime / restart detection
+  let snmpStatus: SnmpStatus = 'disabled';
+  let snmpError: string | null = null;
+  let sysUptime: string | null = isRouter || isUps ? device.sysUptime : null;
+  let sysUptimeSeconds: number | null =
+    isRouter || isUps ? device.sysUptimeSeconds : null;
+  let sysName: string | null = isRouter || isUps ? device.sysName : null;
+  let upsOutputSource: string | null = isUps ? device.upsOutputSource : null;
+  let upsBatteryVoltage: string | null = isUps ? device.upsBatteryVoltage : null;
+  let upsBackupMinutes: number | null = isUps ? device.upsBackupMinutes : null;
+  let upsTelemetryMissing: string[] = isUps
+    ? (device.upsTelemetryMissing ?? '').split(',').filter(Boolean)
+    : [];
+  let routerRestarted = false;
+  let prevUptimeLabel: string | null = null;
+
+  if (runSnmp && snmpResult) {
+    snmpStatus = snmpResult.snmpStatus;
+    snmpError = snmpResult.error;
+    if (snmpResult.ok) {
+      if (
+        isRouter &&
+        snmpResult.sysUptimeSeconds !== null &&
+        device.sysUptimeSeconds !== null &&
+        device.sysUptimeSeconds !== undefined &&
+        snmpResult.sysUptimeSeconds < device.sysUptimeSeconds
+      ) {
+        routerRestarted = true;
+        prevUptimeLabel = device.sysUptime ?? formatDurationId(device.sysUptimeSeconds);
+      }
+      sysUptime = snmpResult.sysUptime ?? (isUps ? sysUptime : null);
+      sysUptimeSeconds = snmpResult.sysUptimeSeconds ?? (isUps ? sysUptimeSeconds : null);
+      sysName = snmpResult.sysNameInternal ?? (isUps ? sysName : null);
+      if (isUps) {
+        upsOutputSource = snmpResult.upsOutputSource ?? upsOutputSource;
+        upsBatteryVoltage = snmpResult.upsBatteryVoltage ?? upsBatteryVoltage;
+        upsBackupMinutes = snmpResult.upsBackupMinutes ?? upsBackupMinutes;
+        upsTelemetryMissing = snmpResult.upsTelemetryMissing ?? [];
+      }
+    }
+  } else if (isRouter && profile === 'internet') {
+    snmpStatus = 'disabled';
+    snmpError = null;
+    sysUptime = null;
+    sysUptimeSeconds = null;
+    sysName = null;
+  } else if (!isRouter && !isUps) {
+    snmpStatus = 'disabled';
+    snmpError = null;
+    sysUptime = null;
+    sysUptimeSeconds = null;
+    sysName = null;
+  }
+
+  // Check reachability (separate from SNMP status, except SNMP response itself proves device is reachable)
+  const icmpOk = icmpOutcome.step.status === 'ok';
+  const tcpOk = tcpOutcome?.step.status === 'ok';
+  const snmpOk = Boolean(runSnmp && snmpResult?.ok);
+  const wanOk = Boolean(runInternet && dnsResult?.status === 'ok' && httpResult?.status === 'ok');
+  const anyProbeSucceeded = icmpOk || tcpOk || snmpOk;
+
+  if (!anyProbeSucceeded) {
+    const newFailures = (device.consecutiveFailures ?? 0) + 1;
+    const confirmedUnreachable = newFailures >= 3;
+    const prevStatus = (device.lastStatus as DeviceStatus) || 'unknown';
+    const nextStatus: DeviceStatus = confirmedUnreachable
+      ? 'unreachable'
+      : prevStatus === 'unreachable' || prevStatus === 'location_down'
+        ? 'unreachable'
+        : prevStatus;
+
+    const failReason =
+      isPrivateIp && isCloudPreview
+        ? 'IP lokal kantor tidak terjangkau dari preview cloud. Jalankan aplikasi di server lokal jaringan kantor.'
+        : confirmedUnreachable
+          ? isUps
+            ? 'Probe ICMP dan SNMP gagal 3 siklus berturut-turut'
+            : 'Semua probe (ICMP/TCP) gagal 3 siklus berturut-turut'
+          : `Semua probe gagal (percobaan ${newFailures}/3 — menunggu konfirmasi)`;
+
+    return {
+      nextStatus,
+      latencyMs: null,
+      identityVerified: false,
+      consecutiveFailures: newFailures,
+      downSince: confirmedUnreachable ? device.downSince ?? new Date() : device.downSince,
+      snmpStatus,
+      snmpError,
+      sysUptime,
+      sysUptimeSeconds,
+      sysName,
+      upsOutputSource,
+      upsBatteryVoltage,
+      upsBackupMinutes,
+      upsTelemetryMissing,
+      routerRestarted,
+      prevUptimeLabel,
+      error: failReason,
+      probeResults: safeProbeResults,
+    };
+  }
+
+  // Reachable: choose best measured latency
+  const latencyMs = isUps
+    ? snmpResult?.latencyMs ?? icmpOutcome.step.latencyMs
+    : icmpOk && icmpOutcome.step.latencyMs !== null
+      ? icmpOutcome.step.latencyMs
+    : tcpOk && tcpOutcome && tcpOutcome.step.latencyMs !== null
+        ? tcpOutcome.step.latencyMs
+        : snmpResult?.latencyMs ?? null;
+
+  const thresholdMs = Math.max(10, device.latencyThresholdMs || 100);
+  const hasPartialLoss =
+    !isUps &&
+    icmpOk &&
+    icmpOutcome.packetLossPct > 0 &&
+    icmpOutcome.packetLossPct < 100;
+  const icmpLatencyMs = icmpOk ? icmpOutcome.step.latencyMs : null;
+  const highLatency = isUps
+    ? icmpLatencyMs !== null && icmpLatencyMs > thresholdMs
+    : latencyMs !== null && latencyMs > thresholdMs;
+  const internetDegraded = runInternet && !wanOk;
+
+  // Identity verification (sysName for router, HTTP <title>/Server banner for devices with port 80/443)
+  let identityVerified = false;
+  if (device.expectedIdentity?.trim()) {
+    if ((isRouter || isUps) && snmpResult?.sysNameInternal) {
+      identityVerified = matchesExpectedIdentity(
+        snmpResult.sysNameInternal,
+        device.expectedIdentity,
+      );
+    } else if (tcpOutcome?.openPort) {
+      const banner = await probeHttpDeviceBanner(device.ipAddress, tcpOutcome.openPort);
+      if (banner) {
+        identityVerified = matchesExpectedIdentity(banner, device.expectedIdentity);
+      }
+    }
+  } else if ((isRouter || isUps) && snmpResult?.sysNameInternal) {
+    identityVerified = matchesExpectedIdentity(snmpResult.sysNameInternal, device.name);
+  }
+
+  let nextStatus: DeviceStatus;
+  let errDetail: string | null = null;
+
+  if (isUps && !icmpOk && snmpOk) {
+    nextStatus = 'ping_blocked';
+    errDetail = 'ICMP gagal / ping diblokir, SNMP tetap terjangkau';
+  } else if (isUps && icmpOk && !snmpOk) {
+    nextStatus = 'up_unverified';
+    errDetail = `SNMP UPS tidak menjawab: ${snmpError ?? 'respons tidak tersedia'}`;
+  } else if (internetDegraded) {
+    nextStatus = 'slow';
+    errDetail = 'Perangkat terjangkau, namun konektivitas DNS/HTTP Internet bermasalah';
+  } else if (highLatency || hasPartialLoss) {
+    nextStatus = 'slow';
+    const reasons: string[] = [];
+    if (highLatency && (isUps ? icmpLatencyMs : latencyMs) !== null) {
+      reasons.push(
+        `latensi ${isUps ? icmpLatencyMs : latencyMs} ms > ambang ${thresholdMs} ms`,
+      );
+    }
+    if (hasPartialLoss) {
+      reasons.push(`packet loss ${icmpOutcome.packetLossPct}%`);
+    }
+    errDetail = `Lambat (${reasons.join(', ')})`;
+  } else if (!icmpOk && (tcpOk || snmpOk)) {
+    nextStatus = 'ping_blocked';
+    errDetail = isUps
+      ? 'ICMP gagal / ping diblokir, SNMP tetap terjangkau'
+      : 'ICMP gagal / ping diblokir, layanan TCP/SNMP tetap terjangkau';
+  } else {
+    nextStatus = 'up_verified';
+    errDetail = null;
+  }
 
   return {
-    status: 'down',
-    latencyMs: null,
-    sysName: device.sysName,
-    sysDescr: device.sysDescr,
-    sysUptime: device.sysUptime,
-    upsBatteryCharge: device.upsBatteryCharge,
-    upsBatteryMinutes: device.upsBatteryMinutes,
-    upsBatteryVoltage: device.upsBatteryVoltage,
-    upsBatteryTemp: device.upsBatteryTemp,
-    upsOutputSource: device.upsOutputSource,
-    error:
-      isPrivateIp && isCloudPreview
-        ? 'IP lokal kantor tidak dapat dijangkau dari server preview cloud. Jalankan aplikasi di server/laptop jaringan kantor atau gunakan Mode Simulasi Lab.'
-        : 'Tidak dapat dijangkau via Ping/TCP',
-    probeResults: probeResultsForRun,
+    nextStatus,
+    latencyMs,
+    identityVerified,
+    consecutiveFailures: 0,
+    downSince: null,
+    snmpStatus,
+    snmpError,
+    sysUptime,
+    sysUptimeSeconds,
+    sysName,
+    upsOutputSource,
+    upsBatteryVoltage,
+    upsBackupMinutes,
+    upsTelemetryMissing,
+    routerRestarted,
+    prevUptimeLabel,
+    error: errDetail,
+    probeResults: safeProbeResults,
   };
 }
 
@@ -1741,6 +1658,20 @@ async function runWithConcurrency<T, R>(
   return results;
 }
 
+export function resolveTelegramCredentials(): {
+  botToken: string;
+  chatId: string;
+  chatIdSource: 'env' | 'db' | 'none';
+} {
+  const botToken = process.env['TELEGRAM_BOT_TOKEN']?.trim() ?? '';
+  const envChatId = process.env['TELEGRAM_CHAT_ID']?.trim() ?? '';
+  return {
+    botToken,
+    chatId: envChatId,
+    chatIdSource: envChatId ? 'env' : 'none',
+  };
+}
+
 export async function getOrCreateTelegramSettings() {
   const rows = await db.select().from(telegramSettings).limit(1);
   if (rows.length > 0) return rows[0];
@@ -1751,12 +1682,24 @@ export async function getOrCreateTelegramSettings() {
       enabled: true,
       alertOnDown: true,
       alertOnRecovery: true,
-      alertOnUpsLow: true,
-      upsThresholdDefault: 25,
+      alertOnRestart: true,
+      referenceIp1: '',
+      referenceIp2: '',
       pollIntervalSec: 60,
     })
     .returning();
   return created[0];
+}
+
+export function getEffectiveTelegramChatId(settings: { chatId: string }): {
+  chatId: string;
+  source: 'env' | 'db' | 'none';
+} {
+  const envChat = process.env['TELEGRAM_CHAT_ID']?.trim();
+  if (envChat) return { chatId: envChat, source: 'env' };
+  const dbChat = decryptSecret(settings.chatId);
+  if (dbChat) return { chatId: dbChat, source: 'db' };
+  return { chatId: '', source: 'none' };
 }
 
 export async function sendTelegramNotification(
@@ -1764,8 +1707,8 @@ export async function sendTelegramNotification(
   severity: 'critical' | 'warning' | 'info',
 ): Promise<{ delivered: boolean; errorDetail?: string }> {
   const settings = await getOrCreateTelegramSettings();
-  const botToken = process.env['TELEGRAM_BOT_TOKEN']?.trim();
-  const chatId = settings.chatId.trim();
+  const botToken = process.env['TELEGRAM_BOT_TOKEN']?.trim() ?? '';
+  const { chatId } = getEffectiveTelegramChatId(settings);
 
   if (!settings.enabled) {
     await db.insert(alertLogs).values({
@@ -1780,8 +1723,8 @@ export async function sendTelegramNotification(
 
   if (!botToken || !chatId) {
     const reason = !botToken
-      ? 'TELEGRAM_BOT_TOKEN belum diatur pada environment server.'
-      : 'Chat ID Telegram belum diisi di halaman Pengaturan.';
+      ? 'TELEGRAM_BOT_TOKEN belum diatur pada file .env server.'
+      : 'TELEGRAM_CHAT_ID belum diatur di .env atau Pengaturan.';
     await db.insert(alertLogs).values({
       channel: 'telegram',
       severity,
@@ -1836,13 +1779,329 @@ export async function sendTelegramNotification(
   }
 }
 
+export function buildTelegramAlertMessage(params: {
+  title: string;
+  name: string;
+  ip: string;
+  location: string;
+  statusLabel: string;
+  causeEstimate: 'Perangkat' | 'Lokasi' | 'Monitor';
+  extraLines?: string[];
+}): string {
+  const lines = [
+    `[${params.title}]`,
+    `Nama: ${params.name}`,
+    `IP: ${params.ip}`,
+    `Lokasi: ${params.location || '-'}`,
+    `Status: ${params.statusLabel}`,
+    `Perkiraan Penyebab: ${params.causeEstimate}`,
+    ...(params.extraLines ?? []),
+    `Waktu: ${formatWibTime()}`,
+  ];
+  return lines.join('\n');
+}
+
+function getConfiguredReferenceIps(settings: {
+  referenceIp1: string;
+  referenceIp2: string;
+}): string[] {
+  const fromEnv = (process.env['MONITOR_REF_IPS'] ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const candidates = [
+    settings.referenceIp1?.trim(),
+    settings.referenceIp2?.trim(),
+    ...fromEnv,
+  ].filter((ip): ip is string => Boolean(ip));
+
+  const validUnique: string[] = [];
+  for (const ip of candidates) {
+    if (!validUnique.includes(ip) && validateTargetIpv4(ip).valid) {
+      validUnique.push(ip);
+    }
+    if (validUnique.length >= 2) break;
+  }
+  return validUnique;
+}
+
+/**
+ * Checks 1-2 reference IPs before changing device statuses.
+ * Returns true if ALL configured reference IPs fail (meaning monitor itself is disconnected).
+ */
+async function isMonitorDisconnected(settings: {
+  referenceIp1: string;
+  referenceIp2: string;
+}): Promise<{ disconnected: boolean; reason: string | null }> {
+  const refIps = getConfiguredReferenceIps(settings);
+  if (refIps.length === 0) {
+    return { disconnected: false, reason: null };
+  }
+
+  const checks = await Promise.all(
+    refIps.map(async (ip) => {
+      const [icmp, tcp] = await Promise.all([probeIcmp(ip), probeTcp(ip)]);
+      return icmp.step.status === 'ok' || tcp.step.status === 'ok';
+    }),
+  );
+
+  const anyRefReachable = checks.some(Boolean);
+  if (!anyRefReachable) {
+    return {
+      disconnected: true,
+      reason: `IP referensi (${refIps.join(', ')}) tidak merespons — status perangkat tidak diubah dan alert Telegram ditahan.`,
+    };
+  }
+  return { disconnected: false, reason: null };
+}
+
+function getUpsTelemetryUpdate(
+  prevDevice: typeof devices.$inferSelect,
+  outcome: EvaluatedDeviceOutcome,
+): Partial<typeof devices.$inferInsert> {
+  if (prevDevice.category !== 'ups') return {};
+
+  const source = outcome.upsOutputSource ?? prevDevice.upsOutputSource;
+  const batterySince =
+    source === 'Baterai'
+      ? prevDevice.upsOutputSource === 'Baterai'
+        ? prevDevice.upsBatterySince ?? new Date()
+        : new Date()
+      : source === 'Normal (PLN)'
+        ? null
+        : prevDevice.upsBatterySince;
+
+  return {
+    upsOutputSource: source,
+    upsBatteryVoltage: outcome.upsBatteryVoltage ?? prevDevice.upsBatteryVoltage,
+    upsBackupMinutes: outcome.upsBackupMinutes ?? prevDevice.upsBackupMinutes,
+    upsTelemetryMissing:
+      outcome.snmpStatus === 'ok'
+        ? (outcome.upsTelemetryMissing ?? []).join(',')
+        : prevDevice.upsTelemetryMissing ?? '',
+    upsBatterySince: batterySince,
+  };
+}
+
+async function notifyUpsPowerTransition(
+  prevDevice: typeof devices.$inferSelect,
+  updated: typeof devices.$inferSelect,
+): Promise<void> {
+  const wasOnBattery = prevDevice.upsOutputSource === 'Baterai';
+  const isOnBattery = updated.upsOutputSource === 'Baterai';
+  const common = {
+    name: updated.name,
+    ip: `${updated.ipAddress}:${updated.snmpPort}`,
+    location: updated.location,
+    causeEstimate: 'Perangkat' as const,
+  };
+  const telemetryLines = [
+    `Tegangan: ${updated.upsBatteryVoltage ?? '-'}`,
+    `Estimasi backup: ${
+      updated.upsBackupMinutes === null
+        ? '-'
+        : `${updated.upsBackupMinutes} menit`
+    }`,
+  ];
+
+  if (
+    prevDevice.upsOutputSource === 'Normal (PLN)' &&
+    isOnBattery
+  ) {
+    await sendTelegramNotification(
+      buildTelegramAlertMessage({
+        ...common,
+        title: 'UPS MENGGUNAKAN BATERAI',
+        statusLabel: 'Sumber daya beralih ke baterai',
+        extraLines: telemetryLines,
+      }),
+      'warning',
+    );
+  } else if (wasOnBattery && updated.upsOutputSource === 'Normal (PLN)') {
+    const durationSeconds = prevDevice.upsBatterySince
+      ? Math.max(
+          0,
+          Math.floor((Date.now() - new Date(prevDevice.upsBatterySince).getTime()) / 1000),
+        )
+      : 0;
+    await sendTelegramNotification(
+      buildTelegramAlertMessage({
+        ...common,
+        title: 'DAYA PLN KEMBALI',
+        statusLabel: 'Sumber daya kembali ke PLN',
+        extraLines: [
+          `Durasi menggunakan baterai: ${formatDurationId(durationSeconds)}`,
+          ...telemetryLines,
+        ],
+      }),
+      'info',
+    );
+  }
+}
+
+export async function persistAndNotifySingleProbe(
+  prevDevice: typeof devices.$inferSelect,
+  outcome: EvaluatedDeviceOutcome,
+): Promise<typeof devices.$inferSelect> {
+  const settings = await getOrCreateTelegramSettings();
+  if (prevDevice.category === 'ups') {
+    const refGuard = await isMonitorDisconnected(settings);
+    runtimeState.monitorDisconnected = refGuard.disconnected;
+    runtimeState.monitorDisconnectReason = refGuard.reason;
+    if (refGuard.disconnected) return prevDevice;
+  }
+
+  const [updated] = await db
+    .update(devices)
+    .set({
+      lastStatus: outcome.nextStatus,
+      lastLatencyMs: outcome.latencyMs,
+      identityVerified: outcome.identityVerified,
+      consecutiveFailures: outcome.consecutiveFailures,
+      downSince: outcome.downSince,
+      snmpStatus: outcome.snmpStatus,
+      snmpError: outcome.snmpError,
+      sysUptime: outcome.sysUptime,
+      sysUptimeSeconds: outcome.sysUptimeSeconds,
+      sysName: outcome.sysName,
+      ...getUpsTelemetryUpdate(prevDevice, outcome),
+      lastError: outcome.error,
+      lastCheckedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(devices.id, prevDevice.id))
+    .returning();
+
+  const isTransition =
+    prevDevice.lastStatus !== 'unknown' && prevDevice.lastStatus !== updated.lastStatus;
+
+  if (isTransition || prevDevice.lastStatus === 'unknown') {
+    await db.insert(deviceLogs).values({
+      deviceId: updated.id,
+      status: updated.lastStatus,
+      latencyMs: updated.lastLatencyMs,
+      message:
+        outcome.error ??
+        `Status: ${updated.lastStatus}${updated.lastLatencyMs !== null ? ` (${updated.lastLatencyMs} ms)` : ''}`,
+      isTransition,
+    });
+  }
+
+  if (prevDevice.category === 'router' && outcome.snmpError && prevDevice.snmpError !== outcome.snmpError) {
+    await db.insert(deviceLogs).values({
+      deviceId: updated.id,
+      status: updated.lastStatus,
+      latencyMs: updated.lastLatencyMs,
+      message: `SNMP Router Error (${outcome.snmpStatus}): ${outcome.snmpError}`,
+      isTransition: false,
+    });
+  }
+
+  if (prevDevice.category === 'ups' && prevDevice.snmpError !== outcome.snmpError && outcome.snmpError) {
+    await db.insert(deviceLogs).values({
+      deviceId: updated.id,
+      status: updated.lastStatus,
+      latencyMs: updated.lastLatencyMs,
+      message: `SNMP UPS Error (${outcome.snmpStatus}): ${outcome.snmpError}`,
+      isTransition: false,
+    });
+  }
+
+  if (prevDevice.category === 'ups') {
+    if (prevDevice.upsOutputSource !== updated.upsOutputSource) {
+      await db.insert(deviceLogs).values({
+        deviceId: updated.id,
+        status: updated.lastStatus,
+        latencyMs: updated.lastLatencyMs,
+        message: `Sumber daya UPS: ${updated.upsOutputSource ?? 'Tidak diketahui'}`,
+        isTransition: true,
+      });
+    }
+    await notifyUpsPowerTransition(prevDevice, updated);
+  }
+
+  if (outcome.routerRestarted) {
+    await db.insert(deviceLogs).values({
+      deviceId: updated.id,
+      status: updated.lastStatus,
+      latencyMs: updated.lastLatencyMs,
+      message: `Router restart — sysUpTime turun dari ${outcome.prevUptimeLabel ?? '-'} menjadi ${outcome.sysUptime ?? '-'}`,
+      isTransition: true,
+    });
+    if (settings.alertOnRestart) {
+      await sendTelegramNotification(
+        buildTelegramAlertMessage({
+          title: 'ROUTER RESTART',
+          name: updated.name,
+          ip: updated.ipAddress,
+          location: updated.location,
+          statusLabel: 'Router restart',
+          causeEstimate: 'Perangkat',
+          extraLines: [
+            `Uptime Sebelumnya: ${outcome.prevUptimeLabel ?? '-'}`,
+            `Uptime Sekarang: ${outcome.sysUptime ?? '-'}`,
+          ],
+        }),
+        'warning',
+      );
+    }
+  }
+
+  if (isTransition && prevDevice.category !== 'ups') {
+    if (updated.lastStatus === 'unreachable' && settings.alertOnDown) {
+      await sendTelegramNotification(
+        buildTelegramAlertMessage({
+          title: 'ALERT KETERJANGKAUAN',
+          name: updated.name,
+          ip: updated.ipAddress,
+          location: updated.location,
+          statusLabel: 'Tidak terjangkau',
+          causeEstimate: 'Perangkat',
+        }),
+        'critical',
+      );
+    } else if (
+      isReachableStatus(updated.lastStatus) &&
+      isUnreachableStatus(prevDevice.lastStatus) &&
+      settings.alertOnRecovery
+    ) {
+      const downDurationSec = prevDevice.downSince
+        ? Math.max(0, Math.floor((Date.now() - new Date(prevDevice.downSince).getTime()) / 1000))
+        : 0;
+      await sendTelegramNotification(
+        buildTelegramAlertMessage({
+          title: 'PEMULIHAN JARINGAN',
+          name: updated.name,
+          ip: updated.ipAddress,
+          location: updated.location,
+          statusLabel: 'Terjangkau kembali',
+          causeEstimate: 'Perangkat',
+          extraLines: [
+            `Lama Terputus: ${formatDurationId(downDurationSec)}`,
+            `Latensi: ${updated.lastLatencyMs ?? '-'} ms`,
+          ],
+        }),
+        'info',
+      );
+    }
+  }
+
+  return updated;
+}
+
 export async function runFullPollCycle(): Promise<{
   checked: number;
   durationMs: number;
   transitions: number;
+  monitorDisconnected: boolean;
 }> {
   if (runtimeState.isPolling) {
-    return { checked: 0, durationMs: 0, transitions: 0 };
+    return {
+      checked: 0,
+      durationMs: 0,
+      transitions: 0,
+      monitorDisconnected: runtimeState.monitorDisconnected,
+    };
   }
 
   runtimeState.isPolling = true;
@@ -1850,122 +2109,259 @@ export async function runFullPollCycle(): Promise<{
   runtimeState.lastPollStartedAt = startedAt.toISOString();
 
   try {
-    const allDevices = await db.select().from(devices);
     const settings = await getOrCreateTelegramSettings();
+    const refGuard = await isMonitorDisconnected(settings);
+    if (refGuard.disconnected) {
+      runtimeState.monitorDisconnected = true;
+      runtimeState.monitorDisconnectReason = refGuard.reason;
+      const finishedAt = new Date();
+      runtimeState.lastPollFinishedAt = finishedAt.toISOString();
+      runtimeState.lastPollDurationMs = finishedAt.getTime() - startedAt.getTime();
+      runtimeState.nextPollAt = new Date(
+        finishedAt.getTime() + runtimeState.pollIntervalSec * 1000,
+      ).toISOString();
+      return {
+        checked: 0,
+        durationMs: runtimeState.lastPollDurationMs,
+        transitions: 0,
+        monitorDisconnected: true,
+      };
+    }
 
-    const downAlerts: string[] = [];
-    const degradedAlerts: string[] = [];
-    const upsAlerts: string[] = [];
-    const recoveryAlerts: string[] = [];
+    runtimeState.monitorDisconnected = false;
+    runtimeState.monitorDisconnectReason = null;
+
+    const allDevices = await db.select().from(devices);
+    const sharedUpsIcmp = new Map<string, Promise<IcmpOutcome>>();
+    for (const device of allDevices) {
+      if (
+        device.category === 'ups' &&
+        device.probeMode !== 'simulation' &&
+        !sharedUpsIcmp.has(device.ipAddress)
+      ) {
+        sharedUpsIcmp.set(device.ipAddress, probeIcmp(device.ipAddress));
+      }
+    }
+
+    const evalResults = await runWithConcurrency(allDevices, 25, async (device) => {
+      const outcome = await probeSingleDevice(
+        device,
+        device.category === 'ups' ? sharedUpsIcmp.get(device.ipAddress) : undefined,
+      );
+      return { prev: device, outcome };
+    });
+
+    // Detect location_down: minimal 2 devices OR all (>=2) devices in the same non-empty location unreachable together
+    const byLocation = new Map<string, Array<{ prev: typeof devices.$inferSelect; outcome: EvaluatedDeviceOutcome }>>();
+    for (const item of evalResults) {
+      if (item.prev.category === 'ups') continue;
+      const locKey = item.prev.location.trim().toLowerCase();
+      if (!locKey) continue;
+      const group = byLocation.get(locKey) ?? [];
+      group.push(item);
+      byLocation.set(locKey, group);
+    }
+
+    const downLocationKeys = new Set<string>();
+    for (const [locKey, items] of byLocation.entries()) {
+      const unreachableItems = items.filter((i) => i.outcome.nextStatus === 'unreachable');
+      if (unreachableItems.length >= 2 || (items.length >= 2 && unreachableItems.length === items.length)) {
+        downLocationKeys.add(locKey);
+        for (const item of unreachableItems) {
+          item.outcome.nextStatus = 'location_down';
+          item.outcome.error = `Lokasi terputus (${unreachableItems.length}/${items.length} perangkat gagal bersamaan)`;
+        }
+      }
+    }
+
     let transitions = 0;
+    const locationAlertMap = new Map<
+      string,
+      { displayLocation: string; totalInLoc: number; newlyDown: Array<typeof devices.$inferSelect> }
+    >();
 
-    await runWithConcurrency(allDevices, 25, async (device) => {
-      const result = await probeSingleDevice(device);
-      const prevStatus = device.lastStatus;
-      const isTransition = prevStatus !== 'unknown' && prevStatus !== result.status;
-
-      await db
+    for (const { prev, outcome } of evalResults) {
+      const [updated] = await db
         .update(devices)
         .set({
-          lastStatus: result.status,
-          lastLatencyMs: result.latencyMs,
-          sysName: result.sysName,
-          sysDescr: result.sysDescr,
-          sysUptime: result.sysUptime,
-          upsBatteryCharge: result.upsBatteryCharge,
-          upsBatteryMinutes: result.upsBatteryMinutes,
-          upsBatteryVoltage: result.upsBatteryVoltage,
-          upsBatteryTemp: result.upsBatteryTemp,
-          upsOutputSource: result.upsOutputSource,
-          lastError: result.error,
+          lastStatus: outcome.nextStatus,
+          lastLatencyMs: outcome.latencyMs,
+          identityVerified: outcome.identityVerified,
+          consecutiveFailures: outcome.consecutiveFailures,
+          downSince: outcome.downSince,
+          snmpStatus: outcome.snmpStatus,
+          snmpError: outcome.snmpError,
+          sysUptime: outcome.sysUptime,
+          sysUptimeSeconds: outcome.sysUptimeSeconds,
+          sysName: outcome.sysName,
+          ...getUpsTelemetryUpdate(prev, outcome),
+          lastError: outcome.error,
           lastCheckedAt: new Date(),
           updatedAt: new Date(),
         })
-        .where(eq(devices.id, device.id));
+        .where(eq(devices.id, prev.id))
+        .returning();
 
-      if (isTransition || prevStatus === 'unknown') {
+      const isTransition = prev.lastStatus !== 'unknown' && prev.lastStatus !== updated.lastStatus;
+
+      if (isTransition || prev.lastStatus === 'unknown') {
         await db.insert(deviceLogs).values({
-          deviceId: device.id,
-          status: result.status,
-          latencyMs: result.latencyMs,
-          upsBatteryCharge: result.upsBatteryCharge,
+          deviceId: updated.id,
+          status: updated.lastStatus,
+          latencyMs: updated.lastLatencyMs,
           message:
-            result.error ??
-            (result.status === 'up'
-              ? `Probe berhasil (${result.latencyMs ?? '-'} ms)`
-              : `Status berubah menjadi ${result.status}`),
+            outcome.error ??
+            `Status: ${updated.lastStatus}${updated.lastLatencyMs !== null ? ` (${updated.lastLatencyMs} ms)` : ''}`,
           isTransition,
         });
       }
 
-      if (isTransition) {
-        transitions++;
-        if (result.status === 'degraded' && settings.alertOnDown) {
-          degradedAlerts.push(
-            `- ${device.name} (${device.ipAddress}) · Gateway terjangkau, Internet/DNS tidak tersedia`,
-          );
-        } else if (result.status === 'down' && settings.alertOnDown) {
-          const catTag =
-            device.category === 'switch' && device.switchType
-              ? `SWITCH · ${device.switchType.toUpperCase()}`
-              : device.category.toUpperCase();
-          downAlerts.push(
-            `- ${device.name} (${device.ipAddress}) [${catTag}]${device.location ? ` · ${device.location}` : ''}`,
-          );
-        } else if (result.status === 'warning' && settings.alertOnUpsLow) {
-          upsAlerts.push(
-            `- ${device.name} (${device.ipAddress}): Baterai ${result.upsBatteryCharge ?? '-'}% · ${result.upsOutputSource ?? 'Baterai'}`,
-          );
-        } else if (
-          result.status === 'up' &&
-          (prevStatus === 'down' ||
-            prevStatus === 'warning' ||
-            prevStatus === 'degraded') &&
-          settings.alertOnRecovery
-        ) {
-          recoveryAlerts.push(
-            `- ${device.name} (${device.ipAddress}) pulih (${result.latencyMs ?? '-'} ms)`,
+      if (
+        prev.category === 'router' &&
+        outcome.snmpError &&
+        prev.snmpError !== outcome.snmpError
+      ) {
+        await db.insert(deviceLogs).values({
+          deviceId: updated.id,
+          status: updated.lastStatus,
+          latencyMs: updated.lastLatencyMs,
+          message: `SNMP Router Error (${outcome.snmpStatus}): ${outcome.snmpError}`,
+          isTransition: false,
+        });
+      }
+
+      if (
+        prev.category === 'ups' &&
+        outcome.snmpError &&
+        prev.snmpError !== outcome.snmpError
+      ) {
+        await db.insert(deviceLogs).values({
+          deviceId: updated.id,
+          status: updated.lastStatus,
+          latencyMs: updated.lastLatencyMs,
+          message: `SNMP UPS Error (${outcome.snmpStatus}): ${outcome.snmpError}`,
+          isTransition: false,
+        });
+      }
+
+      if (prev.category === 'ups' && prev.upsOutputSource !== updated.upsOutputSource) {
+        await db.insert(deviceLogs).values({
+          deviceId: updated.id,
+          status: updated.lastStatus,
+          latencyMs: updated.lastLatencyMs,
+          message: `Sumber daya UPS: ${updated.upsOutputSource ?? 'Tidak diketahui'}`,
+          isTransition: true,
+        });
+      }
+
+      if (outcome.routerRestarted) {
+        await db.insert(deviceLogs).values({
+          deviceId: updated.id,
+          status: updated.lastStatus,
+          latencyMs: updated.lastLatencyMs,
+          message: `Router restart — sysUpTime turun dari ${outcome.prevUptimeLabel ?? '-'} menjadi ${outcome.sysUptime ?? '-'}`,
+          isTransition: true,
+        });
+        if (settings.alertOnRestart) {
+          await sendTelegramNotification(
+            buildTelegramAlertMessage({
+              title: 'ROUTER RESTART',
+              name: updated.name,
+              ip: updated.ipAddress,
+              location: updated.location,
+              statusLabel: 'Router restart',
+              causeEstimate: 'Perangkat',
+              extraLines: [
+                `Uptime Sebelumnya: ${outcome.prevUptimeLabel ?? '-'}`,
+                `Uptime Sekarang: ${outcome.sysUptime ?? '-'}`,
+              ],
+            }),
+            'warning',
           );
         }
       }
-    });
 
-    const timestampLabel = new Date().toLocaleString('id-ID', {
-      timeZone: 'Asia/Jakarta',
-      hour12: false,
-    });
+      if (prev.category === 'ups') {
+        await notifyUpsPowerTransition(prev, updated);
+        if (isTransition) transitions++;
+        continue;
+      }
 
-    if (downAlerts.length > 0) {
-      const previewList = downAlerts.slice(0, 15).join('\n');
-      const extra =
-        downAlerts.length > 15
-          ? `\n...dan ${downAlerts.length - 15} perangkat lainnya.`
-          : '';
-      await sendTelegramNotification(
-        `[ALERT GANGGUAN JARINGAN]\nWaktu: ${timestampLabel}\nTotal Perangkat Down: ${downAlerts.length}\n\n${previewList}${extra}\n\nSegera tindak lanjuti dan buat tiket di NetGov Monitor.`,
-        'critical',
-      );
+      if (!isTransition) continue;
+      transitions++;
+
+      if (updated.lastStatus === 'location_down') {
+        const locKey = updated.location.trim().toLowerCase();
+        const existingGroup = locationAlertMap.get(locKey) ?? {
+          displayLocation: updated.location.trim(),
+          totalInLoc: byLocation.get(locKey)?.length ?? 0,
+          newlyDown: [],
+        };
+        if (!isUnreachableStatus(prev.lastStatus)) {
+          existingGroup.newlyDown.push(updated);
+        }
+        locationAlertMap.set(locKey, existingGroup);
+      } else if (updated.lastStatus === 'unreachable' && settings.alertOnDown) {
+        await sendTelegramNotification(
+          buildTelegramAlertMessage({
+            title: 'ALERT KETERJANGKAUAN',
+            name: updated.name,
+            ip: updated.ipAddress,
+            location: updated.location,
+            statusLabel: 'Tidak terjangkau',
+            causeEstimate: 'Perangkat',
+          }),
+          'critical',
+        );
+      } else if (
+        isReachableStatus(updated.lastStatus) &&
+        isUnreachableStatus(prev.lastStatus) &&
+        settings.alertOnRecovery
+      ) {
+        const downSec = prev.downSince
+          ? Math.max(0, Math.floor((Date.now() - new Date(prev.downSince).getTime()) / 1000))
+          : 0;
+        await sendTelegramNotification(
+          buildTelegramAlertMessage({
+            title: 'PEMULIHAN JARINGAN',
+            name: updated.name,
+            ip: updated.ipAddress,
+            location: updated.location,
+            statusLabel: 'Terjangkau kembali',
+            causeEstimate: 'Perangkat',
+            extraLines: [
+              `Lama Terputus: ${formatDurationId(downSec)}`,
+              `Latensi: ${updated.lastLatencyMs ?? '-'} ms`,
+            ],
+          }),
+          'info',
+        );
+      }
     }
 
-    if (upsAlerts.length > 0) {
-      await sendTelegramNotification(
-        `[PERINGATAN BATERAI UPS]\nWaktu: ${timestampLabel}\n\n${upsAlerts.slice(0, 15).join('\n')}`,
-        'warning',
-      );
-    }
-
-    if (degradedAlerts.length > 0) {
-      await sendTelegramNotification(
-        `[PERINGATAN INTERNET]\nWaktu: ${timestampLabel}\nGateway terjangkau, tetapi Internet/DNS terganggu:\n\n${degradedAlerts.slice(0, 15).join('\n')}`,
-        'warning',
-      );
-    }
-
-    if (recoveryAlerts.length > 0) {
-      await sendTelegramNotification(
-        `[PEMULIHAN JARINGAN]\nWaktu: ${timestampLabel}\nProbe berhasil kembali:\n\n${recoveryAlerts.slice(0, 15).join('\n')}`,
-        'info',
-      );
+    // Send one concise summary Telegram alert per newly down location
+    if (settings.alertOnDown) {
+      for (const [, locInfo] of locationAlertMap.entries()) {
+        if (locInfo.newlyDown.length === 0) continue;
+        const preview = locInfo.newlyDown
+          .slice(0, 6)
+          .map((d) => `- ${d.name} (${d.ipAddress})`)
+          .join('\n');
+        await sendTelegramNotification(
+          [
+            `[LOKASI TERPUTUS]`,
+            `Nama: ${locInfo.newlyDown.length} Perangkat di ${locInfo.displayLocation}`,
+            `IP: ${locInfo.newlyDown[0]?.ipAddress ?? '-'} (+${Math.max(0, locInfo.newlyDown.length - 1)} lainnya)`,
+            `Lokasi: ${locInfo.displayLocation}`,
+            `Status: Lokasi terputus`,
+            `Perkiraan Penyebab: Lokasi`,
+            `Daftar terdampak (${locInfo.newlyDown.length}/${locInfo.totalInLoc}):`,
+            preview,
+            `Waktu: ${formatWibTime()}`,
+          ].join('\n'),
+          'critical',
+        );
+      }
     }
 
     const finishedAt = new Date();
@@ -1977,7 +2373,12 @@ export async function runFullPollCycle(): Promise<{
       finishedAt.getTime() + runtimeState.pollIntervalSec * 1000,
     ).toISOString();
 
-    return { checked: allDevices.length, durationMs, transitions };
+    return {
+      checked: allDevices.length,
+      durationMs,
+      transitions,
+      monitorDisconnected: false,
+    };
   } finally {
     runtimeState.isPolling = false;
   }
@@ -1988,7 +2389,6 @@ export function startMonitorScheduler() {
   const now = Date.now();
   runtimeState.nextPollAt = new Date(now + 60_000).toISOString();
 
-  // Initial cycle shortly after boot so devices have fresh status without blocking startup
   setTimeout(() => {
     runFullPollCycle().catch((err) => {
       console.error('Initial monitor poll failed:', err);

@@ -19,6 +19,7 @@ declare module 'net-snmp' {
   export function varbindError(varbind: Varbind): string;
 
   export interface Session {
+    on(event: 'error', listener: (error: Error) => void): this;
     get(
       oids: string[],
       callback: (error: Error | null, varbinds?: Varbind[]) => void,

@@ -12,11 +12,19 @@ import {
   deviceLogs,
   devices,
   probeResults,
+  telegramSettings,
   ticketActions,
   ticketAttachments,
   tickets,
   users,
 } from './src/db/schema.ts';
+import {
+  assertSecretEncryptionConfigured,
+  decryptSecret,
+  encryptSecret,
+  isEncryptedSecret,
+  maskSecretValue,
+} from './src/lib/crypto.ts';
 import {
   hashPassword,
   isValidUsername,
@@ -29,25 +37,149 @@ import {
   type AuthRequest,
 } from './src/middleware/auth.ts';
 import {
+  formatWibTime,
+  getEffectiveTelegramChatId,
   getMonitorRuntimeState,
   getOrCreateTelegramSettings,
+  persistAndNotifySingleProbe,
   probeSingleDevice,
   runFullPollCycle,
   sendTelegramNotification,
   startMonitorScheduler,
   validateTargetIpv4,
-  walkDeviceSnmp,
 } from './src/services/monitorEngine.ts';
-import { telegramSettings } from './src/db/schema.ts';
+import {
+  isReachableStatus,
+  isUnreachableStatus,
+  normalizeDeviceCategory,
+  type LocationSummary,
+} from './src/types/monitoring.ts';
 
 const PORT = 3000;
 const VALID_CATEGORIES = ['router', 'switch', 'ap', 'ups'] as const;
 const VALID_SWITCH_TYPES = ['access', 'distri', 'core'] as const;
 const VALID_TICKET_STATUSES = ['open', 'in_progress', 'resolved'] as const;
 const VALID_PRIORITIES = ['low', 'medium', 'high', 'critical'] as const;
+const VALID_DEVICE_STATUSES = [
+  'unknown',
+  'up_verified',
+  'up_unverified',
+  'ping_blocked',
+  'slow',
+  'unreachable',
+  'location_down',
+] as const;
 
-function normalizeMonitorProfile(value: unknown): 'ip-only' | 'snmp' | 'internet' {
-  return value === 'ip-only' || value === 'internet' ? value : 'snmp';
+function normalizeMonitorProfile(
+  value: unknown,
+  category?: string,
+): 'ip-only' | 'snmp' | 'internet' {
+  if (category === 'router') {
+    return value === 'internet' ? 'internet' : 'snmp';
+  }
+  if (category === 'ups') return 'snmp';
+  return 'ip-only';
+}
+
+function sanitizeSnmpErrorText(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  return value.startsWith('Gagal query SNMP:') ? 'Gagal query SNMP' : value;
+}
+
+function sanitizeSnmpLogMessage(message: string): string {
+  const match = /^(SNMP Router Error \([^)]*\): )Gagal query SNMP:/i.exec(message);
+  return match ? `${match[1]}Gagal query SNMP` : message;
+}
+
+function toPublicDevice(row: typeof devices.$inferSelect) {
+  const category = normalizeDeviceCategory(row.category);
+  const usesSnmp = category === 'router' || category === 'ups';
+  const upsTelemetryMissing =
+    category === 'ups'
+      ? (row.upsTelemetryMissing ?? '').split(',').filter(Boolean)
+      : [];
+  const hasCurrentUpsSnmp = category === 'ups' && row.snmpStatus === 'ok';
+  return {
+    id: row.id,
+    name: row.name,
+    ipAddress: row.ipAddress,
+    category,
+    switchType: category === 'switch' ? row.switchType ?? 'access' : null,
+    location: row.location,
+    hasSnmpCommunity: Boolean(usesSnmp && row.snmpCommunity),
+    snmpVersion: row.snmpVersion,
+    snmpPort: row.snmpPort,
+    monitorProfile: normalizeMonitorProfile(row.monitorProfile, category),
+    internetUrl: row.internetUrl,
+    dnsTarget: row.dnsTarget,
+    probeMode: row.probeMode === 'simulation' ? 'simulation' : 'live',
+    simState:
+      row.simState === 'down' || row.simState === 'slow' || row.simState === 'ping_blocked'
+        ? row.simState
+        : 'normal',
+    latencyThresholdMs: row.latencyThresholdMs ?? 100,
+    expectedIdentity: row.expectedIdentity ?? '',
+    identityVerified: Boolean(row.identityVerified),
+    consecutiveFailures: row.consecutiveFailures ?? 0,
+    downSince: row.downSince ? new Date(row.downSince).toISOString() : null,
+    lastStatus: row.lastStatus,
+    lastLatencyMs: row.lastLatencyMs ?? null,
+    snmpStatus: usesSnmp ? row.snmpStatus ?? 'unknown' : 'disabled',
+    snmpError: usesSnmp ? sanitizeSnmpErrorText(row.snmpError) : null,
+    sysUptime:
+      usesSnmp &&
+      (category !== 'ups' || hasCurrentUpsSnmp) &&
+      !(category === 'ups' && upsTelemetryMissing.includes('sysUpTime'))
+        ? row.sysUptime ?? null
+        : null,
+    sysUptimeSeconds:
+      usesSnmp &&
+      (category !== 'ups' || hasCurrentUpsSnmp) &&
+      !(category === 'ups' && upsTelemetryMissing.includes('sysUpTime'))
+        ? row.sysUptimeSeconds ?? null
+        : null,
+    sysName:
+      usesSnmp &&
+      (category !== 'ups' || hasCurrentUpsSnmp) &&
+      !(category === 'ups' && upsTelemetryMissing.includes('sysName'))
+        ? row.sysName ?? null
+        : null,
+    upsOutputSource:
+      hasCurrentUpsSnmp && !upsTelemetryMissing.includes('upsOutputSource')
+        ? row.upsOutputSource ?? null
+        : null,
+    upsBatteryVoltage:
+      hasCurrentUpsSnmp && !upsTelemetryMissing.includes('upsBatteryVoltage')
+        ? row.upsBatteryVoltage ?? null
+        : null,
+    upsBackupMinutes:
+      hasCurrentUpsSnmp && !upsTelemetryMissing.includes('upsBackupMinutes')
+        ? row.upsBackupMinutes ?? null
+        : null,
+    upsTelemetryMissing,
+    lastError: sanitizeSnmpErrorText(row.lastError),
+    lastCheckedAt: row.lastCheckedAt ? new Date(row.lastCheckedAt).toISOString() : null,
+    createdAt: new Date(row.createdAt).toISOString(),
+  };
+}
+
+function toPublicTelegramSettings(row: typeof telegramSettings.$inferSelect) {
+  const effective = getEffectiveTelegramChatId(row);
+  const hasChatId = Boolean(effective.chatId);
+  return {
+    id: row.id,
+    hasChatId,
+    chatIdMask: maskSecretValue(hasChatId),
+    chatIdSource: effective.source,
+    enabled: row.enabled,
+    alertOnDown: row.alertOnDown,
+    alertOnRecovery: row.alertOnRecovery,
+    alertOnRestart: row.alertOnRestart,
+    referenceIp1: row.referenceIp1 ?? '',
+    referenceIp2: row.referenceIp2 ?? '',
+    pollIntervalSec: row.pollIntervalSec,
+    updatedAt: new Date(row.updatedAt).toISOString(),
+  };
 }
 
 function normalizeInternetUrl(value: unknown): string {
@@ -74,7 +206,6 @@ function resolveCategoryAndSwitchType(
   if (cat === 'distri') {
     return { valid: true, category: 'switch', switchType: 'distri' };
   }
-
   if (cat === 'access' || cat === 'core') {
     return { valid: true, category: 'switch', switchType: cat };
   }
@@ -152,10 +283,122 @@ async function generateTicketNumber(): Promise<string> {
   return `TKT-${year}-${Date.now().toString().slice(-5)}`;
 }
 
+async function runStartupMigrations(sqlPool: ReturnType<typeof createPool>) {
+  if (sqlPool) {
+    const ddlStatements = [
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS switch_type text',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS latency_threshold_ms integer NOT NULL DEFAULT 100',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS expected_identity text NOT NULL DEFAULT \'\'',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS identity_verified boolean NOT NULL DEFAULT false',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS consecutive_failures integer NOT NULL DEFAULT 0',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS down_since timestamp',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS snmp_status text NOT NULL DEFAULT \'disabled\'',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS snmp_error text',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS sys_uptime_seconds integer',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS sys_name text',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS ups_output_source text',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS ups_battery_voltage text',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS ups_backup_minutes integer',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS ups_telemetry_missing text NOT NULL DEFAULT \'\'',
+      'ALTER TABLE devices ADD COLUMN IF NOT EXISTS ups_battery_since timestamp',
+      'ALTER TABLE devices ALTER COLUMN snmp_community SET DEFAULT \'\'',
+      'ALTER TABLE devices ALTER COLUMN monitor_profile SET DEFAULT \'ip-only\'',
+      'ALTER TABLE devices ALTER COLUMN last_status SET DEFAULT \'unknown\'',
+      'ALTER TABLE devices DROP CONSTRAINT IF EXISTS devices_ip_unique',
+      'ALTER TABLE devices DROP CONSTRAINT IF EXISTS devices_ip_port_unique',
+      'CREATE UNIQUE INDEX IF NOT EXISTS devices_ip_port_category_unique ON devices (ip_address, snmp_port, category)',
+      'ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS alert_on_restart boolean NOT NULL DEFAULT true',
+      'ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS reference_ip_1 text NOT NULL DEFAULT \'\'',
+      'ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS reference_ip_2 text NOT NULL DEFAULT \'\'',
+    ];
+    for (const stmt of ddlStatements) {
+      await sqlPool.query(stmt).catch((err) => {
+        console.warn(`Optional migration statement skipped (${stmt}):`, err);
+      });
+    }
+  }
+
+  // Keep SNMP credentials only for categories that actively use SNMP.
+  const existingDevices = await db.select().from(devices);
+  for (const dev of existingDevices) {
+    const normalizedCat = normalizeDeviceCategory(dev.category);
+    const updates: Partial<typeof devices.$inferInsert> = {};
+
+    if (dev.category === 'distri') {
+      updates.category = 'switch';
+      updates.switchType = 'distri';
+    }
+
+    if (normalizedCat !== 'router' && normalizedCat !== 'ups') {
+      if (
+        dev.monitorProfile !== 'ip-only' ||
+        dev.snmpCommunity !== '' ||
+        dev.snmpStatus !== 'disabled' ||
+        dev.sysUptime !== null ||
+        dev.sysUptimeSeconds !== null
+      ) {
+        updates.monitorProfile = 'ip-only';
+        updates.snmpCommunity = '';
+        updates.snmpStatus = 'disabled';
+        updates.snmpError = null;
+        updates.sysUptime = null;
+        updates.sysUptimeSeconds = null;
+      }
+    } else {
+      const normalizedProf = normalizeMonitorProfile(dev.monitorProfile, normalizedCat);
+      if (normalizedProf !== dev.monitorProfile) {
+        updates.monitorProfile = normalizedProf;
+      }
+      if (dev.snmpCommunity && isEncryptedSecret(dev.snmpCommunity)) {
+        if (!decryptSecret(dev.snmpCommunity).trim()) updates.snmpCommunity = '';
+      } else if (dev.snmpCommunity) {
+        updates.snmpCommunity = encryptSecret(dev.snmpCommunity);
+      }
+      if (normalizedCat === 'ups' && dev.snmpStatus === 'disabled') {
+        updates.snmpStatus = 'unknown';
+      }
+      if (normalizedProf !== 'snmp' && dev.snmpCommunity) {
+        updates.snmpStatus = 'disabled';
+        updates.sysUptime = null;
+        updates.sysUptimeSeconds = null;
+      }
+    }
+
+    if (dev.probeMode !== 'simulation' && dev.probeMode !== 'live') {
+      updates.probeMode = 'live';
+    }
+
+    if (dev.lastStatus === 'up' || dev.lastStatus === 'up_unverified') {
+      updates.lastStatus = 'up_verified';
+    }
+    else if (dev.lastStatus === 'down') updates.lastStatus = 'unreachable';
+    else if (dev.lastStatus === 'warning' || dev.lastStatus === 'degraded') {
+      updates.lastStatus = 'slow';
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await db.update(devices).set(updates).where(eq(devices.id, dev.id));
+    }
+  }
+
+  // Encrypt legacy plaintext Telegram chatId if stored in DB
+  const tgRows = await db.select().from(telegramSettings).limit(1);
+  if (tgRows.length > 0 && tgRows[0].chatId && !isEncryptedSecret(tgRows[0].chatId)) {
+    await db
+      .update(telegramSettings)
+      .set({ chatId: encryptSecret(tgRows[0].chatId) })
+      .where(eq(telegramSettings.id, tgRows[0].id));
+  }
+}
+
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
   app.use(express.json({ limit: '2mb' }));
+
+  assertSecretEncryptionConfigured();
+  const sqlPool = createPool();
+  await runStartupMigrations(sqlPool);
 
   // Serve uploaded documentation files safely with strict path confinement
   app.get('/api/uploads/:filename', (req, res) => {
@@ -168,7 +411,7 @@ async function startServer() {
     res.sendFile(safePath);
   });
 
-  // Public auth status check (determines whether first-run admin setup is needed)
+  // Public auth status check
   app.get('/api/auth/status', async (_req, res) => {
     try {
       const [{ value: userCount }] = await db.select({ value: count() }).from(users);
@@ -317,12 +560,10 @@ async function startServer() {
     }
   });
 
-  // Current authenticated user profile
   app.get('/api/me', requireAuth, (req: AuthRequest, res) => {
     res.json({ user: req.appUser });
   });
 
-  // Admin user management: list all users
   app.get('/api/users', requireAuth, requireAdmin, async (_req, res) => {
     try {
       const rows = await db
@@ -336,7 +577,6 @@ async function startServer() {
     }
   });
 
-  // Admin creates a new User (Teknisi) or Admin account
   app.post('/api/users', requireAuth, requireAdmin, async (req, res) => {
     try {
       const username = normalizeUsername(
@@ -392,7 +632,6 @@ async function startServer() {
     }
   });
 
-  // Admin updates role, active status, displayName, or resets password
   app.patch('/api/users/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
     try {
       const targetId = Number(req.params.id);
@@ -432,7 +671,6 @@ async function startServer() {
         updates.passwordHash = hashPassword(req.body.newPassword);
       }
 
-      // Guard against locking out the last active Admin
       const nextRole = updates.role ?? existing[0].role;
       const nextActive =
         typeof updates.isActive === 'boolean' ? updates.isActive : existing[0].isActive;
@@ -488,7 +726,7 @@ async function startServer() {
     }
   });
 
-  // List devices with filtering, search, pagination, KPI summary, and scheduler state
+  // List devices with filtering, search, pagination, location summary, and scheduler state
   app.get('/api/devices', requireAuth, async (req, res) => {
     try {
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -496,6 +734,8 @@ async function startServer() {
       const switchType =
         typeof req.query.switchType === 'string' ? req.query.switchType.trim() : 'all';
       const status = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
+      const locationFilter =
+        typeof req.query.location === 'string' ? req.query.location.trim() : '';
       const page = Math.max(1, Number(req.query.page ?? 1) || 1);
       const pageSize = Math.min(100, Math.max(10, Number(req.query.pageSize ?? 25) || 25));
 
@@ -508,6 +748,9 @@ async function startServer() {
             ilike(devices.location, `%${search}%`),
           ),
         );
+      }
+      if (locationFilter) {
+        conditions.push(ilike(devices.location, locationFilter));
       }
       if (category === 'switch') {
         conditions.push(or(eq(devices.category, 'switch'), eq(devices.category, 'distri')));
@@ -523,14 +766,19 @@ async function startServer() {
             ),
           );
         }
-      } else if (category === 'distri') {
-        conditions.push(or(eq(devices.category, 'distri'), eq(devices.switchType, 'distri')));
       } else if (category !== 'all' && (VALID_CATEGORIES as readonly string[]).includes(category)) {
         conditions.push(eq(devices.category, category));
       }
-      if (
+
+      if (status === 'reachable') {
+        conditions.push(
+          inArray(devices.lastStatus, ['up_verified', 'up_unverified', 'ping_blocked', 'slow']),
+        );
+      } else if (status === 'unreachable_all') {
+        conditions.push(inArray(devices.lastStatus, ['unreachable', 'location_down']));
+      } else if (
         status !== 'all' &&
-        ['up', 'warning', 'degraded', 'down', 'unknown'].includes(status)
+        (VALID_DEVICE_STATUSES as readonly string[]).includes(status)
       ) {
         conditions.push(eq(devices.lastStatus, status));
       }
@@ -547,50 +795,95 @@ async function startServer() {
         .from(devices)
         .where(whereClause)
         .orderBy(
-          sql`CASE ${devices.lastStatus} WHEN 'down' THEN 0 WHEN 'warning' THEN 1 WHEN 'unknown' THEN 2 ELSE 3 END`,
+          sql`CASE ${devices.lastStatus} WHEN 'location_down' THEN 0 WHEN 'unreachable' THEN 1 WHEN 'slow' THEN 2 WHEN 'ping_blocked' THEN 3 WHEN 'up_unverified' THEN 4 WHEN 'unknown' THEN 5 ELSE 6 END`,
           asc(devices.name),
         )
         .limit(pageSize)
         .offset((page - 1) * pageSize);
 
-      // Summary counts across all devices
       const allStats = await db
         .select({
           lastStatus: devices.lastStatus,
-          category: devices.category,
-          upsBatteryCharge: devices.upsBatteryCharge,
+          location: devices.location,
         })
         .from(devices);
 
-      let upCount = 0;
-      let warningCount = 0;
-      let degradedCount = 0;
-      let downCount = 0;
-      let upsCount = 0;
-      let upsLowCount = 0;
-      let upsChargeSum = 0;
-      let upsChargeMeasured = 0;
+      let upVerified = 0;
+      let upUnverified = 0;
+      let pingBlocked = 0;
+      let slow = 0;
+      let unreachable = 0;
+      let unknown = 0;
+
+      const locMap = new Map<
+        string,
+        {
+          location: string;
+          total: number;
+          reachable: number;
+          slow: number;
+          unreachable: number;
+          unknown: number;
+          hasLocationDownFlag: boolean;
+        }
+      >();
 
       for (const item of allStats) {
-        if (item.lastStatus === 'up') upCount++;
-        else if (item.lastStatus === 'warning') warningCount++;
-        else if (item.lastStatus === 'degraded') degradedCount++;
-        else if (item.lastStatus === 'down') downCount++;
+        if (item.lastStatus === 'up_verified') upVerified++;
+        else if (item.lastStatus === 'up_unverified') upUnverified++;
+        else if (item.lastStatus === 'ping_blocked') pingBlocked++;
+        else if (item.lastStatus === 'slow') slow++;
+        else if (isUnreachableStatus(item.lastStatus)) unreachable++;
+        else unknown++;
 
-        if (item.category === 'ups') {
-          upsCount++;
-          if (item.lastStatus === 'warning' || item.lastStatus === 'down') {
-            upsLowCount++;
-          }
-          if (typeof item.upsBatteryCharge === 'number') {
-            upsChargeSum += item.upsBatteryCharge;
-            upsChargeMeasured++;
-          }
+        const locName = (item.location ?? '').trim() || 'Tanpa Lokasi';
+        const locKey = locName.toLowerCase();
+        const entry = locMap.get(locKey) ?? {
+          location: locName,
+          total: 0,
+          reachable: 0,
+          slow: 0,
+          unreachable: 0,
+          unknown: 0,
+          hasLocationDownFlag: false,
+        };
+        entry.total++;
+        if (item.lastStatus === 'slow') {
+          entry.slow++;
+          entry.reachable++;
+        } else if (isReachableStatus(item.lastStatus)) {
+          entry.reachable++;
+        } else if (isUnreachableStatus(item.lastStatus)) {
+          entry.unreachable++;
+          if (item.lastStatus === 'location_down') entry.hasLocationDownFlag = true;
+        } else {
+          entry.unknown++;
         }
+        locMap.set(locKey, entry);
       }
 
+      const locationSummary: LocationSummary[] = Array.from(locMap.values())
+        .map((entry) => ({
+          location: entry.location,
+          total: entry.total,
+          reachable: entry.reachable,
+          slow: entry.slow,
+          unreachable: entry.unreachable,
+          unknown: entry.unknown,
+          isLocationDown:
+            entry.location !== 'Tanpa Lokasi' &&
+            (entry.hasLocationDownFlag ||
+              entry.unreachable >= 2 ||
+              (entry.total >= 2 && entry.unreachable === entry.total)),
+        }))
+        .sort((a, b) => {
+          if (a.isLocationDown !== b.isLocationDown) return a.isLocationDown ? -1 : 1;
+          if (a.unreachable !== b.unreachable) return b.unreachable - a.unreachable;
+          return a.location.localeCompare(b.location);
+        });
+
       res.json({
-        devices: rows,
+        devices: rows.map(toPublicDevice),
         pagination: {
           page,
           pageSize,
@@ -599,14 +892,14 @@ async function startServer() {
         },
         summary: {
           total: allStats.length,
-          up: upCount,
-          warning: warningCount,
-          degraded: degradedCount,
-          down: downCount,
-          upsCount,
-          upsLowCount,
-          avgUpsCharge:
-            upsChargeMeasured > 0 ? Math.round(upsChargeSum / upsChargeMeasured) : null,
+          reachable: upVerified + upUnverified + pingBlocked + slow,
+          upVerified,
+          upUnverified,
+          pingBlocked,
+          slow,
+          unreachable,
+          unknown,
+          locationSummary,
         },
         runtime: getMonitorRuntimeState(),
       });
@@ -616,7 +909,7 @@ async function startServer() {
     }
   });
 
-  // Add single device via IP (Admin only)
+  // Add single device manually (Admin only) - triggers initial probe & returns probe results
   app.post('/api/devices', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
     try {
       const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
@@ -627,32 +920,43 @@ async function startServer() {
         req.body?.switchType,
       );
       const location =
-        typeof req.body?.location === 'string' ? req.body.location.trim() : '';
-      const snmpCommunity =
-        typeof req.body?.snmpCommunity === 'string' && req.body.snmpCommunity.trim()
-          ? req.body.snmpCommunity.trim().slice(0, 64)
-          : 'public';
+        typeof req.body?.location === 'string' ? req.body.location.trim().slice(0, 120) : '';
+      const probeMode = req.body?.probeMode === 'simulation' ? 'simulation' : 'live';
+      const simState =
+        probeMode === 'simulation' &&
+        typeof req.body?.simState === 'string' &&
+        ['normal', 'down', 'slow', 'ping_blocked'].includes(req.body.simState)
+          ? req.body.simState
+          : 'normal';
+      const monitorProfile = normalizeMonitorProfile(
+        req.body?.monitorProfile,
+        catResolved.category,
+      );
+      const usesSnmp = ['router', 'ups'].includes(catResolved.category) && monitorProfile === 'snmp';
+
+      const rawCommunity =
+        typeof req.body?.snmpCommunity === 'string' ? req.body.snmpCommunity.trim() : '';
+      const snmpCommunity = usesSnmp && rawCommunity
+        ? encryptSecret(rawCommunity.slice(0, 64))
+        : '';
       const snmpVersion = req.body?.snmpVersion === '1' ? '1' : '2c';
       const snmpPort = Math.min(
         65535,
         Math.max(1, Number(req.body?.snmpPort ?? 161) || 161),
       );
-      const probeMode = req.body?.probeMode === 'simulation' ? 'simulation' : 'live';
-      const monitorProfile =
-        req.body?.monitorProfile !== undefined
-          ? normalizeMonitorProfile(req.body.monitorProfile)
-          : req.body?.probeMode === 'ip-only'
-            ? 'ip-only'
-            : 'snmp';
       const internetUrl = normalizeInternetUrl(req.body?.internetUrl);
       const dnsTarget =
         typeof req.body?.dnsTarget === 'string' && req.body.dnsTarget.trim()
           ? req.body.dnsTarget.trim().slice(0, 253)
           : 'google.com';
-      const upsBatteryThreshold = Math.min(
-        95,
-        Math.max(5, Number(req.body?.upsBatteryThreshold ?? 25) || 25),
+      const latencyThresholdMs = Math.min(
+        5000,
+        Math.max(10, Math.round(Number(req.body?.latencyThresholdMs ?? 100) || 100)),
       );
+      const expectedIdentity =
+        typeof req.body?.expectedIdentity === 'string'
+          ? req.body.expectedIdentity.trim().slice(0, 120)
+          : '';
 
       if (!name || name.length > 100) {
         res.status(400).json({ error: 'Nama perangkat wajib diisi (maks. 100 karakter).' });
@@ -669,15 +973,26 @@ async function startServer() {
         });
         return;
       }
+      if (catResolved.category === 'ups' && !rawCommunity) {
+        res.status(400).json({ error: 'Community SNMP wajib diisi untuk perangkat UPS.' });
+        return;
+      }
 
+      // Allow the same address for different SNMP ports or device categories.
       const duplicate = await db
-        .select({ id: devices.id })
+        .select({ id: devices.id, name: devices.name })
         .from(devices)
-        .where(and(eq(devices.ipAddress, ipAddress), eq(devices.snmpPort, snmpPort)))
+        .where(
+          and(
+            eq(devices.ipAddress, ipAddress),
+            eq(devices.snmpPort, snmpPort),
+            eq(devices.category, catResolved.category),
+          ),
+        )
         .limit(1);
       if (duplicate.length > 0) {
         res.status(409).json({
-          error: `IP ${ipAddress} dengan port SNMP ${snmpPort} sudah terdaftar di sistem monitoring.`,
+          error: `${ipAddress}:${snmpPort} untuk kategori ${catResolved.category} sudah terdaftar pada perangkat "${duplicate[0].name}".`,
         });
         return;
       }
@@ -697,195 +1012,25 @@ async function startServer() {
           internetUrl,
           dnsTarget,
           probeMode,
-          upsBatteryThreshold,
+          simState,
+          latencyThresholdMs,
+          expectedIdentity,
+          snmpStatus: usesSnmp ? 'unknown' : 'disabled',
+          lastStatus: 'unknown',
           createdByUid: req.appUser?.uid ?? null,
         })
         .returning();
 
-      // Probe immediately so user sees instant SNMP / connectivity feedback
-      const probe = await probeSingleDevice(created);
-      const [updated] = await db
-        .update(devices)
-        .set({
-          lastStatus: probe.status,
-          lastLatencyMs: probe.latencyMs,
-          sysName: probe.sysName,
-          sysDescr: probe.sysDescr,
-          sysUptime: probe.sysUptime,
-          upsBatteryCharge: probe.upsBatteryCharge,
-          upsBatteryMinutes: probe.upsBatteryMinutes,
-          upsBatteryVoltage: probe.upsBatteryVoltage,
-          upsBatteryTemp: probe.upsBatteryTemp,
-          upsOutputSource: probe.upsOutputSource,
-          lastError: probe.error,
-          lastCheckedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(devices.id, created.id))
-        .returning();
+      const outcome = await probeSingleDevice(created);
+      const updated = await persistAndNotifySingleProbe(created, outcome);
 
-      await db.insert(deviceLogs).values({
-        deviceId: created.id,
-        status: probe.status,
-        latencyMs: probe.latencyMs,
-        upsBatteryCharge: probe.upsBatteryCharge,
-        message: probe.error ?? `Perangkat ditambahkan (${probe.status})`,
-        isTransition: true,
+      res.status(201).json({
+        device: toPublicDevice(updated),
+        probes: outcome.probeResults,
       });
-
-      res.status(201).json({ device: updated });
     } catch (error) {
       console.error('Failed to create device:', error);
       res.status(500).json({ error: 'Gagal menambahkan perangkat.' });
-    }
-  });
-
-  // Bulk IP import for 300+ devices (Admin only)
-  app.post('/api/devices/bulk', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
-    try {
-      const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText : '';
-      const defaultResolved = resolveCategoryAndSwitchType(
-        req.body?.defaultCategory ?? 'switch',
-        req.body?.defaultSwitchType ?? 'access',
-      );
-      const defaultCategory = defaultResolved.valid ? defaultResolved.category : 'switch';
-      const defaultSwitchType =
-        defaultCategory === 'switch' ? defaultResolved.switchType : null;
-      const defaultCommunity =
-        typeof req.body?.snmpCommunity === 'string' && req.body.snmpCommunity.trim()
-          ? req.body.snmpCommunity.trim().slice(0, 64)
-          : 'public';
-      const probeMode = req.body?.probeMode === 'simulation' ? 'simulation' : 'live';
-      const monitorProfile =
-        req.body?.monitorProfile !== undefined
-          ? normalizeMonitorProfile(req.body.monitorProfile)
-          : req.body?.probeMode === 'ip-only'
-            ? 'ip-only'
-            : 'snmp';
-      const internetUrl = normalizeInternetUrl(req.body?.internetUrl);
-      const dnsTarget =
-        typeof req.body?.dnsTarget === 'string' && req.body.dnsTarget.trim()
-          ? req.body.dnsTarget.trim().slice(0, 253)
-          : 'google.com';
-
-      const lines = rawText
-        .split(/\r?\n/)
-        .map((line: string) => line.trim())
-        .filter((line: string) => line.length > 0 && !line.startsWith('#'));
-
-      if (lines.length === 0) {
-        res.status(400).json({ error: 'Daftar IP tidak boleh kosong.' });
-        return;
-      }
-      if (lines.length > 500) {
-        res.status(400).json({ error: 'Maksimal 500 perangkat per sekali impor.' });
-        return;
-      }
-
-      const defaultPort = Math.min(
-        65535,
-        Math.max(1, Number(req.body?.snmpPort ?? 161) || 161),
-      );
-      const toInsert: Array<typeof devices.$inferInsert> = [];
-      const rejected: Array<{ line: string; reason: string }> = [];
-      const seenTargets = new Set<string>();
-
-      for (const line of lines) {
-        const parts = line.split(/[,;\t]/).map((p: string) => p.trim());
-        const rawTarget = parts[0] ?? '';
-        let ip = rawTarget;
-        let snmpPort = defaultPort;
-
-        if (rawTarget.includes(':')) {
-          const [hostPart, portPart, ...rest] = rawTarget.split(':');
-          if (rest.length > 0) {
-            rejected.push({ line, reason: 'Format IP:Port tidak valid' });
-            continue;
-          }
-          const parsedPort = Number(portPart);
-          if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
-            rejected.push({ line, reason: 'Port SNMP harus antara 1 - 65535' });
-            continue;
-          }
-          ip = hostPart.trim();
-          snmpPort = parsedPort;
-        } else if (parts[4]) {
-          const parsedPort = Number(parts[4]);
-          if (Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535) {
-            snmpPort = parsedPort;
-          }
-        }
-
-        const ipCheck = validateTargetIpv4(ip);
-        if (!ipCheck.valid) {
-          rejected.push({ line, reason: ipCheck.reason ?? 'IP tidak valid' });
-          continue;
-        }
-        const targetKey = `${ip}:${snmpPort}`;
-        if (seenTargets.has(targetKey)) {
-          rejected.push({ line, reason: `Duplikat ${targetKey} dalam daftar` });
-          continue;
-        }
-        seenTargets.add(targetKey);
-
-        const rawCat = (parts[2] ?? '').trim();
-        const lineResolved = rawCat
-          ? resolveCategoryAndSwitchType(rawCat, defaultSwitchType ?? 'access')
-          : { valid: false, category: defaultCategory, switchType: defaultSwitchType };
-        const category = lineResolved.valid ? lineResolved.category : defaultCategory;
-        const switchType = lineResolved.valid
-          ? lineResolved.switchType
-          : category === 'switch'
-            ? defaultSwitchType ?? 'access'
-            : null;
-        const defaultName =
-          snmpPort !== 161
-            ? `${category.toUpperCase()} ${ip}:${snmpPort}`
-            : `${category.toUpperCase()} ${ip}`;
-        const name = (parts[1] && parts[1].slice(0, 100)) || defaultName;
-        const location = (parts[3] ?? '').slice(0, 120);
-
-        toInsert.push({
-          name,
-          ipAddress: ip,
-          category,
-          switchType,
-          location,
-          snmpCommunity: defaultCommunity,
-          snmpVersion: '2c',
-          snmpPort,
-          monitorProfile,
-          internetUrl,
-          dnsTarget,
-          probeMode,
-          upsBatteryThreshold: 25,
-          createdByUid: req.appUser?.uid ?? null,
-        });
-      }
-
-      let insertedCount = 0;
-      if (toInsert.length > 0) {
-        const result = await db
-          .insert(devices)
-          .values(toInsert)
-          .onConflictDoNothing({ target: [devices.ipAddress, devices.snmpPort] })
-          .returning({ id: devices.id });
-        insertedCount = result.length;
-      }
-
-      // Run background poll cycle right away without blocking HTTP response
-      if (insertedCount > 0) {
-        runFullPollCycle().catch((err) => console.error('Bulk import poll failed:', err));
-      }
-
-      res.status(201).json({
-        insertedCount,
-        skippedDuplicates: toInsert.length - insertedCount,
-        rejected,
-      });
-    } catch (error) {
-      console.error('Bulk import failed:', error);
-      res.status(500).json({ error: 'Gagal memproses impor IP massal.' });
     }
   });
 
@@ -898,9 +1043,14 @@ async function startServer() {
           ipAddress: '10.10.0.1',
           category: 'router',
           location: 'Ruang NOC Lt. 1',
-          snmpCommunity: 'public',
+          snmpCommunity: encryptSecret('netgov-noc-ro'),
+          snmpVersion: '2c',
+          snmpPort: 161,
+          monitorProfile: 'snmp',
           probeMode: 'simulation',
           simState: 'normal',
+          expectedIdentity: 'ROUTER-10-10-0-1',
+          snmpStatus: 'unknown',
           createdByUid: req.appUser?.uid ?? null,
         },
         {
@@ -909,9 +1059,12 @@ async function startServer() {
           category: 'switch',
           switchType: 'distri',
           location: 'Rak Distribusi Lt. 2',
-          snmpCommunity: 'public',
+          snmpCommunity: '',
+          monitorProfile: 'ip-only',
           probeMode: 'simulation',
           simState: 'normal',
+          expectedIdentity: 'Switch Distribusi Gedung A',
+          snmpStatus: 'disabled',
           createdByUid: req.appUser?.uid ?? null,
         },
         {
@@ -920,9 +1073,12 @@ async function startServer() {
           category: 'switch',
           switchType: 'access',
           location: 'Loket Pelayanan Terpadu',
-          snmpCommunity: 'public',
+          snmpCommunity: '',
+          monitorProfile: 'ip-only',
           probeMode: 'simulation',
-          simState: 'normal',
+          simState: 'slow',
+          latencyThresholdMs: 100,
+          snmpStatus: 'disabled',
           createdByUid: req.appUser?.uid ?? null,
         },
         {
@@ -930,41 +1086,36 @@ async function startServer() {
           ipAddress: '10.10.3.21',
           category: 'ap',
           location: 'Aula Lt. 3',
-          snmpCommunity: 'public',
+          snmpCommunity: '',
+          monitorProfile: 'ip-only',
           probeMode: 'simulation',
-          simState: 'normal',
+          simState: 'ping_blocked',
+          snmpStatus: 'disabled',
           createdByUid: req.appUser?.uid ?? null,
         },
         {
-          name: 'Access Point Ruang Kepala Dinas',
+          name: 'Access Point Ruang Pimpinan',
           ipAddress: '10.10.3.22',
           category: 'ap',
           location: 'Ruang Pimpinan Lt. 4',
-          snmpCommunity: 'public',
+          snmpCommunity: '',
+          monitorProfile: 'ip-only',
           probeMode: 'simulation',
           simState: 'down',
+          consecutiveFailures: 2,
+          snmpStatus: 'disabled',
           createdByUid: req.appUser?.uid ?? null,
         },
         {
           name: 'UPS Server Utama Rack A',
           ipAddress: '10.10.9.10',
           category: 'ups',
-          location: 'Ruang Server NOC',
-          snmpCommunity: 'public',
+          location: 'Ruang NOC Lt. 1',
+          snmpCommunity: '',
+          monitorProfile: 'ip-only',
           probeMode: 'simulation',
           simState: 'normal',
-          upsBatteryThreshold: 25,
-          createdByUid: req.appUser?.uid ?? null,
-        },
-        {
-          name: 'UPS Switch Distribusi Gedung B',
-          ipAddress: '10.10.9.11',
-          category: 'ups',
-          location: 'Panel Listrik Gedung B',
-          snmpCommunity: 'public',
-          probeMode: 'simulation',
-          simState: 'low_battery',
-          upsBatteryThreshold: 25,
+          snmpStatus: 'disabled',
           createdByUid: req.appUser?.uid ?? null,
         },
       ];
@@ -972,7 +1123,7 @@ async function startServer() {
       const inserted = await db
         .insert(devices)
         .values(sampleDevices)
-        .onConflictDoNothing({ target: [devices.ipAddress, devices.snmpPort] })
+        .onConflictDoNothing({ target: [devices.ipAddress] })
         .returning();
 
       await runFullPollCycle();
@@ -1007,10 +1158,9 @@ async function startServer() {
         updatedAt: new Date(),
       };
 
-      // Allow technicians & admins to toggle simulation fault state on simulation devices
       if (
         typeof req.body?.simState === 'string' &&
-        ['normal', 'down', 'low_battery'].includes(req.body.simState)
+        ['normal', 'down', 'slow', 'ping_blocked'].includes(req.body.simState)
       ) {
         updates.simState = req.body.simState;
       }
@@ -1046,9 +1196,6 @@ async function startServer() {
         if (typeof req.body?.location === 'string') {
           updates.location = req.body.location.trim().slice(0, 120);
         }
-        if (typeof req.body?.snmpCommunity === 'string' && req.body.snmpCommunity.trim()) {
-          updates.snmpCommunity = req.body.snmpCommunity.trim().slice(0, 64);
-        }
         if (req.body?.snmpVersion === '1' || req.body?.snmpVersion === '2c') {
           updates.snmpVersion = req.body.snmpVersion;
         }
@@ -1058,11 +1205,7 @@ async function startServer() {
             updates.snmpPort = parsedPort;
           }
         }
-        if (
-          req.body?.probeMode === 'live' ||
-          req.body?.probeMode === 'ip-only' ||
-          req.body?.probeMode === 'simulation'
-        ) {
+        if (req.body?.probeMode === 'live' || req.body?.probeMode === 'simulation') {
           updates.probeMode = req.body.probeMode;
         }
         if (
@@ -1079,34 +1222,72 @@ async function startServer() {
           const dnsTarget = req.body.dnsTarget.trim().slice(0, 253);
           if (dnsTarget) updates.dnsTarget = dnsTarget;
         }
-        if (typeof req.body?.upsBatteryThreshold === 'number') {
-          updates.upsBatteryThreshold = Math.min(
-            95,
-            Math.max(5, Math.round(req.body.upsBatteryThreshold)),
+        if (typeof req.body?.latencyThresholdMs === 'number') {
+          updates.latencyThresholdMs = Math.min(
+            5000,
+            Math.max(10, Math.round(req.body.latencyThresholdMs)),
           );
+        }
+        if (typeof req.body?.expectedIdentity === 'string') {
+          updates.expectedIdentity = req.body.expectedIdentity.trim().slice(0, 120);
+        }
+
+        const effectiveCategory = updates.category ?? existing[0].category;
+        const effectiveProfile = normalizeMonitorProfile(
+          updates.monitorProfile ?? existing[0].monitorProfile,
+          effectiveCategory,
+        );
+        updates.monitorProfile = effectiveProfile;
+
+        if (effectiveCategory === 'router' || effectiveCategory === 'ups') {
+          const rawComm =
+            typeof req.body?.snmpCommunity === 'string' ? req.body.snmpCommunity.trim() : '';
+          if (
+            effectiveCategory === 'ups' &&
+            !rawComm &&
+            (existing[0].category !== 'ups' || !existing[0].snmpCommunity)
+          ) {
+            res.status(400).json({
+              error: 'Community SNMP wajib diisi untuk perangkat UPS.',
+            });
+            return;
+          }
+          if (rawComm) {
+            updates.snmpCommunity = encryptSecret(rawComm.slice(0, 64));
+          }
+        }
+        if (
+          (effectiveCategory !== 'router' && effectiveCategory !== 'ups') ||
+          effectiveProfile !== 'snmp'
+        ) {
+          // Non-SNMP category or Internet profile: disable SNMP while retaining the stored secret.
+          updates.snmpStatus = 'disabled';
+          updates.snmpError = null;
+          updates.sysUptime = null;
+          updates.sysUptimeSeconds = null;
         }
       }
 
       const targetIp = updates.ipAddress ?? existing[0].ipAddress;
       const targetPort = updates.snmpPort ?? existing[0].snmpPort;
-      if (targetIp !== existing[0].ipAddress || targetPort !== existing[0].snmpPort) {
-        const conflict = await db
-          .select({ id: devices.id })
-          .from(devices)
-          .where(
-            and(
-              eq(devices.ipAddress, targetIp),
-              eq(devices.snmpPort, targetPort),
-              ne(devices.id, id),
-            ),
-          )
-          .limit(1);
-        if (conflict.length > 0) {
-          res.status(409).json({
-            error: `IP ${targetIp} dengan port SNMP ${targetPort} sudah terdaftar pada perangkat lain.`,
-          });
-          return;
-        }
+      const targetCategory = updates.category ?? existing[0].category;
+      const conflict = await db
+        .select({ id: devices.id, name: devices.name })
+        .from(devices)
+        .where(
+          and(
+            eq(devices.ipAddress, targetIp),
+            eq(devices.snmpPort, targetPort),
+            eq(devices.category, targetCategory),
+            ne(devices.id, id),
+          ),
+        )
+        .limit(1);
+      if (conflict.length > 0) {
+        res.status(409).json({
+          error: `${targetIp}:${targetPort} untuk kategori ${targetCategory} sudah terdaftar pada perangkat "${conflict[0].name}".`,
+        });
+        return;
       }
 
       const [updated] = await db
@@ -1115,63 +1296,13 @@ async function startServer() {
         .where(eq(devices.id, id))
         .returning();
 
-      // Re-probe if simulation state or config changed
-      const probe = await probeSingleDevice(updated);
-      const prevStatus = updated.lastStatus;
-      const isTransition = prevStatus !== 'unknown' && prevStatus !== probe.status;
+      const outcome = await probeSingleDevice(updated);
+      const probed = await persistAndNotifySingleProbe(updated, outcome);
 
-      const [probed] = await db
-        .update(devices)
-        .set({
-          lastStatus: probe.status,
-          lastLatencyMs: probe.latencyMs,
-          sysName: probe.sysName,
-          sysDescr: probe.sysDescr,
-          sysUptime: probe.sysUptime,
-          upsBatteryCharge: probe.upsBatteryCharge,
-          upsBatteryMinutes: probe.upsBatteryMinutes,
-          upsBatteryVoltage: probe.upsBatteryVoltage,
-          upsBatteryTemp: probe.upsBatteryTemp,
-          upsOutputSource: probe.upsOutputSource,
-          lastError: probe.error,
-          lastCheckedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(devices.id, id))
-        .returning();
-
-      if (isTransition) {
-        await db.insert(deviceLogs).values({
-          deviceId: id,
-          status: probe.status,
-          latencyMs: probe.latencyMs,
-          upsBatteryCharge: probe.upsBatteryCharge,
-          message: probe.error ?? `Status berubah menjadi ${probe.status}`,
-          isTransition: true,
-        });
-        if (probe.status === 'down') {
-          const catTag =
-            probed.category === 'switch' && probed.switchType
-              ? `SWITCH · ${probed.switchType.toUpperCase()}`
-              : probed.category.toUpperCase();
-          await sendTelegramNotification(
-            `[ALERT GANGGUAN JARINGAN]\nPerangkat: ${probed.name} (${probed.ipAddress})\nKategori: ${catTag}\nStatus: DOWN / Offline`,
-            'critical',
-          );
-        } else if (probe.status === 'warning') {
-          await sendTelegramNotification(
-            `[PERINGATAN BATERAI UPS]\nPerangkat: ${probed.name} (${probed.ipAddress})\nBaterai: ${probed.upsBatteryCharge ?? '-'}%`,
-            'warning',
-          );
-        } else if (probe.status === 'up' && (prevStatus === 'down' || prevStatus === 'warning')) {
-          await sendTelegramNotification(
-            `[PEMULIHAN JARINGAN]\nPerangkat: ${probed.name} (${probed.ipAddress}) kembali ONLINE (${probed.lastLatencyMs ?? '-'} ms)`,
-            'info',
-          );
-        }
-      }
-
-      res.json({ device: probed });
+      res.json({
+        device: toPublicDevice(probed),
+        probes: outcome.probeResults,
+      });
     } catch (error) {
       console.error('Failed to update device:', error);
       res.status(500).json({ error: 'Gagal memperbarui perangkat.' });
@@ -1212,8 +1343,13 @@ async function startServer() {
         .from(deviceLogs)
         .where(eq(deviceLogs.deviceId, id))
         .orderBy(desc(deviceLogs.checkedAt))
-        .limit(30);
-      res.json({ logs });
+        .limit(40);
+      res.json({
+        logs: logs.map((log) => ({
+          ...log,
+          message: sanitizeSnmpLogMessage(log.message),
+        })),
+      });
     } catch (error) {
       console.error('Failed to fetch device logs:', error);
       res.status(500).json({ error: 'Gagal memuat riwayat perangkat.' });
@@ -1232,7 +1368,15 @@ async function startServer() {
         .from(probeResults)
         .where(eq(probeResults.deviceId, id))
         .orderBy(desc(probeResults.checkedAt));
-      res.json({ probes: results });
+      res.json({
+        probes: results.map((probe) => ({
+          ...probe,
+          errorDetail:
+            probe.probeType === 'snmp'
+              ? sanitizeSnmpErrorText(probe.errorDetail)
+              : probe.errorDetail,
+        })),
+      });
     } catch (error) {
       console.error('Failed to fetch probe results:', error);
       res.status(500).json({ error: 'Gagal memuat hasil probe perangkat.' });
@@ -1267,82 +1411,12 @@ async function startServer() {
         res.status(404).json({ error: 'Perangkat tidak ditemukan.' });
         return;
       }
-      const probe = await probeSingleDevice(rows[0]);
-      const [updated] = await db
-        .update(devices)
-        .set({
-          lastStatus: probe.status,
-          lastLatencyMs: probe.latencyMs,
-          sysName: probe.sysName,
-          sysDescr: probe.sysDescr,
-          sysUptime: probe.sysUptime,
-          upsBatteryCharge: probe.upsBatteryCharge,
-          upsBatteryMinutes: probe.upsBatteryMinutes,
-          upsBatteryVoltage: probe.upsBatteryVoltage,
-          upsBatteryTemp: probe.upsBatteryTemp,
-          upsOutputSource: probe.upsOutputSource,
-          lastError: probe.error,
-          lastCheckedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(devices.id, id))
-        .returning();
-
-      if (updated.lastStatus === 'down') {
-        const settings = await getOrCreateTelegramSettings();
-        if (settings.alertOnDown) {
-          await sendTelegramNotification(
-            `[ALERT GANGGUAN JARINGAN]\nPerangkat: ${updated.name} (${updated.ipAddress})\nStatus: Perangkat Mati / Tidak Terjangkau\nLokasi: ${updated.location || '-'}\n\nSegera tindak lanjuti dan buat tiket di NetGov Monitor.`,
-            'critical',
-          );
-        }
-      }
-      res.json({ device: updated, probes: probe.probeResults });
+      const outcome = await probeSingleDevice(rows[0]);
+      const updated = await persistAndNotifySingleProbe(rows[0], outcome);
+      res.json({ device: toPublicDevice(updated), probes: outcome.probeResults });
     } catch (error) {
       console.error('Single probe failed:', error);
       res.status(500).json({ error: 'Gagal menembak IP perangkat.' });
-    }
-  });
-
-  app.get('/api/devices/:id/snmp-walk', requireAuth, async (req, res) => {
-    try {
-      const id = Number(req.params.id);
-      if (!Number.isInteger(id) || id <= 0) {
-        res.status(400).json({ error: 'ID perangkat tidak valid.' });
-        return;
-      }
-      const rows = await db
-        .select()
-        .from(devices)
-        .where(eq(devices.id, id))
-        .limit(1);
-      if (rows.length === 0) {
-        res.status(404).json({ error: 'Perangkat tidak ditemukan.' });
-        return;
-      }
-      if (rows[0].probeMode === 'simulation') {
-        res.json({
-          sysObjectId: '1.3.6.1.4.1.318.1.3.27',
-          usedVersion: rows[0].snmpVersion,
-          entries: [
-            { oid: '1.3.6.1.2.1.1.1.0', value: rows[0].sysDescr ?? 'Simulasi Lab' },
-            { oid: '1.3.6.1.2.1.1.5.0', value: rows[0].sysName ?? rows[0].name },
-          ],
-          error: null,
-        });
-        return;
-      }
-      if (rows[0].probeMode === 'ip-only') {
-        res.status(400).json({
-          error: 'SNMP dinonaktifkan untuk perangkat ini. Pilih mode Live SNMP untuk melakukan scan OID.',
-        });
-        return;
-      }
-      const walkResult = await walkDeviceSnmp(rows[0]);
-      res.json(walkResult);
-    } catch (error) {
-      console.error('SNMP walk failed:', error);
-      res.status(500).json({ error: 'Gagal melakukan scan OID SNMP.' });
     }
   });
 
@@ -1573,11 +1647,7 @@ async function startServer() {
         (VALID_TICKET_STATUSES as readonly string[]).includes(req.body.status)
       ) {
         updates.status = req.body.status;
-        if (req.body.status === 'resolved') {
-          updates.resolvedAt = new Date();
-        } else {
-          updates.resolvedAt = null;
-        }
+        updates.resolvedAt = req.body.status === 'resolved' ? new Date() : null;
       }
       if (
         typeof req.body?.priority === 'string' &&
@@ -1603,7 +1673,6 @@ async function startServer() {
     }
   });
 
-  // Add row to Tabel Action
   app.post('/api/tickets/:id/actions', requireAuth, async (req: AuthRequest, res) => {
     try {
       const ticketId = Number(req.params.id);
@@ -1681,7 +1750,6 @@ async function startServer() {
     }
   });
 
-  // Upload documentation photo/file for a ticket
   app.post(
     '/api/tickets/:id/attachments',
     requireAuth,
@@ -1799,7 +1867,7 @@ async function startServer() {
     },
   );
 
-  // Telegram alert settings & logs
+  // Telegram alert settings & reference IP guard (chatId masked as ****)
   app.get('/api/settings/telegram', requireAuth, async (_req, res) => {
     try {
       const settings = await getOrCreateTelegramSettings();
@@ -1809,7 +1877,7 @@ async function startServer() {
         .orderBy(desc(alertLogs.createdAt))
         .limit(25);
       res.json({
-        settings,
+        settings: toPublicTelegramSettings(settings),
         hasBotToken: Boolean(process.env['TELEGRAM_BOT_TOKEN']?.trim()),
         logs,
       });
@@ -1822,15 +1890,45 @@ async function startServer() {
   app.put('/api/settings/telegram', requireAuth, requireAdmin, async (req, res) => {
     try {
       const current = await getOrCreateTelegramSettings();
-      const chatId =
-        typeof req.body?.chatId === 'string'
-          ? req.body.chatId.trim().slice(0, 64)
-          : current.chatId;
+
+      let nextChatId = current.chatId;
+      if (req.body?.clearChatId === true) {
+        nextChatId = '';
+      } else if (typeof req.body?.chatId === 'string') {
+        const rawChat = req.body.chatId.trim().slice(0, 64);
+        if (rawChat && rawChat !== '****') {
+          nextChatId = encryptSecret(rawChat);
+        }
+      }
+
+      const refIp1 =
+        typeof req.body?.referenceIp1 === 'string'
+          ? req.body.referenceIp1.trim()
+          : current.referenceIp1 ?? '';
+      const refIp2 =
+        typeof req.body?.referenceIp2 === 'string'
+          ? req.body.referenceIp2.trim()
+          : current.referenceIp2 ?? '';
+
+      if (refIp1) {
+        const check1 = validateTargetIpv4(refIp1);
+        if (!check1.valid) {
+          res.status(400).json({ error: `IP Referensi 1 tidak valid: ${check1.reason}` });
+          return;
+        }
+      }
+      if (refIp2) {
+        const check2 = validateTargetIpv4(refIp2);
+        if (!check2.valid) {
+          res.status(400).json({ error: `IP Referensi 2 tidak valid: ${check2.reason}` });
+          return;
+        }
+      }
 
       const [updated] = await db
         .update(telegramSettings)
         .set({
-          chatId,
+          chatId: nextChatId,
           enabled:
             typeof req.body?.enabled === 'boolean' ? req.body.enabled : current.enabled,
           alertOnDown:
@@ -1841,21 +1939,19 @@ async function startServer() {
             typeof req.body?.alertOnRecovery === 'boolean'
               ? req.body.alertOnRecovery
               : current.alertOnRecovery,
-          alertOnUpsLow:
-            typeof req.body?.alertOnUpsLow === 'boolean'
-              ? req.body.alertOnUpsLow
-              : current.alertOnUpsLow,
-          upsThresholdDefault:
-            typeof req.body?.upsThresholdDefault === 'number'
-              ? Math.min(95, Math.max(5, Math.round(req.body.upsThresholdDefault)))
-              : current.upsThresholdDefault,
+          alertOnRestart:
+            typeof req.body?.alertOnRestart === 'boolean'
+              ? req.body.alertOnRestart
+              : current.alertOnRestart,
+          referenceIp1: refIp1,
+          referenceIp2: refIp2,
           updatedAt: new Date(),
         })
         .where(eq(telegramSettings.id, current.id))
         .returning();
 
       res.json({
-        settings: updated,
+        settings: toPublicTelegramSettings(updated),
         hasBotToken: Boolean(process.env['TELEGRAM_BOT_TOKEN']?.trim()),
       });
     } catch (error) {
@@ -1866,12 +1962,16 @@ async function startServer() {
 
   app.post('/api/settings/telegram/test', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
     try {
-      const timeLabel = new Date().toLocaleString('id-ID', {
-        timeZone: 'Asia/Jakarta',
-        hour12: false,
-      });
       const result = await sendTelegramNotification(
-        `[TES ALERT NETGOV MONITOR]\nWaktu: ${timeLabel}\nDikirim oleh: ${req.appUser?.displayName ?? 'Admin'}\nStatus koneksi alert Telegram siap digunakan untuk monitoring 60 detik.`,
+        [
+          '[TES ALERT NETGOV MONITOR]',
+          `Nama: Uji Koneksi Bot Telegram`,
+          `IP: -`,
+          `Lokasi: Pusat Kontrol`,
+          `Status: Terhubung (oleh ${req.appUser?.displayName ?? 'Admin'})`,
+          `Perkiraan Penyebab: Monitor`,
+          `Waktu: ${formatWibTime()}`,
+        ].join('\n'),
         'info',
       );
       const logs = await db
@@ -1886,7 +1986,6 @@ async function startServer() {
     }
   });
 
-  // Mount Vite middleware in dev or serve static dist in production
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -1899,13 +1998,6 @@ async function startServer() {
     app.get('*', (_req, res) => {
       res.sendFile(path.resolve(distPath, 'index.html'));
     });
-  }
-
-  const sqlPool = createPool();
-  if (sqlPool) {
-    await sqlPool
-      .query('ALTER TABLE devices ADD COLUMN IF NOT EXISTS switch_type text')
-      .catch((err) => console.warn('Optional switch_type migration skipped:', err));
   }
 
   app.listen(PORT, '0.0.0.0', () => {
