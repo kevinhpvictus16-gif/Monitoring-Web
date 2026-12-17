@@ -8,7 +8,6 @@ import {
   EyeOff,
   RefreshCw,
   Server,
-  ShieldAlert,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -96,7 +95,7 @@ function formatDeviceLogMessage(
     return 'Terjangkau, ping diblokir';
   }
   if (isUps && log.status === 'up_unverified' && message.startsWith('SNMP UPS tidak menjawab:')) {
-    return `Terjangkau, SNMP tidak menjawab — ${message.slice('SNMP UPS tidak menjawab:'.length).trim()}`;
+    return `Terjangkau, SNMP tidak menjawab: ${message.slice('SNMP UPS tidak menjawab:'.length).trim()}`;
   }
 
   if (log.status === 'slow' && message.startsWith('Lambat (')) {
@@ -318,12 +317,9 @@ export function AddDeviceModal({
           >
             <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-4 shrink-0">
               <div>
-                <h3 className="text-base font-display font-extrabold text-slate-900 tracking-tight">
-                  {editingDevice ? 'Edit Perangkat IP' : 'Tambah Perangkat Manual'}
+                <h3 className="text-base font-display font-bold text-slate-900 tracking-tight">
+                  {editingDevice ? 'Edit Perangkat' : 'Tambah Perangkat'}
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Router memakai ICMP, TCP (80/443), dan SNMP. UPS memakai SNMP + ICMP (ICMP berlaku per IP); perangkat lain memakai ICMP + TCP (80/443).
-                </p>
               </div>
               <button
                 type="button"
@@ -338,7 +334,7 @@ export function AddDeviceModal({
             {savedProbeSummary ? (
               <div className="flex flex-col flex-1 min-h-0">
                 <div className="p-6 space-y-5 overflow-y-auto smooth-scroll flex-1">
-                  <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-2">
+                  <div className="p-4 rounded-xl bg-[#EDF7F1] border border-[#A7DFC0] dark:bg-[#112B20] dark:border-[#276E4A] space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-bold text-slate-900">
@@ -436,7 +432,7 @@ export function AddDeviceModal({
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg transition-all cursor-pointer"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] rounded-lg transition-all cursor-pointer"
                   >
                     Selesai &amp; Tutup
                   </button>
@@ -448,10 +444,6 @@ export function AddDeviceModal({
                 className="flex flex-col flex-1 min-h-0"
               >
                 <div className="p-6 space-y-5 overflow-y-auto smooth-scroll flex-1">
-                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center gap-2 text-xs font-medium text-amber-900">
-                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>Pantau hanya perangkat yang sudah mendapat izin.</span>
-                  </div>
 
                   {error && (
                     <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
@@ -471,7 +463,7 @@ export function AddDeviceModal({
                           value={name}
                           onChange={(e) => setName(e.target.value)}
                           placeholder="Contoh: Router Core Lt. 1"
-                          className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                          className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                         />
                       </div>
 
@@ -485,7 +477,7 @@ export function AddDeviceModal({
                           value={ipAddress}
                           onChange={(e) => setIpAddress(e.target.value)}
                           placeholder="10.10.1.1"
-                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                         />
                       </div>
                     </div>
@@ -498,7 +490,7 @@ export function AddDeviceModal({
                         <select
                           value={category}
                           onChange={(e) => handleCategoryChange(e.target.value as DeviceCategory)}
-                          className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                          className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                         >
                           {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
                             <option key={key} value={key}>
@@ -516,7 +508,7 @@ export function AddDeviceModal({
                           <select
                             value={switchType}
                             onChange={(e) => setSwitchType(e.target.value as SwitchType)}
-                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                           >
                             {Object.entries(SWITCH_TYPE_LABELS).map(([key, label]) => (
                               <option key={key} value={key}>
@@ -535,7 +527,7 @@ export function AddDeviceModal({
                             value={location}
                             onChange={(e) => setLocation(e.target.value)}
                             placeholder="Contoh: Ruang Server NOC"
-                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                           />
                         </div>
                       )}
@@ -551,7 +543,7 @@ export function AddDeviceModal({
                           value={location}
                           onChange={(e) => setLocation(e.target.value)}
                           placeholder="Contoh: Rak Distribusi Lt. 2"
-                          className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                          className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                         />
                       </div>
                     )}
@@ -567,7 +559,7 @@ export function AddDeviceModal({
                             onChange={(e) =>
                               setMonitorProfile(e.target.value as MonitorProfile)
                             }
-                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                           >
                             <option value="snmp">SNMP + IP (Pantau Uptime Router)</option>
                             <option value="internet">Internet / WAN</option>
@@ -597,7 +589,7 @@ export function AddDeviceModal({
                           max={5000}
                           value={latencyThresholdMs}
                           onChange={(e) => setLatencyThresholdMs(Number(e.target.value))}
-                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                         />
                       </div>
                     </div>
@@ -609,7 +601,7 @@ export function AddDeviceModal({
                       <select
                         value={probeMode}
                         onChange={(e) => setProbeMode(e.target.value as ProbeMode)}
-                        className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                        className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                       >
                         <option value="live">Live Monitoring Kantor</option>
                         <option value="simulation">Simulasi Lab (Demo)</option>
@@ -619,7 +611,7 @@ export function AddDeviceModal({
 
                   {showSnmpConfig && (
                     <div className="pt-4 border-t border-slate-200/80 space-y-4">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      <p className="text-xs font-semibold text-slate-700">
                         {isUps ? 'Konfigurasi SNMP UPS' : 'Konfigurasi SNMP Router'}
                       </p>
 
@@ -649,7 +641,7 @@ export function AddDeviceModal({
                                 )
                               }
                               autoComplete="new-password"
-                              className="w-full px-3.5 py-2 pr-10 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                              className="w-full px-3.5 py-2 pr-10 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                             />
                             <button
                               type="button"
@@ -682,7 +674,7 @@ export function AddDeviceModal({
                           <select
                             value={snmpVersion}
                             onChange={(e) => setSnmpVersion(e.target.value as '2c' | '1')}
-                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                           >
                             <option value="2c">SNMP v2c</option>
                             <option value="1">SNMP v1</option>
@@ -700,7 +692,7 @@ export function AddDeviceModal({
                             value={snmpPort}
                             onChange={(e) => setSnmpPort(Number(e.target.value))}
                             placeholder="161"
-                            className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 tabular-nums transition-colors"
+                            className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] tabular-nums transition-colors"
                           />
                         </div>
                       </div>
@@ -718,7 +710,7 @@ export function AddDeviceModal({
                           value={internetUrl}
                           onChange={(e) => setInternetUrl(e.target.value)}
                           placeholder="https://www.google.com/generate_204"
-                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705]"
                         />
                       </div>
                       <div>
@@ -730,7 +722,7 @@ export function AddDeviceModal({
                           value={dnsTarget}
                           onChange={(e) => setDnsTarget(e.target.value)}
                           placeholder="google.com"
-                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705]"
                         />
                       </div>
                     </div>
@@ -748,7 +740,7 @@ export function AddDeviceModal({
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 shadow-xs active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer whitespace-nowrap"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] shadow-xs active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer whitespace-nowrap"
                   >
                     {submitting
                       ? 'Menyimpan & Menguji IP...'
@@ -894,11 +886,11 @@ export function DeviceDetailDrawer({
                     type="button"
                     onClick={handleCopyIp}
                     title="Salin alamat IP"
-                    className="inline-flex items-center gap-1 font-mono hover:text-blue-700 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 font-mono hover:text-[#1B6B3A] dark:hover:text-[#4ADE80] transition-colors cursor-pointer"
                   >
                     <span>{displayedAddress}</span>
                     {copiedIp ? (
-                      <Check className="w-3 h-3 text-emerald-600" />
+                      <Check className="w-3 h-3 text-[#16A34A] dark:text-[#4ADE80]" />
                     ) : (
                       <Copy className="w-3 h-3 text-slate-400" />
                     )}
@@ -949,7 +941,7 @@ export function DeviceDetailDrawer({
                   <button
                     type="button"
                     onClick={() => onCreateTicket(device)}
-                    className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
                   >
                     Buat Tiket
                   </button>
@@ -965,8 +957,8 @@ export function DeviceDetailDrawer({
               {/* Probe Results */}
               {probeResults.length > 0 && (
                 <div>
-                  <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
-                    <Activity className="w-4 h-4 text-blue-700" />
+                  <h4 className="text-xs font-semibold text-[#1E293B] flex items-center gap-1.5 mb-3">
+                    <Activity className="w-4 h-4 text-[#1B6B3A] dark:text-[#4ADE80]" />
                     <span>Hasil Probe</span>
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1020,7 +1012,7 @@ export function DeviceDetailDrawer({
               {isRouter ? (
                 <div>
                   <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
-                    <ShieldCheck className="w-4 h-4 text-blue-700" />
+                    <ShieldCheck className="w-4 h-4 text-[#0A589C] dark:text-[#60A5FA]" />
                     <span>Uptime &amp; Status SNMP Router</span>
                   </h4>
                   <dl className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-xs">
@@ -1080,7 +1072,7 @@ export function DeviceDetailDrawer({
               ) : isUps ? (
                 <div>
                   <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
-                    <ShieldCheck className="w-4 h-4 text-blue-700" />
+                    <ShieldCheck className="w-4 h-4 text-[#0A589C] dark:text-[#60A5FA]" />
                     <span>Telemetri SNMP UPS</span>
                   </h4>
                   <dl className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-xs">
@@ -1165,7 +1157,7 @@ export function DeviceDetailDrawer({
               ) : (
                 <div>
                   <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
-                    <ShieldCheck className="w-4 h-4 text-blue-700" />
+                    <ShieldCheck className="w-4 h-4 text-[#0A589C] dark:text-[#60A5FA]" />
                     <span>Informasi Pemantauan (IP Only)</span>
                   </h4>
                   <dl className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-xs">

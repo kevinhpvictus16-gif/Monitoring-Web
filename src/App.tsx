@@ -20,7 +20,7 @@ import { LoginView } from './components/LoginView';
 import { SettingsView } from './components/SettingsView';
 import { CreateTicketModal, TicketsView } from './components/TicketsView';
 import { ToastContainer, type ToastMessage } from './components/Toast';
-import { authFetch, setSessionToken } from './lib/api';
+import { authFetch, getSessionToken, setSessionToken } from './lib/api';
 import {
   isUnreachableStatus,
   STATUS_LABELS,
@@ -51,16 +51,30 @@ export default function App() {
       : window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
-  // Devices & Monitoring State
-  const [devicesData, setDevicesData] = useState<DevicesResponse | null>(null);
-  const [devicesLoading, setDevicesLoading] = useState(false);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [categoryFilter, setCategoryFilter] = useState('all');
-  const [switchTypeFilter, setSwitchTypeFilter] = useState('all');
-  const [locationFilter, setLocationFilter] = useState('');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  // Dashboard (Monitoring 60 Detik) Independent State
+  const [dashboardData, setDashboardData] = useState<DevicesResponse | null>(null);
+  const [dashboardLoading, setDashboardLoading] = useState(false);
+  const [dashSearch, setDashSearch] = useState('');
+  const [dashStatusFilter, setDashStatusFilter] = useState('all');
+  const [dashCategoryFilter, setDashCategoryFilter] = useState('all');
+  const [dashLocationFilter, setDashLocationFilter] = useState('');
+  const [dashPage, setDashPage] = useState(1);
+  const [dashPageSize, setDashPageSize] = useState(25);
+
+  // Inventory (Perangkat Jaringan) Independent State
+  const [inventoryData, setInventoryData] = useState<DevicesResponse | null>(null);
+  const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [invSearch, setInvSearch] = useState('');
+  const [invStatusFilter, setInvStatusFilter] = useState('all');
+  const [invCategoryFilter, setInvCategoryFilter] = useState('all');
+  const [invSwitchTypeFilter, setInvSwitchTypeFilter] = useState('all');
+  const [invLocationFilter, setInvLocationFilter] = useState('');
+  const [invPage, setInvPage] = useState(1);
+  const [invPageSize, setInvPageSize] = useState(25);
+
+  // Unfiltered device list for TicketsView, CreateTicketModal & detail fallback
+  const [allDevices, setAllDevices] = useState<Device[]>([]);
+
   const [pollingNow, setPollingNow] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(60);
 
@@ -89,6 +103,20 @@ export default function App() {
 
   const refreshAuthStatus = useCallback(async () => {
     try {
+      const token = getSessionToken();
+      if (token) {
+        const meRes = await authFetch('/api/auth/me');
+        if (meRes.ok) {
+          const meData = await meRes.json();
+          if (meData?.user) {
+            setAppUser(meData.user);
+            setNeedsBootstrap(false);
+            return;
+          }
+        }
+        setSessionToken(null);
+      }
+
       const res = await fetch('/api/auth/status');
       const data = await res.json();
       if (res.ok) {
@@ -138,29 +166,29 @@ export default function App() {
     pushToast(`Selamat datang, ${user.displayName}.`, 'info');
   };
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     setSessionToken(null);
     setAppUser(null);
-    setDevicesData(null);
+    setInspectingDevice(null);
+    setDashboardData(null);
+    setInventoryData(null);
+    setAllDevices([]);
     setActiveTab('dashboard');
     refreshAuthStatus();
-  };
+  }, [refreshAuthStatus]);
 
-  const fetchDevices = useCallback(async () => {
+  const fetchDashboardDevices = useCallback(async () => {
     if (!appUser) return;
-    setDevicesLoading(true);
+    setDashboardLoading(true);
     try {
       const params = new URLSearchParams({
-        page: String(page),
-        pageSize: String(pageSize),
+        page: String(dashPage),
+        pageSize: String(dashPageSize),
       });
-      if (search.trim()) params.set('search', search.trim());
-      if (statusFilter !== 'all') params.set('status', statusFilter);
-      if (categoryFilter !== 'all') params.set('category', categoryFilter);
-      if (categoryFilter === 'switch' && switchTypeFilter !== 'all') {
-        params.set('switchType', switchTypeFilter);
-      }
-      if (locationFilter.trim()) params.set('location', locationFilter.trim());
+      if (dashSearch.trim()) params.set('search', dashSearch.trim());
+      if (dashStatusFilter !== 'all') params.set('status', dashStatusFilter);
+      if (dashCategoryFilter !== 'all') params.set('category', dashCategoryFilter);
+      if (dashLocationFilter.trim()) params.set('location', dashLocationFilter.trim());
 
       const res = await authFetch(`/api/devices?${params.toString()}`);
       if (res.status === 401) {
@@ -169,81 +197,172 @@ export default function App() {
       }
       const data = await res.json();
       if (res.ok) {
-        setDevicesData(data);
-        if (inspectingDevice) {
-          const updatedTarget = (data.devices as Device[]).find(
-            (d) => d.id === inspectingDevice.id,
-          );
-          if (updatedTarget) setInspectingDevice(updatedTarget);
-        }
+        setDashboardData(data);
       }
     } finally {
-      setDevicesLoading(false);
+      setDashboardLoading(false);
     }
   }, [
     appUser,
-    page,
-    pageSize,
-    search,
-    statusFilter,
-    categoryFilter,
-    switchTypeFilter,
-    locationFilter,
-    inspectingDevice?.id,
+    dashPage,
+    dashPageSize,
+    dashSearch,
+    dashStatusFilter,
+    dashCategoryFilter,
+    dashLocationFilter,
+    handleLogout,
+  ]);
+
+  const fetchInventoryDevices = useCallback(async () => {
+    if (!appUser) return;
+    setInventoryLoading(true);
+    try {
+      const params = new URLSearchParams({
+        page: String(invPage),
+        pageSize: String(invPageSize),
+      });
+      if (invSearch.trim()) params.set('search', invSearch.trim());
+      if (invStatusFilter !== 'all') params.set('status', invStatusFilter);
+      if (invCategoryFilter !== 'all') params.set('category', invCategoryFilter);
+      if (invCategoryFilter === 'switch' && invSwitchTypeFilter !== 'all') {
+        params.set('switchType', invSwitchTypeFilter);
+      }
+      if (invLocationFilter.trim()) params.set('location', invLocationFilter.trim());
+
+      const res = await authFetch(`/api/devices?${params.toString()}`);
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      const data = await res.json();
+      if (res.ok) {
+        setInventoryData(data);
+      }
+    } finally {
+      setInventoryLoading(false);
+    }
+  }, [
+    appUser,
+    invPage,
+    invPageSize,
+    invSearch,
+    invStatusFilter,
+    invCategoryFilter,
+    invSwitchTypeFilter,
+    invLocationFilter,
+    handleLogout,
+  ]);
+
+  const fetchAllDevices = useCallback(async () => {
+    if (!appUser) return;
+    try {
+      const res = await authFetch('/api/devices?page=1&pageSize=100');
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      const data = await res.json();
+      if (res.ok && Array.isArray(data.devices)) {
+        setAllDevices(data.devices as Device[]);
+      }
+    } catch {
+      // ignore transient network errors
+    }
+  }, [appUser, handleLogout]);
+
+  const refreshAllDeviceViews = useCallback(async () => {
+    await Promise.all([
+      fetchDashboardDevices(),
+      fetchInventoryDevices(),
+      fetchAllDevices(),
+    ]);
+  }, [fetchDashboardDevices, fetchInventoryDevices, fetchAllDevices]);
+
+  useEffect(() => {
+    fetchDashboardDevices();
+  }, [fetchDashboardDevices]);
+
+  useEffect(() => {
+    fetchInventoryDevices();
+  }, [fetchInventoryDevices]);
+
+  useEffect(() => {
+    fetchAllDevices();
+  }, [fetchAllDevices]);
+
+  useEffect(() => {
+    if (invCategoryFilter !== 'switch' && invSwitchTypeFilter !== 'all') {
+      setInvSwitchTypeFilter('all');
+    }
+  }, [invCategoryFilter, invSwitchTypeFilter]);
+
+  useEffect(() => {
+    setDashPage(1);
+  }, [dashSearch, dashStatusFilter, dashCategoryFilter, dashLocationFilter, dashPageSize]);
+
+  useEffect(() => {
+    setInvPage(1);
+  }, [
+    invSearch,
+    invStatusFilter,
+    invCategoryFilter,
+    invSwitchTypeFilter,
+    invLocationFilter,
+    invPageSize,
   ]);
 
   useEffect(() => {
-    fetchDevices();
-  }, [fetchDevices]);
-
-  useEffect(() => {
-    if (categoryFilter !== 'switch' && switchTypeFilter !== 'all') {
-      setSwitchTypeFilter('all');
+    if (dashboardData && dashPage > dashboardData.pagination.totalPages) {
+      setDashPage(dashboardData.pagination.totalPages);
     }
-  }, [categoryFilter, switchTypeFilter]);
+  }, [dashboardData, dashPage]);
 
   useEffect(() => {
-    setPage(1);
-  }, [search, statusFilter, categoryFilter, switchTypeFilter, locationFilter, pageSize]);
+    if (inventoryData && invPage > inventoryData.pagination.totalPages) {
+      setInvPage(inventoryData.pagination.totalPages);
+    }
+  }, [inventoryData, invPage]);
+
+  const nextPollAt =
+    dashboardData?.runtime?.nextPollAt ?? inventoryData?.runtime?.nextPollAt;
 
   useEffect(() => {
     if (!appUser) return;
     const timer = setInterval(() => {
-      const nextAt = devicesData?.runtime?.nextPollAt;
-      if (nextAt) {
+      if (nextPollAt) {
         const diff = Math.max(
           0,
-          Math.ceil((new Date(nextAt).getTime() - Date.now()) / 1000),
+          Math.ceil((new Date(nextPollAt).getTime() - Date.now()) / 1000),
         );
         setSecondsLeft(diff);
         if (diff === 0) {
-          fetchDevices();
+          refreshAllDeviceViews();
         }
       } else {
         setSecondsLeft((prev) => (prev <= 1 ? 60 : prev - 1));
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [appUser, devicesData?.runtime?.nextPollAt, fetchDevices]);
+  }, [appUser, nextPollAt, refreshAllDeviceViews]);
 
   useEffect(() => {
     if (!appUser) return;
     const syncTimer = setInterval(() => {
-      fetchDevices();
+      refreshAllDeviceViews();
     }, 15000);
     return () => clearInterval(syncTimer);
-  }, [appUser, fetchDevices]);
+  }, [appUser, refreshAllDeviceViews]);
 
   const handleManualPollAll = async () => {
     setPollingNow(true);
     try {
       const res = await authFetch('/api/monitor/poll', { method: 'POST' });
       const data = await res.json();
-      await fetchDevices();
+      await refreshAllDeviceViews();
       if (res.ok && data.result) {
         if (data.result.monitorDisconnected) {
           pushToast(
-            'Monitor terputus — IP referensi tidak merespons, status ditahan.',
+            'Monitor terputus: IP referensi tidak merespons, status ditahan.',
             'error',
           );
         } else {
@@ -264,7 +383,7 @@ export default function App() {
     try {
       const res = await authFetch(`/api/devices/${device.id}/probe`, { method: 'POST' });
       const data = await res.json().catch(() => ({}));
-      await fetchDevices();
+      await refreshAllDeviceViews();
       if (!res.ok) {
         pushToast(data.error ?? `Gagal memeriksa ${device.name}.`, 'error');
         return;
@@ -284,10 +403,13 @@ export default function App() {
     try {
       const res = await authFetch(`/api/devices/${device.id}`, { method: 'DELETE' });
       const data = await res.json().catch(() => ({}));
-      await fetchDevices();
+      await refreshAllDeviceViews();
       if (!res.ok) {
         pushToast(data.error ?? `Gagal menghapus "${device.name}".`, 'error');
         return;
+      }
+      if (inspectingDevice?.id === device.id) {
+        setInspectingDevice(null);
       }
       pushToast(`Perangkat "${device.name}" berhasil dihapus.`, 'info');
     } catch {
@@ -299,7 +421,7 @@ export default function App() {
     try {
       const res = await authFetch('/api/devices/seed-demo', { method: 'POST' });
       const data = await res.json().catch(() => ({}));
-      await fetchDevices();
+      await refreshAllDeviceViews();
       if (!res.ok) {
         pushToast(data.error ?? 'Gagal membuat data contoh perangkat.', 'error');
         return;
@@ -317,7 +439,7 @@ export default function App() {
         body: JSON.stringify({ simState }),
       });
       const data = await res.json().catch(() => ({}));
-      await fetchDevices();
+      await refreshAllDeviceViews();
       if (!res.ok) {
         pushToast(data.error ?? `Gagal mengubah simulasi "${device.name}".`, 'error');
         return;
@@ -330,8 +452,8 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="text-xs font-medium text-slate-500">
+      <div className="min-h-screen bg-[#F4F6F9] dark:bg-[#0B1320] flex items-center justify-center">
+        <div className="text-xs font-medium text-slate-600 dark:text-slate-400">
           Memuat NetGov Monitor...
         </div>
       </div>
@@ -350,6 +472,8 @@ export default function App() {
     );
   }
 
+  const globalSummary = dashboardData?.summary ?? inventoryData?.summary ?? null;
+
   const navItems: Array<{
     id: ActiveTab;
     label: string;
@@ -362,8 +486,8 @@ export default function App() {
       label: 'Monitoring 60 Detik',
       icon: Activity,
       meta:
-        devicesData?.summary.unreachable && devicesData.summary.unreachable > 0
-          ? `${devicesData.summary.unreachable} gangguan`
+        globalSummary && globalSummary.unreachable > 0
+          ? `${globalSummary.unreachable} gangguan`
           : undefined,
       metaTone: 'alert',
     },
@@ -371,7 +495,7 @@ export default function App() {
       id: 'devices',
       label: 'Perangkat Jaringan',
       icon: Router,
-      meta: devicesData ? String(devicesData.summary.total) : undefined,
+      meta: globalSummary ? String(globalSummary.total) : undefined,
       metaTone: 'default',
     },
     { id: 'tickets', label: 'Tiket Gangguan', icon: ClipboardList },
@@ -381,19 +505,19 @@ export default function App() {
   const tabMeta: Record<ActiveTab, { section: string; title: string }> = {
     dashboard: {
       section: 'Pemantauan',
-      title: 'Ringkasan & Monitoring 60 Detik',
+      title: 'Monitoring 60 Detik',
     },
     devices: {
       section: 'Inventaris',
-      title: 'Perangkat Jaringan & Pemantauan IP',
+      title: 'Perangkat Jaringan',
     },
     tickets: {
       section: 'Operasional',
-      title: 'Sistem Tiketing & Tabel Action',
+      title: 'Tiket Gangguan',
     },
     settings: {
       section: 'Administrasi',
-      title: 'Pengaturan Telegram & Akun Pengguna',
+      title: 'Pengaturan',
     },
   };
 
@@ -403,13 +527,15 @@ export default function App() {
   const sidebarExpanded = !sidebarCollapsed || sidebarHovered;
   const isHoverRevealed = sidebarCollapsed && sidebarHovered;
   const detailDevice = inspectingDevice
-    ? (devicesData?.devices.find((device) => device.id === inspectingDevice.id) ??
+    ? (dashboardData?.devices.find((device) => device.id === inspectingDevice.id) ??
+      inventoryData?.devices.find((device) => device.id === inspectingDevice.id) ??
+      allDevices.find((device) => device.id === inspectingDevice.id) ??
       inspectingDevice)
     : null;
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen bg-[#F6F8FB] flex">
+      <div className="min-h-screen bg-[#F4F6F9] dark:bg-[#0B1320] flex">
         {/* Desktop Sidebar with Entrance & Hover-Reveal Animation */}
         <motion.aside
           initial={{ opacity: 0, x: -16 }}
@@ -419,17 +545,17 @@ export default function App() {
             if (sidebarCollapsed) setSidebarHovered(true);
           }}
           onMouseLeave={() => setSidebarHovered(false)}
-          className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 z-40 bg-white border-r border-slate-200/90 overflow-hidden transition-[width,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 z-40 bg-[#0A589C] dark:bg-[#0D1A2B] border-r border-[#08467C] dark:border-[#1E2F47] overflow-hidden transition-[width,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
             sidebarExpanded ? 'w-64' : 'w-[72px]'
           } ${isHoverRevealed ? 'shadow-xl' : ''}`}
         >
           <div
-            className={`py-5 border-b border-slate-200/80 flex items-center ${
+            className={`py-5 border-b border-white/15 dark:border-[#1E2F47] flex items-center ${
               sidebarExpanded ? 'px-5 justify-between gap-2' : 'px-3 justify-center'
             }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
+              <div className="w-8 h-8 rounded-lg bg-white text-[#1B6B3A] ring-2 ring-[#F2B705] dark:bg-[#1B6B3A] dark:text-[#F2B705] dark:ring-[#E5980A]/70 flex items-center justify-center shrink-0">
                 <Activity className="w-4 h-4" />
               </div>
               {sidebarExpanded && (
@@ -439,10 +565,10 @@ export default function App() {
                   transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                   className="min-w-0"
                 >
-                  <p className="font-display font-extrabold text-[15px] tracking-tight text-slate-900 leading-none truncate">
+                  <p className="font-display font-bold text-[15px] tracking-tight text-white dark:text-slate-50 leading-none truncate">
                     NetGov Monitor
                   </p>
-                  <p className="text-[11px] text-slate-500 mt-1 truncate">
+                  <p className="text-[11px] text-[#BFDBFE] dark:text-slate-400 mt-1 truncate">
                     Tim Penyediaan Jaringan
                   </p>
                 </motion.div>
@@ -474,15 +600,15 @@ export default function App() {
                         : 'justify-center px-2'
                     } ${
                       active
-                        ? 'text-blue-700 font-semibold'
-                        : 'text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-900'
+                        ? 'text-[#07264D] dark:text-[#F2B705] font-semibold'
+                        : 'text-[#E0ECFF] dark:text-slate-300 font-medium hover:bg-[#08467C] dark:hover:bg-[#182840] hover:text-white dark:hover:text-slate-50'
                     }`}
                   >
                     {active && (
                       <motion.span
                         layoutId="sidebarActiveNav"
                         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                        className="absolute inset-0 bg-blue-50/90 border border-blue-100 rounded-lg"
+                        className="absolute inset-0 bg-[#E5980A] shadow-xs dark:bg-[#1B2D47] dark:border dark:border-[#E5980A]/60 rounded-lg"
                         aria-hidden="true"
                       />
                     )}
@@ -503,10 +629,12 @@ export default function App() {
                       <span
                         className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
                           item.metaTone === 'alert'
-                            ? 'text-red-600 font-semibold'
+                            ? active
+                              ? 'text-[#7F1D1D] dark:text-red-300 font-semibold'
+                              : 'text-[#F2B705] dark:text-red-400 font-semibold'
                             : active
-                              ? 'text-blue-700'
-                              : 'text-slate-400'
+                              ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                              : 'text-[#BFDBFE] dark:text-slate-500'
                         }`}
                       >
                         {item.meta}
@@ -520,7 +648,7 @@ export default function App() {
           </nav>
 
           <div
-            className={`p-3.5 border-t border-slate-200/80 space-y-3 bg-slate-50/50 ${
+            className={`p-3.5 border-t border-white/15 dark:border-[#1E2F47] space-y-3 bg-[#08467C] dark:bg-[#09121F] ${
               sidebarExpanded ? '' : 'flex flex-col items-center'
             }`}
           >
@@ -530,7 +658,7 @@ export default function App() {
               }`}
             >
               <div
-                className="w-8 h-8 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs font-display font-bold shrink-0"
+                className="w-8 h-8 rounded-full bg-[#1B6B3A] text-white ring-2 ring-[#F2B705]/80 dark:bg-[#1B6B3A] dark:text-[#F2B705] dark:ring-[#E5980A]/60 flex items-center justify-center text-xs font-display font-bold shrink-0"
                 title={!sidebarExpanded ? appUser.displayName : undefined}
               >
                 {appUser.displayName.slice(0, 1).toUpperCase()}
@@ -542,10 +670,10 @@ export default function App() {
                   transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                   className="min-w-0"
                 >
-                  <p className="text-xs font-semibold text-slate-900 truncate">
+                  <p className="text-xs font-semibold text-white dark:text-slate-50 truncate">
                     {appUser.displayName}
                   </p>
-                  <p className="text-[11px] text-slate-500 truncate font-mono">
+                  <p className="text-[11px] text-[#BFDBFE] dark:text-slate-400 truncate font-mono">
                     {appUser.role === 'admin' ? 'Admin' : 'Teknisi'} · {appUser.username}
                   </p>
                 </motion.div>
@@ -556,7 +684,7 @@ export default function App() {
               type="button"
               onClick={handleLogout}
               title={!sidebarExpanded ? 'Keluar' : undefined}
-              className={`flex items-center justify-center gap-2 py-1.5 text-xs font-medium text-slate-600 bg-white hover:bg-slate-100 active:scale-[0.98] border border-slate-200 rounded-lg transition-all duration-150 cursor-pointer ${
+              className={`flex items-center justify-center gap-2 py-1.5 text-xs font-medium text-white bg-[#0A589C] hover:bg-[#0E68B8] active:scale-[0.98] border border-white/25 dark:text-slate-300 dark:bg-[#182840] dark:hover:bg-[#1E314D] dark:border-[#1E2F47] rounded-lg transition-all duration-150 cursor-pointer ${
                 sidebarExpanded ? 'w-full px-3' : 'w-10 px-0'
               }`}
             >
@@ -583,21 +711,21 @@ export default function App() {
                 exit={{ x: '-100%' }}
                 transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
                 onClick={(e) => e.stopPropagation()}
-                className="w-64 bg-white h-full border-r border-slate-200 flex flex-col shadow-xl"
+                className="w-64 bg-[#0A589C] dark:bg-[#0D1A2B] h-full border-r border-[#08467C] dark:border-[#1E2F47] flex flex-col shadow-xl"
               >
-                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                <div className="px-5 py-4 border-b border-white/15 dark:border-[#1E2F47] flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-blue-700 text-white flex items-center justify-center">
+                    <div className="w-7 h-7 rounded-lg bg-white text-[#1B6B3A] ring-2 ring-[#F2B705] dark:bg-[#1B6B3A] dark:text-[#F2B705] dark:ring-[#E5980A]/70 flex items-center justify-center">
                       <Activity className="w-3.5 h-3.5" />
                     </div>
-                    <span className="font-display font-extrabold text-slate-900 text-sm">
+                    <span className="font-display font-bold text-white dark:text-slate-50 text-sm">
                       NetGov Monitor
                     </span>
                   </div>
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="p-1 text-slate-500 hover:text-slate-800 rounded-md hover:bg-slate-100 cursor-pointer"
+                    className="p-1 text-[#BFDBFE] hover:text-white rounded-md hover:bg-[#08467C] dark:text-slate-400 dark:hover:text-slate-50 dark:hover:bg-[#1E314D] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -623,8 +751,8 @@ export default function App() {
                           }}
                           className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                             active
-                              ? 'bg-blue-50 text-blue-700 font-semibold'
-                              : 'text-slate-600 hover:bg-slate-50'
+                              ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                              : 'text-[#E0ECFF] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
                           }`}
                         >
                           <span className="flex items-center gap-2.5">
@@ -632,7 +760,13 @@ export default function App() {
                             <span>{item.label}</span>
                           </span>
                           {item.meta && (
-                            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                            <span
+                              className={`font-mono text-[11px] tabular-nums ${
+                                active
+                                  ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                                  : 'text-[#BFDBFE] dark:text-slate-500'
+                              }`}
+                            >
                               {item.meta}
                             </span>
                           )}
@@ -642,11 +776,11 @@ export default function App() {
                     );
                   })}
                 </nav>
-                <div className="p-4 border-t border-slate-200">
+                <div className="p-4 border-t border-white/15 dark:border-[#1E2F47] bg-[#08467C] dark:bg-[#09121F]">
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                    className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-white bg-[#0A589C] border border-white/25 rounded-lg hover:bg-[#0E68B8] dark:text-slate-200 dark:bg-[#182840] dark:border-[#1E2F47] dark:hover:bg-[#1E314D] cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
                     <span>Keluar</span>
@@ -663,87 +797,90 @@ export default function App() {
             sidebarCollapsed ? 'lg:pl-[72px]' : 'lg:pl-64'
           }`}
         >
-          <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/90 px-4 sm:px-8 py-3.5 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 cursor-pointer shrink-0"
-                aria-label="Buka menu"
-              >
-                <Menu className="w-4 h-4" />
-              </button>
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="hidden md:inline text-xs font-medium text-slate-400 whitespace-nowrap">
-                  {tabMeta[activeTab].section}
-                </span>
-                <span className="hidden md:inline text-xs text-slate-300" aria-hidden="true">
-                  /
-                </span>
-                <h1 className="text-sm sm:text-base font-display font-bold text-slate-900 truncate">
-                  {tabMeta[activeTab].title}
-                </h1>
+          <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#132033]/95 backdrop-blur-md border-b border-[#E2E8F0] dark:border-[#1E2F47]">
+            <div className="h-[3px] w-full bg-[#E5980A]" aria-hidden="true" />
+            <div className="px-4 sm:px-8 py-3 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(true)}
+                  className="lg:hidden p-1.5 rounded-lg border border-[#E2E8F0] text-[#1E293B] hover:bg-slate-100 dark:border-[#1E2F47] dark:text-slate-300 dark:hover:bg-[#1E314D] cursor-pointer shrink-0"
+                  aria-label="Buka menu"
+                >
+                  <Menu className="w-4 h-4" />
+                </button>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="hidden md:inline text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                    {tabMeta[activeTab].section}
+                  </span>
+                  <span className="hidden md:inline text-xs text-slate-300 dark:text-slate-600" aria-hidden="true">
+                    /
+                  </span>
+                  <h1 className="text-sm sm:text-base font-display font-bold text-[#1E293B] dark:text-slate-50 truncate">
+                    {tabMeta[activeTab].title}
+                  </h1>
+                </div>
               </div>
-            </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
-              <div
-                className="hidden sm:inline-flex items-center gap-2 text-xs text-slate-500 tabular-nums whitespace-nowrap pr-1"
-                title="Siklus pemindaian otomatis setiap 60 detik"
-              >
-                <svg className="w-4 h-4 -rotate-90 shrink-0" viewBox="0 0 18 18" aria-hidden="true">
-                  <circle
-                    cx="9"
-                    cy="9"
-                    r="7"
-                    fill="none"
-                    stroke="#e2e8f0"
-                    strokeWidth="2"
+              <div className="flex items-center gap-2.5 shrink-0">
+                <div
+                  className="hidden sm:inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 tabular-nums whitespace-nowrap pr-1"
+                  title="Siklus pemindaian otomatis setiap 60 detik"
+                >
+                  <svg className="w-4 h-4 -rotate-90 shrink-0" viewBox="0 0 18 18" aria-hidden="true">
+                    <circle
+                      cx="9"
+                      cy="9"
+                      r="7"
+                      fill="none"
+                      stroke={darkMode ? '#23354F' : '#E2E8F0'}
+                      strokeWidth="2"
+                    />
+                    <circle
+                      cx="9"
+                      cy="9"
+                      r="7"
+                      fill="none"
+                      stroke={darkMode ? '#4ADE80' : '#16A34A'}
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringOffset}
+                      className="transition-[stroke-dashoffset] duration-700 ease-linear"
+                    />
+                  </svg>
+                  <span>
+                    Cek otomatis{' '}
+                    <strong className="font-mono text-[#1E293B] dark:text-slate-50">{secondsLeft}d</strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleManualPollAll}
+                  disabled={pollingNow}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1E293B] bg-white border border-[#E2E8F0] rounded-lg hover:bg-slate-50 dark:text-slate-200 dark:bg-[#182840] dark:border-[#1E2F47] dark:hover:bg-[#1E314D] active:scale-[0.98] transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 text-[#1B6B3A] dark:text-[#4ADE80] ${pollingNow ? 'animate-spin' : ''}`}
                   />
-                  <circle
-                    cx="9"
-                    cy="9"
-                    r="7"
-                    fill="none"
-                    stroke="#2563eb"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                    className="transition-[stroke-dashoffset] duration-700 ease-linear"
-                  />
-                </svg>
-                <span>
-                  Cek otomatis{' '}
-                  <strong className="font-mono text-slate-800">{secondsLeft}d</strong>
-                </span>
+                  <span>{pollingNow ? 'Memindai...' : 'Cek Sekarang'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDarkMode((current) => !current)}
+                  aria-label={darkMode ? 'Aktifkan mode terang' : 'Aktifkan mode malam'}
+                  aria-pressed={darkMode}
+                  title={darkMode ? 'Mode terang' : 'Mode malam'}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1E293B] bg-white border border-[#E2E8F0] rounded-lg hover:bg-slate-50 dark:text-slate-200 dark:bg-[#182840] dark:border-[#1E2F47] dark:hover:bg-[#1E314D] active:scale-[0.98] transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {darkMode ? (
+                    <Sun className="w-3.5 h-3.5 text-[#F2B705]" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-[#0A589C]" />
+                  )}
+                  <span className="hidden sm:inline">{darkMode ? 'Mode Terang' : 'Mode Malam'}</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleManualPollAll}
-                disabled={pollingNow}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 active:scale-[0.98] transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${pollingNow ? 'animate-spin' : ''}`}
-                />
-                <span>{pollingNow ? 'Memindai...' : 'Cek Sekarang'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setDarkMode((current) => !current)}
-                aria-label={darkMode ? 'Aktifkan mode terang' : 'Aktifkan mode malam'}
-                aria-pressed={darkMode}
-                title={darkMode ? 'Mode terang' : 'Mode malam'}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 active:scale-[0.98] transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                {darkMode ? (
-                  <Sun className="w-3.5 h-3.5" />
-                ) : (
-                  <Moon className="w-3.5 h-3.5" />
-                )}
-                <span className="hidden sm:inline">{darkMode ? 'Mode Terang' : 'Mode Malam'}</span>
-              </button>
             </div>
           </header>
 
@@ -758,21 +895,21 @@ export default function App() {
               >
                 {activeTab === 'dashboard' && (
                   <DashboardView
-                    data={devicesData}
-                    loading={devicesLoading}
+                    data={dashboardData}
+                    loading={dashboardLoading}
                     userRole={appUser.role}
-                    search={search}
-                    onSearchChange={setSearch}
-                    statusFilter={statusFilter}
-                    onStatusFilterChange={setStatusFilter}
-                    categoryFilter={categoryFilter}
-                    onCategoryFilterChange={setCategoryFilter}
-                    locationFilter={locationFilter}
-                    onLocationFilterChange={setLocationFilter}
-                    page={page}
-                    pageSize={pageSize}
-                    onPageChange={setPage}
-                    onPageSizeChange={setPageSize}
+                    search={dashSearch}
+                    onSearchChange={setDashSearch}
+                    statusFilter={dashStatusFilter}
+                    onStatusFilterChange={setDashStatusFilter}
+                    categoryFilter={dashCategoryFilter}
+                    onCategoryFilterChange={setDashCategoryFilter}
+                    locationFilter={dashLocationFilter}
+                    onLocationFilterChange={setDashLocationFilter}
+                    page={dashPage}
+                    pageSize={dashPageSize}
+                    onPageChange={setDashPage}
+                    onPageSizeChange={setDashPageSize}
                     onProbeSingle={handleProbeSingle}
                     onInspectDevice={(d) => setInspectingDevice(d)}
                     onCreateTicketFromDevice={(d) => {
@@ -791,15 +928,23 @@ export default function App() {
 
                 {activeTab === 'devices' && (
                   <DevicesView
-                    data={devicesData}
-                    loading={devicesLoading}
+                    data={inventoryData}
+                    loading={inventoryLoading}
                     userRole={appUser.role}
-                    search={search}
-                    onSearchChange={setSearch}
-                    categoryFilter={categoryFilter}
-                    onCategoryFilterChange={setCategoryFilter}
-                    switchTypeFilter={switchTypeFilter}
-                    onSwitchTypeFilterChange={setSwitchTypeFilter}
+                    search={invSearch}
+                    onSearchChange={setInvSearch}
+                    statusFilter={invStatusFilter}
+                    onStatusFilterChange={setInvStatusFilter}
+                    categoryFilter={invCategoryFilter}
+                    onCategoryFilterChange={setInvCategoryFilter}
+                    switchTypeFilter={invSwitchTypeFilter}
+                    onSwitchTypeFilterChange={setInvSwitchTypeFilter}
+                    locationFilter={invLocationFilter}
+                    onLocationFilterChange={setInvLocationFilter}
+                    page={invPage}
+                    pageSize={invPageSize}
+                    onPageChange={setInvPage}
+                    onPageSizeChange={setInvPageSize}
                     onOpenAddModal={() => {
                       setEditingDevice(null);
                       setAddDeviceOpen(true);
@@ -818,7 +963,7 @@ export default function App() {
 
                 {activeTab === 'tickets' && (
                   <TicketsView
-                    devices={devicesData?.devices ?? []}
+                    devices={allDevices}
                     refreshKey={ticketRefreshKey}
                     onOpenCreateModal={() => {
                       setTicketDeviceTarget(null);
@@ -846,10 +991,10 @@ export default function App() {
               exit={{ opacity: 0, y: 12, scale: 0.9 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-              className="fixed bottom-5 left-5 lg:left-[17.5rem] z-30 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-lg shadow-md hover:bg-slate-50 active:scale-[0.97] transition-all cursor-pointer"
+              className="fixed bottom-5 left-5 lg:left-[17.5rem] z-30 inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0A589C] bg-white/95 backdrop-blur-sm border border-[#E2E8F0] rounded-lg shadow-md hover:bg-[#EDF7F1] dark:text-slate-100 dark:bg-[#132033]/95 dark:border-[#1E2F47] dark:hover:bg-[#1E314D] active:scale-[0.97] transition-all cursor-pointer"
               aria-label="Kembali ke atas"
             >
-              <ArrowUp className="w-3.5 h-3.5 text-blue-700" />
+              <ArrowUp className="w-3.5 h-3.5 text-[#1B6B3A] dark:text-[#F2B705]" />
               <span>Ke Atas</span>
             </motion.button>
           )}
@@ -863,7 +1008,7 @@ export default function App() {
             setEditingDevice(null);
           }}
           onSaved={() => {
-            fetchDevices();
+            refreshAllDeviceViews();
             pushToast(
               editingDevice
                 ? 'Perubahan perangkat disimpan.'
@@ -897,7 +1042,7 @@ export default function App() {
             handleTabChange('tickets');
             pushToast('Tiket gangguan baru berhasil dibuat.', 'success');
           }}
-          devices={devicesData?.devices ?? []}
+          devices={allDevices}
           preselectedDevice={ticketDeviceTarget}
         />
 

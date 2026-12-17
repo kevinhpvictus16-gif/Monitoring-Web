@@ -10,3 +10,4 @@ coverage/
 .aistudio/
 uploads/
 public/assets/aistudio/
+.data/

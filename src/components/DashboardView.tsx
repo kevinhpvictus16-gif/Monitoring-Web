@@ -79,6 +79,13 @@ const STATUS_RANK: Record<string, number> = {
   up_verified: 6,
 };
 
+const DASHBOARD_STATUS_FILTER_LABELS: Record<string, string> = {
+  unreachable_all: 'Tidak Terjangkau',
+  slow: 'Lambat',
+  reachable: 'Terjangkau',
+  unknown: 'Belum Dicek',
+};
+
 export function DashboardView({
   data,
   loading,
@@ -189,9 +196,9 @@ export function DashboardView({
       );
     }
     return sortDir === 'asc' ? (
-      <ArrowUp className="w-3 h-3 text-blue-700" />
+      <ArrowUp className="w-3 h-3 text-[#0A589C] dark:text-[#60A5FA]" />
     ) : (
-      <ArrowDown className="w-3 h-3 text-blue-700" />
+      <ArrowDown className="w-3 h-3 text-[#0A589C] dark:text-[#60A5FA]" />
     );
   };
 
@@ -248,8 +255,6 @@ export function DashboardView({
     tableCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const isTotalActive =
-    statusFilter === 'all' && categoryFilter === 'all' && !locationFilter;
   const isReachableActive = statusFilter === 'reachable' && categoryFilter === 'all';
   const isSlowActive = statusFilter === 'slow' && categoryFilter === 'all';
   const isUnreachableActive =
@@ -271,11 +276,11 @@ export function DashboardView({
           <WifiOff className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
           <div className="text-xs text-amber-900 space-y-1">
             <p className="font-display font-bold text-sm">
-              Monitor Terputus — Perubahan Status & Notifikasi Telegram Ditahan
+              Monitor Terputus: Perubahan Status &amp; Notifikasi Ditahan
             </p>
             <p>
               {runtime.monitorDisconnectReason ||
-                'IP referensi tidak merespons. Status perangkat tidak diubah dan notifikasi Telegram tidak dikirim hingga koneksi monitor pulih.'}
+                'IP referensi tidak merespons. Status dan notifikasi ditahan hingga koneksi pulih.'}
             </p>
           </div>
         </div>
@@ -284,38 +289,25 @@ export function DashboardView({
       {/* Asymmetric 12-column Network Health Bento Strip */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Primary Overview Anchor (5 cols) */}
-        <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-xl p-5 flex flex-col justify-between">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="text-left group cursor-pointer"
-                title="Tampilkan semua perangkat"
-              >
-                <p className="text-xs font-semibold text-slate-500 group-hover:text-blue-700 transition-colors">
-                  Ketersediaan Jaringan
-                </p>
-                <div className="mt-1.5 flex items-baseline gap-2.5">
-                  <span className="text-3xl font-display font-extrabold text-slate-900 tabular-nums tracking-tight">
-                    {summary.total > 0 ? `${availabilityPct}%` : '-'}
-                  </span>
-                  <span className="text-xs font-mono text-slate-500 tabular-nums">
-                    {summary.reachable} / {summary.total} terjangkau
-                  </span>
-                </div>
-              </button>
-            </div>
+        <div className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-xl p-5 flex flex-col justify-between">
+          <div>
             <button
               type="button"
               onClick={handleResetFilters}
-              className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                isTotalActive
-                  ? 'bg-blue-50 text-blue-700'
-                  : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800'
-              }`}
+              className="text-left group cursor-pointer"
+              title="Tampilkan semua perangkat"
             >
-              Total {summary.total} unit
+              <p className="text-xs font-semibold text-slate-600 group-hover:text-[#1B6B3A] dark:group-hover:text-[#4ADE80] transition-colors">
+                Ketersediaan Jaringan
+              </p>
+              <div className="mt-1.5 flex items-baseline gap-2.5">
+                <span className="text-3xl font-display font-bold text-[#1E293B] tabular-nums tracking-tight">
+                  {summary.total > 0 ? `${availabilityPct}%` : '-'}
+                </span>
+                <span className="text-xs font-mono text-slate-500 tabular-nums">
+                  {summary.reachable} / {summary.total} terjangkau
+                </span>
+              </div>
             </button>
           </div>
 
@@ -333,7 +325,7 @@ export function DashboardView({
                     onStatusFilterChange(isReachableActive ? 'all' : 'reachable');
                   }}
                   style={{ width: `${healthyPct}%` }}
-                  className="h-full bg-emerald-500 hover:bg-emerald-600 transition-all cursor-pointer"
+                  className="h-full bg-[#16A34A] hover:bg-[#1B6B3A] transition-all cursor-pointer"
                   title={`Terjangkau: ${healthyCount} perangkat`}
                 />
               )}
@@ -345,7 +337,7 @@ export function DashboardView({
                     onStatusFilterChange(isSlowActive ? 'all' : 'slow');
                   }}
                   style={{ width: `${slowPct}%` }}
-                  className="h-full bg-amber-500 hover:bg-amber-600 transition-all cursor-pointer"
+                  className="h-full bg-[#F59E0B] hover:bg-[#D97706] transition-all cursor-pointer"
                   title={`Lambat: ${summary.slow} perangkat`}
                 />
               )}
@@ -357,7 +349,7 @@ export function DashboardView({
                     onStatusFilterChange(isUnreachableActive ? 'all' : 'unreachable_all');
                   }}
                   style={{ width: `${unreachablePct}%` }}
-                  className="h-full bg-red-500 hover:bg-red-600 transition-all cursor-pointer"
+                  className="h-full bg-[#DC2626] hover:bg-[#B91C1C] transition-all cursor-pointer"
                   title={`Tidak terjangkau: ${summary.unreachable} perangkat`}
                 />
               )}
@@ -371,10 +363,10 @@ export function DashboardView({
                   onStatusFilterChange(isReachableActive ? 'all' : 'reachable');
                 }}
                 className={`inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer ${
-                  isReachableActive ? 'font-semibold text-emerald-700' : ''
+                  isReachableActive ? 'font-semibold text-[#1B6B3A]' : ''
                 }`}
               >
-                <span className="w-2 h-2 rounded-xs bg-emerald-500 inline-block" />
+                <span className="w-2 h-2 rounded-xs bg-[#16A34A] inline-block" />
                 <span>Terjangkau {summary.reachable}</span>
               </button>
               <button
@@ -384,10 +376,10 @@ export function DashboardView({
                   onStatusFilterChange(isSlowActive ? 'all' : 'slow');
                 }}
                 className={`inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer ${
-                  isSlowActive ? 'font-semibold text-amber-700' : ''
+                  isSlowActive ? 'font-semibold text-[#D97706]' : ''
                 }`}
               >
-                <span className="w-2 h-2 rounded-xs bg-amber-500 inline-block" />
+                <span className="w-2 h-2 rounded-xs bg-[#F59E0B] inline-block" />
                 <span>Lambat {summary.slow}</span>
               </button>
               <button
@@ -397,10 +389,10 @@ export function DashboardView({
                   onStatusFilterChange(isUnreachableActive ? 'all' : 'unreachable_all');
                 }}
                 className={`inline-flex items-center gap-1.5 hover:text-slate-900 cursor-pointer ${
-                  isUnreachableActive ? 'font-semibold text-red-700' : ''
+                  isUnreachableActive ? 'font-semibold text-[#DC2626]' : ''
                 }`}
               >
-                <span className="w-2 h-2 rounded-xs bg-red-500 inline-block" />
+                <span className="w-2 h-2 rounded-xs bg-[#DC2626] inline-block" />
                 <span>Tidak Terjangkau {summary.unreachable}</span>
               </button>
               {summary.unknown > 0 && (
@@ -432,20 +424,22 @@ export function DashboardView({
             }}
             className={`text-left bg-white border rounded-xl p-5 flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
               isReachableActive
-                ? 'border-emerald-300 ring-2 ring-emerald-600/10'
-                : 'border-slate-200/90 hover:border-slate-300'
+                ? 'border-emerald-300 ring-2 ring-[#16A34A]/15'
+                : 'border-[#E2E8F0] hover:border-slate-300'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold text-slate-500">Terjangkau</p>
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
             </div>
             <div className="mt-3">
-              <p className="text-2xl font-display font-extrabold text-emerald-700 tabular-nums">
+              <p className="text-2xl font-display font-bold text-[#1B6B3A] tabular-nums">
                 {summary.reachable}
               </p>
-              <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                {summary.upVerified} terverifikasi · {summary.pingBlocked} ping diblokir
+              <p className="mt-1 text-xs text-slate-500 tabular-nums">
+                {summary.pingBlocked > 0
+                  ? `${summary.upVerified} terverifikasi · ${summary.pingBlocked} ping diblokir`
+                  : `${summary.upVerified} terverifikasi`}
               </p>
             </div>
           </button>
@@ -458,30 +452,28 @@ export function DashboardView({
             }}
             className={`text-left bg-white border rounded-xl p-5 flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
               isSlowActive
-                ? 'border-amber-300 ring-2 ring-amber-600/10'
-                : 'border-slate-200/90 hover:border-slate-300'
+                ? 'border-amber-300 ring-2 ring-[#F59E0B]/20'
+                : 'border-[#E2E8F0] hover:border-slate-300'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-slate-500">Lambat</p>
+              <p className="text-xs font-semibold text-slate-600">Lambat</p>
               <Gauge
                 className={`w-4 h-4 shrink-0 ${
-                  summary.slow > 0 ? 'text-amber-600' : 'text-slate-300'
+                  summary.slow > 0 ? 'text-[#F59E0B]' : 'text-slate-300'
                 }`}
               />
             </div>
             <div className="mt-3">
               <p
-                className={`text-2xl font-display font-extrabold tabular-nums ${
-                  summary.slow > 0 ? 'text-amber-700' : 'text-slate-900'
+                className={`text-2xl font-display font-bold tabular-nums ${
+                  summary.slow > 0 ? 'text-[#D97706]' : 'text-[#1E293B]'
                 }`}
               >
                 {summary.slow}
               </p>
-              <p className="mt-1 text-[11px] text-slate-500">
-                {isSlowActive
-                  ? 'Filter aktif · klik reset'
-                  : 'Latensi tinggi / packet loss'}
+              <p className="mt-1 text-xs text-slate-500">
+                {isSlowActive ? 'Filter aktif' : 'Latensi tinggi'}
               </p>
             </div>
           </button>
@@ -494,32 +486,32 @@ export function DashboardView({
             }}
             className={`text-left bg-white border rounded-xl p-5 flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
               isUnreachableActive
-                ? 'border-red-300 ring-2 ring-red-600/10'
-                : 'border-slate-200/90 hover:border-slate-300'
+                ? 'border-red-300 ring-2 ring-[#DC2626]/15'
+                : 'border-[#E2E8F0] hover:border-slate-300'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-slate-500">Tidak Terjangkau</p>
+              <p className="text-xs font-semibold text-slate-600">Tidak Terjangkau</p>
               <AlertOctagon
                 className={`w-4 h-4 shrink-0 ${
-                  summary.unreachable > 0 ? 'text-red-600' : 'text-slate-300'
+                  summary.unreachable > 0 ? 'text-[#DC2626]' : 'text-slate-300'
                 }`}
               />
             </div>
             <div className="mt-3">
               <p
-                className={`text-2xl font-display font-extrabold tabular-nums ${
-                  summary.unreachable > 0 ? 'text-red-600' : 'text-slate-900'
+                className={`text-2xl font-display font-bold tabular-nums ${
+                  summary.unreachable > 0 ? 'text-[#DC2626]' : 'text-[#1E293B]'
                 }`}
               >
                 {summary.unreachable}
               </p>
-              <p className="mt-1 text-[11px] text-slate-500">
+              <p className="mt-1 text-xs text-slate-500">
                 {isUnreachableActive
-                  ? 'Filter aktif · klik reset'
+                  ? 'Filter aktif'
                   : summary.unreachable > 0
-                    ? 'Gagal 3 siklus berturut-turut'
-                    : 'Semua perangkat terjangkau'}
+                    ? 'Gagal 3 siklus beruntun'
+                    : 'Semua normal'}
               </p>
             </div>
           </button>
@@ -528,19 +520,19 @@ export function DashboardView({
 
       {/* Ringkasan per Lokasi */}
       {summary.locationSummary.length > 0 && (
-        <div className="bg-white border border-slate-200/90 rounded-xl p-4 sm:p-5 space-y-3">
+        <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 sm:p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <MapPin className="w-4 h-4 text-blue-700 shrink-0" />
-              <h2 className="text-xs font-display font-bold text-slate-900 uppercase tracking-wide">
-                Ringkasan per Lokasi
+              <MapPin className="w-4 h-4 text-[#1B6B3A] dark:text-[#4ADE80] shrink-0" />
+              <h2 className="text-sm font-display font-bold text-[#1E293B]">
+                Ringkasan Lokasi
               </h2>
             </div>
             {locationFilter && (
               <button
                 type="button"
                 onClick={() => onLocationFilterChange('')}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:text-blue-900 cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0A589C] hover:text-[#08467C] dark:text-[#F2B705] dark:hover:text-[#FEF9E7] cursor-pointer"
               >
                 <X className="w-3 h-3" />
                 <span>Tampilkan semua lokasi</span>
@@ -561,19 +553,19 @@ export function DashboardView({
                   className={`text-left rounded-lg border p-3.5 transition-all cursor-pointer ${
                     loc.isLocationDown
                       ? active
-                        ? 'border-red-400 bg-red-50/70 ring-2 ring-red-500/20'
+                        ? 'border-red-400 bg-red-50/70 ring-2 ring-[#DC2626]/20'
                         : 'border-red-200 bg-red-50/40 hover:border-red-300'
                       : active
-                        ? 'border-blue-400 bg-blue-50/50 ring-2 ring-blue-600/15'
-                        : 'border-slate-200 hover:border-slate-300 bg-slate-50/40'
+                        ? 'border-[#E5980A] bg-[#FEF9E7] ring-2 ring-[#F2B705]/25 dark:border-[#8A6212] dark:bg-[#262011] dark:ring-[#F2B705]/20'
+                        : 'border-[#E2E8F0] hover:border-slate-300 bg-slate-50/40'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <p className="text-xs font-semibold text-slate-900 truncate">
+                    <p className="text-xs font-semibold text-[#1E293B] truncate">
                       {loc.location}
                     </p>
                     {loc.isLocationDown ? (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-red-700 bg-red-100 px-1.5 py-0.5 rounded shrink-0">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#DC2626] bg-red-100 px-1.5 py-0.5 rounded shrink-0">
                         <AlertTriangle className="w-2.5 h-2.5" />
                         Lokasi terputus
                       </span>
@@ -584,16 +576,16 @@ export function DashboardView({
                     )}
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-2.5 text-[11px] tabular-nums">
-                    <span className="text-emerald-700 font-medium">
+                    <span className="text-[#1B6B3A] font-medium">
                       {loc.reachable} terjangkau
                     </span>
                     {loc.slow > 0 && (
-                      <span className="text-amber-700 font-medium">
+                      <span className="text-[#D97706] font-medium">
                         {loc.slow} lambat
                       </span>
                     )}
                     {loc.unreachable > 0 && (
-                      <span className="text-red-700 font-semibold">
+                      <span className="text-[#DC2626] font-semibold">
                         {loc.unreachable} gagal
                       </span>
                     )}
@@ -608,9 +600,9 @@ export function DashboardView({
       {/* Filter & Search Toolbar + Live Table */}
       <div
         ref={tableCardRef}
-        className="bg-white border border-slate-200/90 rounded-xl overflow-hidden scroll-mt-20"
+        className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden scroll-mt-20"
       >
-        <div className="p-4 border-b border-slate-200/90 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="p-4 border-b border-[#E2E8F0] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg w-fit">
             {[
               { id: 'all', label: `Semua (${summary.total})` },
@@ -627,7 +619,7 @@ export function DashboardView({
                   onClick={() => onStatusFilterChange(tab.id)}
                   className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     active
-                      ? 'text-slate-900 font-semibold'
+                      ? 'text-[#0A589C] dark:text-white font-semibold'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -635,7 +627,7 @@ export function DashboardView({
                     <motion.span
                       layoutId="dashboardStatusPill"
                       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0 bg-white rounded-md shadow-xs"
+                      className="absolute inset-0 bg-white dark:bg-[#0A589C] rounded-md shadow-xs"
                       aria-hidden="true"
                     />
                   )}
@@ -646,15 +638,16 @@ export function DashboardView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative">
+            <div className="relative w-full sm:w-auto">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={search}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Cari IP, nama, lokasi... (/)"
-                className="pl-8 pr-7 py-1.5 text-xs border border-slate-300 rounded-lg w-56 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-shadow"
+                placeholder="Cari IP, nama, atau lokasi..."
+                aria-label="Cari perangkat"
+                className="pl-8 pr-7 py-1.5 text-xs border border-slate-300 rounded-lg w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-shadow"
               />
               {search && (
                 <button
@@ -671,6 +664,7 @@ export function DashboardView({
             <select
               value={categoryFilter}
               onChange={(e) => onCategoryFilterChange(e.target.value)}
+              aria-label="Filter kategori perangkat"
               className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-700 cursor-pointer"
             >
               <option value="all">Semua Kategori</option>
@@ -684,6 +678,7 @@ export function DashboardView({
             <select
               value={pageSize}
               onChange={(e) => onPageSizeChange(Number(e.target.value))}
+              aria-label="Jumlah baris per halaman"
               className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white text-slate-700 tabular-nums cursor-pointer"
               title="Baris per halaman"
             >
@@ -705,6 +700,79 @@ export function DashboardView({
           </div>
         </div>
 
+        {/* Active Filter Chips */}
+        {hasActiveFilters && (
+          <div className="px-4 py-2.5 border-b border-slate-200/80 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-slate-500 mr-1">
+                Filter aktif:
+              </span>
+              {statusFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => onStatusFilterChange('all')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
+                  aria-label="Hapus filter status"
+                >
+                  <span>
+                    Status: {DASHBOARD_STATUS_FILTER_LABELS[statusFilter] ?? statusFilter}
+                  </span>
+                  <X className="w-3 h-3 shrink-0" />
+                </button>
+              )}
+              {categoryFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => onCategoryFilterChange('all')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
+                  aria-label="Hapus filter kategori"
+                >
+                  <span>
+                    Kategori:{' '}
+                    {CATEGORY_LABELS[categoryFilter as DeviceCategory] ?? categoryFilter}
+                  </span>
+                  <X className="w-3 h-3 shrink-0" />
+                </button>
+              )}
+              {locationFilter && (
+                <button
+                  type="button"
+                  onClick={() => onLocationFilterChange('')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
+                  aria-label="Hapus filter lokasi"
+                >
+                  <span>Lokasi: {locationFilter}</span>
+                  <X className="w-3 h-3 shrink-0" />
+                </button>
+              )}
+              {search.trim() && (
+                <button
+                  type="button"
+                  onClick={() => onSearchChange('')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
+                  aria-label="Hapus pencarian"
+                >
+                  <span>Cari: &ldquo;{search.trim()}&rdquo;</span>
+                  <X className="w-3 h-3 shrink-0" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] text-slate-500 tabular-nums">
+                {pagination.total} perangkat cocok
+              </span>
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset Semua</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Table Content */}
         {loading && !data ? (
           <div className="p-6 space-y-3">
@@ -720,17 +788,17 @@ export function DashboardView({
                 ? 'Belum ada perangkat IP yang dipantau'
                 : 'Tidak ada perangkat sesuai filter'}
             </h3>
-            <p className="mt-1 text-xs text-slate-500 max-w-md mx-auto">
+            <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
               {summary.total === 0
-                ? 'Tambahkan perangkat Router, Switch, Access Point, atau perangkat jaringan lainnya secara manual untuk mulai pemantauan setiap 60 detik.'
-                : 'Ubah kata kunci pencarian, lokasi, atau pilih filter status lain.'}
+                ? 'Tambahkan perangkat untuk mulai pemantauan otomatis setiap 60 detik.'
+                : 'Ubah kata kunci, lokasi, atau filter status lainnya.'}
             </p>
             {summary.total === 0 && userRole === 'admin' ? (
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
                 <button
                   type="button"
                   onClick={onOpenAddModal}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Tambah Perangkat IP</span>
@@ -758,22 +826,11 @@ export function DashboardView({
             )}
           </div>
         ) : (
-          <div className="overflow-hidden">
-            <table className="w-full table-fixed text-left border-collapse">
-              <colgroup>
-                <col className="w-[15%] 2xl:w-[10%]" />
-                <col className="w-[16%] 2xl:w-[12%]" />
-                <col className="hidden 2xl:table-column 2xl:w-[7%]" />
-                <col className="hidden 2xl:table-column 2xl:w-[7%]" />
-                <col className="w-[20%] 2xl:w-[15%]" />
-                <col className="w-[10%] 2xl:w-[7%]" />
-                <col className="w-[19%] 2xl:w-[15%]" />
-                <col className="hidden 2xl:table-column 2xl:w-[8%]" />
-                <col className="w-[20%] 2xl:w-[19%]" />
-              </colgroup>
+          <div className="overflow-x-auto smooth-scroll">
+            <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
-                  <th className="py-3 px-4">
+                  <th className="py-3 px-4 whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => toggleSort('name')}
@@ -783,7 +840,7 @@ export function DashboardView({
                       {renderSortIcon('name')}
                     </button>
                   </th>
-                  <th className="py-3 px-4">
+                  <th className="py-3 px-4 whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => toggleSort('ip')}
@@ -793,9 +850,9 @@ export function DashboardView({
                       {renderSortIcon('ip')}
                     </button>
                   </th>
-                  <th className="hidden 2xl:table-cell py-3 px-4">Lokasi</th>
-                  <th className="hidden 2xl:table-cell py-3 px-4">Kategori</th>
-                  <th className="py-3 px-4">
+                  <th className="py-3 px-4 whitespace-nowrap">Lokasi</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Kategori</th>
+                  <th className="py-3 px-4 whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => toggleSort('status')}
@@ -805,7 +862,7 @@ export function DashboardView({
                       {renderSortIcon('status')}
                     </button>
                   </th>
-                  <th className="py-3 px-4">
+                  <th className="py-3 px-4 whitespace-nowrap">
                     <button
                       type="button"
                       onClick={() => toggleSort('latency')}
@@ -815,9 +872,9 @@ export function DashboardView({
                       {renderSortIcon('latency')}
                     </button>
                   </th>
-                  <th className="py-3 px-4">Terakhir Dicek</th>
-                  <th className="hidden 2xl:table-cell py-3 px-4">Uptime</th>
-                  <th className="py-3 px-4 text-right">Aksi</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Terakhir Dicek</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Uptime</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200/80 text-xs">
@@ -834,12 +891,12 @@ export function DashboardView({
                     <tr
                       key={device.id}
                       onClick={() => onInspectDevice(device)}
-                      className={`group hover:bg-blue-50/35 transition-colors duration-150 cursor-pointer ${
+                      className={`group hover:bg-[#EFF6FF]/75 dark:hover:bg-[#182840] transition-colors duration-150 cursor-pointer ${
                         isUnreachable ? 'bg-red-50/30' : ''
                       }`}
                     >
-                      <td className="py-3 px-4 overflow-hidden">
-                        <p className="font-semibold text-slate-900 group-hover:text-blue-700 transition-colors">
+                      <td className="py-3 px-4 min-w-[170px]">
+                        <p className="font-semibold text-[#1E293B] group-hover:text-[#0A589C] dark:group-hover:text-[#60A5FA] transition-colors">
                           {device.name}
                         </p>
                         <p className="text-[11px] text-slate-500 mt-0.5">
@@ -855,7 +912,7 @@ export function DashboardView({
                         </p>
                       </td>
                       <td
-                        className="py-3 px-4 font-mono text-slate-800 tabular-nums whitespace-nowrap overflow-hidden"
+                        className="py-3 px-4 font-mono text-slate-800 tabular-nums whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1.5">
@@ -863,25 +920,25 @@ export function DashboardView({
                           <button
                             type="button"
                             onClick={() => handleCopyIp(device)}
-                            className="p-1 rounded text-slate-400 hover:text-blue-700 hover:bg-blue-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
+                            className="p-1 rounded text-slate-400 hover:text-[#1B6B3A] hover:bg-[#EDF7F1] dark:hover:text-[#4ADE80] dark:hover:bg-[#112B20] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
                             title="Salin alamat IP"
                             aria-label={`Salin alamat ${displayAddress}`}
                           >
                             {copiedId === device.id ? (
-                              <Check className="w-3 h-3 text-emerald-600" />
+                              <Check className="w-3 h-3 text-[#16A34A]" />
                             ) : (
                               <Copy className="w-3 h-3" />
                             )}
                           </button>
                         </div>
                       </td>
-                      <td className="hidden 2xl:table-cell py-3 px-4 text-slate-700 whitespace-nowrap">
+                      <td className="py-3 px-4 text-slate-700 min-w-[140px]">
                         {device.location || '-'}
                       </td>
-                      <td className="hidden 2xl:table-cell py-3 px-4 text-slate-700 whitespace-nowrap">
+                      <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
                         {getDeviceCategoryDisplay(device)}
                       </td>
-                      <td className="py-3 px-4 overflow-hidden">
+                      <td className="py-3 px-4 min-w-[170px]">
                         <div className="flex flex-col items-start gap-1">
                           <DeviceStatusIndicator
                             status={device.lastStatus}
@@ -898,7 +955,10 @@ export function DashboardView({
                             </span>
                           )}
                           {isUps && device.snmpStatus !== 'ok' && device.snmpError && (
-                            <span className="text-[10px] text-amber-700 truncate max-w-full">
+                            <span
+                              title={device.snmpError}
+                              className="text-[10px] text-amber-700 truncate max-w-44"
+                            >
                               {device.snmpError}
                             </span>
                           )}
@@ -925,7 +985,7 @@ export function DashboardView({
                           )}
                         </div>
                       </td>
-                      <td className="py-3 px-4 font-mono text-slate-700 tabular-nums whitespace-nowrap overflow-hidden">
+                      <td className="py-3 px-4 font-mono text-slate-700 tabular-nums whitespace-nowrap">
                         {isUps
                           ? device.upsTelemetryMissing?.includes('upsBatteryVoltage')
                             ? '-'
@@ -934,10 +994,10 @@ export function DashboardView({
                             ? `${device.lastLatencyMs} ms`
                             : '-'}
                       </td>
-                      <td className="py-3 px-4 text-[11px] text-slate-500 tabular-nums whitespace-nowrap overflow-hidden">
+                      <td className="py-3 px-4 text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
                         {formatDateTime(device.lastCheckedAt)}
                       </td>
-                      <td className="hidden 2xl:table-cell py-3 px-4 text-[11px] text-slate-700 whitespace-nowrap">
+                      <td className="py-3 px-4 text-[11px] text-slate-700 font-mono tabular-nums whitespace-nowrap">
                         {isRouter || isUps
                           ? isUps && device.upsTelemetryMissing?.includes('sysUpTime')
                             ? '-'
@@ -945,7 +1005,7 @@ export function DashboardView({
                           : '-'}
                       </td>
                       <td
-                        className="py-3 px-4 text-right whitespace-nowrap overflow-hidden"
+                        className="py-3 px-4 text-right whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center gap-1.5">
@@ -975,7 +1035,7 @@ export function DashboardView({
                           <button
                             type="button"
                             onClick={() => onCreateTicketFromDevice(device)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 active:scale-[0.97] transition-all cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#0A589C] bg-[#FEF9E7] border border-[#E5980A]/65 rounded-md hover:bg-[#FDF1C4] dark:text-[#F2B705] dark:bg-[#262011] dark:border-[#8A6212] dark:hover:bg-[#332A15] active:scale-[0.97] transition-all cursor-pointer"
                             title="Buat tiket gangguan"
                           >
                             <TicketPlus className="w-3 h-3" />

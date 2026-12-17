@@ -1,15 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  Check,
   CheckCircle2,
-  Copy,
   KeyRound,
   Lock,
   Plus,
   Send,
   Shield,
-  Terminal,
   Trash2,
   UserPlus,
   Users,
@@ -29,20 +26,6 @@ interface SettingsViewProps {
   currentUser: AppUser;
   onNotify?: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
-
-const ENV_SNIPPET = `# 1. Atur environment server (.env)
-TELEGRAM_BOT_TOKEN="<token-dari-BotFather>"
-TELEGRAM_CHAT_ID="<chat-id-atau-group-id>"
-MONITOR_REF_IPS="192.168.1.1,1.1.1.1"
-SESSION_SECRET="<acak-minimal-32-karakter>"
-ENCRYPTION_KEY="<kunci-enkripsi-aes-32-karakter>"
-SQL_HOST="<host-atau-socket-postgresql>"
-SQL_USER="<user-postgresql>"
-SQL_PASSWORD="<password-postgresql>"
-SQL_DB_NAME="<nama-database>"
-
-# 2. Jalankan build & server (port 3000)
-npm run build && npm start`;
 
 export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
   const [settings, setSettings] = useState<TelegramSettings | null>(null);
@@ -64,7 +47,6 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
   const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copiedEnv, setCopiedEnv] = useState(false);
 
   // Create new User (Admin only)
   const [createUserOpen, setCreateUserOpen] = useState(false);
@@ -341,30 +323,20 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
     }
   };
 
-  const handleCopyEnv = async () => {
-    try {
-      await navigator.clipboard.writeText(ENV_SNIPPET);
-      setCopiedEnv(true);
-      onNotify?.('Konfigurasi .env disalin ke clipboard.', 'info');
-      setTimeout(() => setCopiedEnv(false), 1800);
-    } catch {
-      onNotify?.('Gagal menyalin konfigurasi.', 'error');
-    }
-  };
-
   if (loading && !settings) {
-    return <div className="text-xs text-slate-500 p-4">Memuat pengaturan...</div>;
+    return (
+      <div className="text-xs text-slate-600 dark:text-slate-400 p-4">
+        Memuat pengaturan...
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6 max-w-5xl">
       <div>
-        <h2 className="text-xl font-display font-extrabold text-slate-900 tracking-tight">
-          Pengaturan Alert Telegram & Akun Pengguna
+        <h2 className="text-xl font-display font-bold text-[#1E293B] dark:text-slate-50 tracking-tight">
+          Pengaturan Sistem
         </h2>
-        <p className="text-xs text-slate-500 mt-1">
-          Hubungkan notifikasi gangguan ke Telegram, atur IP referensi monitor, dan kelola akun Admin maupun Teknisi.
-        </p>
       </div>
 
       {feedback && (
@@ -380,16 +352,16 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
 
       {/* Admin User Management Card */}
       {isAdmin && (
-        <div className="bg-white border border-slate-200/90 shadow-xs rounded-xl p-6 space-y-4">
+        <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-blue-700" />
+              <Users className="w-4 h-4 text-[#1B6B3A] dark:text-[#4ADE80]" />
               <div>
-                <h3 className="text-sm font-display font-bold text-slate-900">
-                  Manajemen Akun Admin & User (Teknisi)
+                <h3 className="text-sm font-display font-bold text-[#1E293B]">
+                  Akun Pengguna
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Admin dapat membuat akun baru untuk staf atau teknisi, mengatur peran, mereset password, serta menonaktifkan akun.
+                  Kelola akun Admin dan Teknisi.
                 </p>
               </div>
             </div>
@@ -397,7 +369,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
             <button
               type="button"
               onClick={() => setCreateUserOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap"
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>Buat Akun User</span>
@@ -492,14 +464,14 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
       )}
 
       {/* Telegram Alert & Reference IP Card */}
-      <div className="bg-white border border-slate-200/90 shadow-xs rounded-xl p-6 space-y-5">
+      <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
           <div>
             <h3 className="text-sm font-display font-bold text-slate-900">
-              Integrasi Bot Telegram & IP Referensi Monitor
+              Telegram Bot & IP Referensi
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Token Bot dibaca aman dari <code className="font-mono">TELEGRAM_BOT_TOKEN</code>. Chat ID tersimpan terenkripsi dan tidak ditampilkan kembali.
+              Chat ID tersimpan terenkripsi di server.
             </p>
           </div>
           <span
@@ -529,7 +501,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                   Chat ID / Group ID Telegram Tujuan
                 </label>
                 {settings?.chatIdSource === 'env' ? (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] px-1.5 py-0.5 rounded">
                     <Lock className="w-2.5 h-2.5" />
                     Diatur via .env ({settings.chatIdMask})
                   </span>
@@ -548,7 +520,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                 onChange={(e) => setChatId(e.target.value)}
                 placeholder={
                   settings?.hasChatId
-                    ? '**** (tersimpan — kosongkan jika tidak diubah)'
+                    ? '**** (tersimpan, kosongkan jika tidak diubah)'
                     : 'Masukkan Chat ID (contoh: -1001234567890)'
                 }
                 className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg disabled:bg-slate-50"
@@ -576,7 +548,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                   disabled={!isAdmin}
                   checked={enabled}
                   onChange={(e) => setEnabled(e.target.checked)}
-                  className="w-4 h-4 rounded border-slate-300 text-blue-700"
+                  className="w-4 h-4 rounded border-slate-300 accent-[#1B6B3A] dark:accent-[#4ADE80]"
                 />
                 <span>Aktifkan pengiriman notifikasi ke Telegram</span>
               </label>
@@ -590,7 +562,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                 disabled={!isAdmin}
                 checked={alertOnDown}
                 onChange={(e) => setAlertOnDown(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-blue-700"
+                className="w-4 h-4 rounded border-slate-300 accent-[#1B6B3A] dark:accent-[#4ADE80]"
               />
               <span>Alert saat Tidak Terjangkau / Lokasi Terputus</span>
             </label>
@@ -600,7 +572,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                 disabled={!isAdmin}
                 checked={alertOnRecovery}
                 onChange={(e) => setAlertOnRecovery(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-blue-700"
+                className="w-4 h-4 rounded border-slate-300 accent-[#1B6B3A] dark:accent-[#4ADE80]"
               />
               <span>Alert saat Terjangkau Kembali (+ lama terputus)</span>
             </label>
@@ -610,7 +582,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                 disabled={!isAdmin}
                 checked={alertOnRestart}
                 onChange={(e) => setAlertOnRestart(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-blue-700"
+                className="w-4 h-4 rounded border-slate-300 accent-[#1B6B3A] dark:accent-[#4ADE80]"
               />
               <span>Alert saat Router Restart (uptime turun)</span>
             </label>
@@ -620,10 +592,10 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
             <div>
               <h4 className="text-xs font-semibold text-slate-900">
-                IP Referensi (Deteksi Monitor Terputus)
+                IP Referensi Monitor
               </h4>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Isi 1–2 alamat IPv4 referensi (misalnya gateway lokal / DNS internal). Jika seluruh IP referensi ini gagal dijangkau, status perangkat tidak diubah dan notifikasi Telegram ditahan agar tidak terjadi false alert.
+                Jika seluruh IP referensi ini gagal dijangkau, status perangkat tidak diubah dan notifikasi ditahan.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -661,7 +633,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
               <button
                 type="submit"
                 disabled={saving}
-                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer"
               >
                 {saving ? 'Menyimpan...' : 'Simpan Pengaturan Telegram'}
               </button>
@@ -669,9 +641,9 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                 type="button"
                 onClick={handleTestTelegram}
                 disabled={testing}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-[#EDF7F1] hover:border-[#A7DFC0] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
               >
-                <Send className="w-3.5 h-3.5" />
+                <Send className="w-3.5 h-3.5 text-[#1B6B3A] dark:text-[#4ADE80]" />
                 <span>{testing ? 'Mengirim...' : 'Kirim Tes Alert Telegram'}</span>
               </button>
             </div>
@@ -722,10 +694,10 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
       </div>
 
       {/* Change Own Password Card */}
-      <div className="bg-white border border-slate-200/90 shadow-xs rounded-xl p-6 space-y-4">
+      <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-xl p-6 space-y-4">
         <div className="flex items-center gap-2">
-          <KeyRound className="w-4 h-4 text-slate-700" />
-          <h3 className="text-sm font-display font-bold text-slate-900">
+          <KeyRound className="w-4 h-4 text-[#0A589C] dark:text-[#60A5FA]" />
+          <h3 className="text-sm font-display font-bold text-[#1E293B]">
             Ubah Password Akun Saya ({currentUser.username})
           </h3>
         </div>
@@ -761,46 +733,11 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
           <button
             type="submit"
             disabled={changingOwnPwd}
-            className="px-4 py-2 text-xs font-semibold text-white bg-slate-800 hover:bg-slate-900 active:scale-[0.98] rounded-lg transition-all cursor-pointer w-fit"
+            className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-lg transition-all cursor-pointer w-fit"
           >
             {changingOwnPwd ? 'Menyimpan...' : 'Perbarui Password'}
           </button>
         </form>
-      </div>
-
-      {/* SysAdmin / DevOps Handover Guide */}
-      <div className="bg-white border border-slate-200/90 shadow-xs rounded-xl p-6 space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Terminal className="w-4 h-4 text-slate-700" />
-            <h3 className="text-sm font-display font-bold text-slate-900">
-              Catatan Pemasangan untuk Tim SysAdmin / DevOps Kantor
-            </h3>
-          </div>
-          <button
-            type="button"
-            onClick={handleCopyEnv}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md hover:bg-slate-100 active:scale-[0.97] transition-all cursor-pointer"
-          >
-            {copiedEnv ? (
-              <>
-                <Check className="w-3 h-3 text-emerald-600" />
-                <span className="text-emerald-700">Tersalin</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3 h-3 text-slate-500" />
-                <span>Salin</span>
-              </>
-            )}
-          </button>
-        </div>
-        <p className="text-xs text-slate-600 leading-relaxed">
-          Untuk memantau IP internal kantor secara langsung via ICMP Ping, TCP (80/443), dan SNMP sysUpTime khusus Router (UDP 161), jalankan aplikasi ini di server internal pada jaringan LAN/VPN kantor dengan konfigurasi berikut:
-        </p>
-        <pre className="p-3.5 rounded-lg bg-slate-900 text-slate-100 text-xs font-mono overflow-x-auto smooth-scroll leading-relaxed">
-          {ENV_SNIPPET}
-        </pre>
       </div>
 
       {/* Create User Modal */}
@@ -900,7 +837,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                   <button
                     type="submit"
                     disabled={creatingUser}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{creatingUser ? 'Membuat...' : 'Simpan Akun'}</span>
@@ -969,7 +906,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
                   <button
                     type="submit"
                     disabled={resetting}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
                   >
                     {resetting ? 'Menyimpan...' : 'Simpan Password Baru'}
                   </button>

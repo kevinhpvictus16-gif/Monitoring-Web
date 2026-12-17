@@ -422,6 +422,11 @@ async function startServer() {
     }
   });
 
+  // Restore current logged-in session on browser refresh
+  app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
+    res.json({ user: req.appUser });
+  });
+
   // One-time atomic bootstrap to create the first Admin account
   app.post('/api/auth/bootstrap', async (req, res) => {
     try {
@@ -750,7 +755,17 @@ async function startServer() {
         );
       }
       if (locationFilter) {
-        conditions.push(ilike(devices.location, locationFilter));
+        if (locationFilter.toLowerCase() === 'tanpa lokasi') {
+          conditions.push(
+            or(
+              eq(devices.location, ''),
+              isNull(devices.location),
+              ilike(devices.location, 'Tanpa Lokasi'),
+            ),
+          );
+        } else {
+          conditions.push(ilike(devices.location, locationFilter));
+        }
       }
       if (category === 'switch') {
         conditions.push(or(eq(devices.category, 'switch'), eq(devices.category, 'distri')));

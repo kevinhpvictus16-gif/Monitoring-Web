@@ -38,11 +38,11 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
               }`}
             >
               {isErr ? (
-                <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
               ) : (
                 <CheckCircle2
                   className={`w-4 h-4 shrink-0 mt-0.5 ${
-                    isSuccess ? 'text-emerald-600' : 'text-blue-600'
+                    isSuccess ? 'text-[#16A34A]' : 'text-[#0A589C] dark:text-[#60A5FA]'
                   }`}
                 />
               )}

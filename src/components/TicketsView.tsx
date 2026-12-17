@@ -152,10 +152,10 @@ export function CreateTicketModal({
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
               <div>
                 <h3 className="text-base font-display font-bold text-slate-900">
-                  Buat Tiket Gangguan Baru
+                  Buat Tiket Baru
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Nomor tiket otomatis dibuat oleh sistem (TKT-YYYY-XXXX).
+                  Isi detail gangguan dan perangkat terkait.
                 </p>
               </div>
               <button
@@ -261,7 +261,7 @@ export function CreateTicketModal({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Cause (Penyebab Awal / Dugaan)
+                  Penyebab Awal
                 </label>
                 <textarea
                   rows={2}
@@ -274,7 +274,7 @@ export function CreateTicketModal({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Action Awal (Opsional)
+                  Tindakan Awal (Opsional)
                 </label>
                 <textarea
                   rows={2}
@@ -296,7 +296,7 @@ export function CreateTicketModal({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer"
                 >
                   {submitting ? 'Membuat Tiket...' : 'Simpan Tiket'}
                 </button>
@@ -548,18 +548,15 @@ export function TicketsView({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-display font-extrabold text-slate-900 tracking-tight">
-            Sistem Tiketing Gangguan Jaringan
+          <h2 className="text-xl font-display font-bold text-[#1E293B] dark:text-slate-50 tracking-tight">
+            Daftar Tiket
           </h2>
-          <p className="text-xs text-slate-500 mt-1">
-            Catat nomor tiket, penyebab (Cause), riwayat tindakan (Tabel Action), dan unggah foto dokumentasi.
-          </p>
         </div>
 
         <button
           type="button"
           onClick={onOpenCreateModal}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 shadow-xs active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap w-fit shrink-0"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] shadow-xs active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap w-fit shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>Buat Tiket Baru</span>
@@ -567,7 +564,7 @@ export function TicketsView({
       </div>
 
       {/* Main Ticket Table Card */}
-      <div className="bg-white border border-slate-200/90 shadow-xs rounded-xl overflow-hidden">
+      <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
             {[
@@ -583,14 +580,14 @@ export function TicketsView({
                   type="button"
                   onClick={() => setStatusFilter(tab.id)}
                   className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    active ? 'text-slate-900' : 'text-slate-600 hover:text-slate-900'
+                    active ? 'text-[#0A589C] dark:text-white font-semibold' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   {active && (
                     <motion.span
                       layoutId="ticketStatusPill"
                       transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0 bg-white rounded-md shadow-xs"
+                      className="absolute inset-0 bg-white dark:bg-[#0A589C] rounded-md shadow-xs"
                       aria-hidden="true"
                     />
                   )}
@@ -607,7 +604,7 @@ export function TicketsView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nomor tiket, IP, cause..."
-              className="pl-8 pr-7 py-1.5 text-xs border border-slate-300 rounded-lg w-60 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+              className="pl-8 pr-7 py-1.5 text-xs border border-slate-300 rounded-lg w-60 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
             />
             {search && (
               <button
@@ -635,7 +632,7 @@ export function TicketsView({
               Belum ada tiket gangguan
             </h3>
             <p className="mt-1 text-xs text-slate-500">
-              Klik "Buat Tiket Baru" atau pilih tombol "Tiket" pada perangkat di dashboard monitoring.
+              Klik "Buat Tiket Baru" untuk mencatat gangguan perangkat.
             </p>
           </div>
         ) : (
@@ -645,8 +642,8 @@ export function TicketsView({
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
                   <th className="py-3 px-4">Nomor Tiket</th>
                   <th className="py-3 px-4">Perangkat & IP</th>
-                  <th className="py-3 px-4">Cause (Penyebab)</th>
-                  <th className="py-3 px-4">Action Terbaru</th>
+                  <th className="py-3 px-4">Penyebab</th>
+                  <th className="py-3 px-4">Tindakan Terbaru</th>
                   <th className="py-3 px-4">Dokumentasi</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 text-right">Kelola</th>
@@ -657,10 +654,10 @@ export function TicketsView({
                   <tr
                     key={ticket.id}
                     onClick={() => openTicketDetail(ticket.id)}
-                    className="hover:bg-blue-50/35 transition-colors cursor-pointer"
+                    className="hover:bg-[#EFF6FF]/75 dark:hover:bg-[#182840] transition-colors cursor-pointer"
                   >
                     <td className="py-3 px-4 whitespace-nowrap">
-                      <p className="font-mono font-semibold text-blue-700 tabular-nums">
+                      <p className="font-mono font-semibold text-[#0A589C] dark:text-[#60A5FA] tabular-nums">
                         {ticket.ticketNumber}
                       </p>
                       <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
@@ -685,7 +682,7 @@ export function TicketsView({
                         {ticket.actionSummary || '-'}
                       </p>
                       <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
-                        {ticket.actionsCount ?? 0} langkah di Tabel Action
+                        {ticket.actionsCount ?? 0} tindakan
                       </p>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
@@ -704,7 +701,7 @@ export function TicketsView({
                           e.stopPropagation();
                           openTicketDetail(ticket.id);
                         }}
-                        className="px-3 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-md hover:bg-blue-100 active:scale-[0.97] transition-all cursor-pointer"
+                        className="px-3 py-1.5 text-[11px] font-semibold text-[#0A589C] bg-[#FEF9E7] border border-[#E5980A]/65 rounded-md hover:bg-[#FDF1C4] dark:text-[#F2B705] dark:bg-[#262011] dark:border-[#8A6212] dark:hover:bg-[#332A15] active:scale-[0.97] transition-all cursor-pointer"
                       >
                         Buka & + Foto
                       </button>
@@ -740,7 +737,7 @@ export function TicketsView({
               <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 text-xs text-slate-500">
-                    <span className="font-mono font-bold text-blue-700">
+                    <span className="font-mono font-bold text-[#0A589C] dark:text-[#60A5FA]">
                       {activeTicket.ticketNumber}
                     </span>
                     <span aria-hidden="true">·</span>
@@ -773,34 +770,34 @@ export function TicketsView({
                   <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-semibold text-slate-900">
-                        Cause (Penyebab Gangguan)
+                        Penyebab Gangguan
                       </label>
                       <button
                         type="button"
                         onClick={handleSaveCause}
                         disabled={savingCause}
-                        className="px-3 py-1 text-[11px] font-semibold text-white bg-slate-800 hover:bg-slate-900 active:scale-[0.98] rounded-md transition-all cursor-pointer"
+                        className="px-3 py-1 text-[11px] font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-md transition-all cursor-pointer"
                       >
-                        {savingCause ? 'Menyimpan...' : 'Simpan Cause'}
+                        {savingCause ? 'Menyimpan...' : 'Simpan'}
                       </button>
                     </div>
                     <textarea
                       rows={2}
                       value={causeDraft}
                       onChange={(e) => setCauseDraft(e.target.value)}
-                      placeholder="Jelaskan akar penyebab gangguan (contoh: modul SFP port 4 rusak / PLN padam sehingga UPS kehabisan daya)"
-                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                      placeholder="Jelaskan akar penyebab gangguan (contoh: modul SFP port 4 rusak / PLN padam)"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
                     />
                   </div>
 
-                  {/* Tabel Action */}
+                  {/* Riwayat Tindakan */}
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
                       <h4 className="text-sm font-display font-bold text-slate-900">
-                        Tabel Action (Riwayat Penanganan)
+                        Riwayat Tindakan
                       </h4>
                       <span className="text-xs text-slate-500 tabular-nums">
-                        {actions.length} tindakan tercatat
+                        {actions.length} tindakan
                       </span>
                     </div>
 
@@ -809,7 +806,7 @@ export function TicketsView({
                         <thead>
                           <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
                             <th className="py-2.5 px-3 w-10">No</th>
-                            <th className="py-2.5 px-3">Action / Tindakan</th>
+                            <th className="py-2.5 px-3">Tindakan</th>
                             <th className="py-2.5 px-3">Teknisi</th>
                             <th className="py-2.5 px-3">Status</th>
                             <th className="py-2.5 px-3">Waktu</th>
@@ -822,7 +819,7 @@ export function TicketsView({
                                 colSpan={5}
                                 className="py-6 text-center text-slate-400"
                               >
-                                Belum ada langkah pada Tabel Action. Tambahkan tindakan pertama di bawah.
+                                Belum ada tindakan. Tambahkan tindakan pertama di bawah.
                               </td>
                             </tr>
                           ) : (
@@ -856,7 +853,7 @@ export function TicketsView({
                       className="p-4 rounded-xl border border-slate-200 bg-white space-y-3"
                     >
                       <p className="text-xs font-semibold text-slate-800">
-                        + Tambah Baris ke Tabel Action
+                        Tambah Tindakan
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                         <div className="sm:col-span-3">
@@ -865,7 +862,7 @@ export function TicketsView({
                             required
                             value={actionNote}
                             onChange={(e) => setActionNote(e.target.value)}
-                            placeholder="Tulis tindakan teknisi (misal: Ganti patch cord FO dan uji ping kembali normal)"
+                            placeholder="Tulis tindakan teknisi (misal: Ganti patch cord FO dan uji ping)"
                             className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                           />
                         </div>
@@ -883,9 +880,9 @@ export function TicketsView({
                         <button
                           type="submit"
                           disabled={addingAction || !actionNote.trim()}
-                          className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] disabled:opacity-50 rounded-lg transition-all cursor-pointer"
+                          className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] disabled:opacity-50 rounded-lg transition-all cursor-pointer"
                         >
-                          {addingAction ? 'Menyimpan...' : 'Simpan Action'}
+                          {addingAction ? 'Menyimpan...' : 'Simpan Tindakan'}
                         </button>
                       </div>
                     </form>
@@ -896,10 +893,10 @@ export function TicketsView({
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h4 className="text-sm font-display font-bold text-slate-900">
-                          Dokumentasi & Foto Lapangan
+                          Dokumentasi Lapangan
                         </h4>
                         <p className="text-xs text-slate-500">
-                          Tarik & lepas file ke kotak di bawah atau klik tombol untuk unggah (JPG, PNG, WEBP, PDF · maks. 5 MB).
+                          JPG, PNG, WEBP, atau PDF (maks. 5 MB)
                         </p>
                       </div>
                     </div>
@@ -916,7 +913,7 @@ export function TicketsView({
                       onDrop={handleDrop}
                       className={`flex flex-wrap items-center gap-2.5 p-3.5 rounded-xl border border-dashed transition-colors ${
                         dragActive
-                          ? 'border-blue-500 bg-blue-50/70'
+                          ? 'border-[#1B6B3A] bg-[#EDF7F1] dark:border-[#276E4A] dark:bg-[#112B20]'
                           : 'border-slate-300 bg-slate-50/70'
                       }`}
                     >
@@ -938,7 +935,7 @@ export function TicketsView({
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={uploading}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer whitespace-nowrap"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>
@@ -981,7 +978,7 @@ export function TicketsView({
                                 <a
                                   href={att.fileUrl}
                                   download={att.originalName}
-                                  className="h-24 bg-slate-50 flex items-center justify-center gap-2 text-xs font-medium text-blue-700 hover:bg-slate-100 transition-colors"
+                                  className="h-24 bg-slate-50 flex items-center justify-center gap-2 text-xs font-medium text-[#0A589C] dark:text-[#60A5FA] hover:bg-slate-100 transition-colors"
                                 >
                                   <FileText className="w-5 h-5" />
                                   <span>Unduh Dokumen PDF</span>

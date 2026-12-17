@@ -54,30 +54,32 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F6F8FB] bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:24px_24px] flex flex-col justify-center items-center px-6 py-12">
+    <div className="min-h-screen bg-[#F4F6F9] bg-[radial-gradient(#CBD5E1_1px,transparent_1px)] dark:bg-[#0B1320] dark:bg-[radial-gradient(#23354F_1px,transparent_1px)] [background-size:24px_24px] flex flex-col justify-center items-center px-6 py-12">
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        className="w-full max-w-md bg-white border border-slate-200/90 rounded-2xl shadow-sm p-8"
+        className="w-full max-w-md bg-white border border-[#E2E8F0] rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/50 overflow-hidden"
       >
-        <div className="flex items-center gap-2.5 mb-7">
-          <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
-            <Activity className="w-4 h-4" />
+        <div className="h-[3px] w-full bg-[#E5980A]" aria-hidden="true" />
+        <div className="p-8">
+          <div className="flex items-center gap-2.5 mb-7">
+            <div className="w-8 h-8 rounded-lg bg-[#1B6B3A] text-white ring-2 ring-[#F2B705]/85 dark:bg-[#1B6B3A] dark:text-[#F2B705] dark:ring-[#E5980A]/70 flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4" />
+            </div>
+            <span className="font-display font-bold text-base tracking-tight text-[#1E293B]">
+              NetGov Monitor
+            </span>
           </div>
-          <span className="font-display font-extrabold text-base tracking-tight text-slate-900">
-            NetGov Monitor
-          </span>
-        </div>
 
         <div>
-          <h1 className="text-2xl font-display font-extrabold text-slate-900 tracking-tight">
-            {needsBootstrap ? 'Buat Akun Admin Pertama' : 'Masuk ke Konsol'}
+          <h1 className="text-2xl font-display font-bold text-[#1E293B] tracking-tight">
+            {needsBootstrap ? 'Buat Akun Admin' : 'Masuk'}
           </h1>
-          <p className="mt-1.5 text-xs sm:text-sm text-slate-600 leading-relaxed">
+          <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
             {needsBootstrap
-              ? 'Buat akun Admin utama untuk mulai mengelola sistem pemantauan jaringan.'
-              : 'Masukkan username dan password Anda untuk mengakses dashboard.'}
+              ? 'Buat akun Admin utama untuk mengelola sistem pemantauan.'
+              : 'Masukkan username dan password Anda.'}
           </p>
         </div>
 
@@ -99,7 +101,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Contoh: Koordinator Jaringan"
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
               />
             </div>
           )}
@@ -117,7 +119,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder={needsBootstrap ? 'admin' : 'Masukkan username'}
-                className="w-full pl-10 pr-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                className="w-full pl-10 pr-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
               />
             </div>
           </div>
@@ -136,7 +138,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Minimal 6 karakter"
-                className="w-full pl-10 pr-10 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                className="w-full pl-10 pr-10 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
               />
               <button
                 type="button"
@@ -166,7 +168,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Ulangi password"
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 transition-colors"
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
               />
             </div>
           )}
@@ -174,7 +176,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 px-4 rounded-lg bg-blue-700 hover:bg-blue-800 active:scale-[0.99] disabled:opacity-60 text-white text-sm font-semibold transition-all cursor-pointer whitespace-nowrap mt-2"
+            className="w-full py-2.5 px-4 rounded-lg bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.99] disabled:opacity-60 text-white text-sm font-semibold transition-all cursor-pointer whitespace-nowrap mt-2"
           >
             {loading
               ? 'Memproses...'
@@ -183,6 +185,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
                 : 'Masuk'}
           </button>
         </form>
+        </div>
       </motion.div>
     </div>
   );

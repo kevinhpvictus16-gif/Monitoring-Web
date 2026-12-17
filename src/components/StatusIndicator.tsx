@@ -30,24 +30,24 @@ export function DeviceStatusIndicator({
     upsSnmpStatus !== 'ok'
   ) {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-normal">
-        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B6B3A] whitespace-normal">
+        <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
         <span>Terjangkau, SNMP tidak menjawab</span>
       </span>
     );
   }
   if (status === 'up_verified') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap">
-        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B6B3A] whitespace-nowrap">
+        <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
         <span>{STATUS_LABELS.up_verified}</span>
       </span>
     );
   }
   if (status === 'up_unverified') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap">
-        <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B6B3A] whitespace-nowrap">
+        <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
         <span>Terjangkau</span>
       </span>
     );
@@ -66,24 +66,24 @@ export function DeviceStatusIndicator({
   }
   if (status === 'slow') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 whitespace-nowrap">
-        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D97706] whitespace-nowrap">
+        <AlertTriangle className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
         <span>{STATUS_LABELS.slow}</span>
       </span>
     );
   }
   if (status === 'location_down') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 whitespace-nowrap">
-        <WifiOff className="w-3.5 h-3.5 text-red-600 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#DC2626] whitespace-nowrap">
+        <WifiOff className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
         <span>{STATUS_LABELS.location_down}</span>
       </span>
     );
   }
   if (status === 'unreachable') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700 whitespace-nowrap">
-        <XCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#DC2626] whitespace-nowrap">
+        <XCircle className="w-3.5 h-3.5 text-[#DC2626] shrink-0" />
         <span>{STATUS_LABELS.unreachable}</span>
       </span>
     );
@@ -101,7 +101,7 @@ export function RouterSnmpBadge({ status }: { status: SnmpStatus }) {
   const label = SNMP_STATUS_LABELS[status] ?? status;
   const toneClass =
     status === 'ok'
-      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+      ? 'text-[#1B6B3A] bg-emerald-50 border-emerald-200'
       : status === 'unknown'
         ? 'text-slate-600 bg-slate-50 border-slate-200'
         : 'text-amber-800 bg-amber-50 border-amber-200';
@@ -117,23 +117,23 @@ export function RouterSnmpBadge({ status }: { status: SnmpStatus }) {
 export function TicketStatusIndicator({ status }: { status: TicketStatus }) {
   if (status === 'resolved') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 whitespace-nowrap">
-        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1B6B3A] whitespace-nowrap">
+        <CheckCircle2 className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
         <span>{TICKET_STATUS_LABELS.resolved}</span>
       </span>
     );
   }
   if (status === 'in_progress') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 whitespace-nowrap">
-        <Wrench className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#0A589C] dark:text-[#60A5FA] whitespace-nowrap">
+        <Wrench className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA] shrink-0" />
         <span>{TICKET_STATUS_LABELS.in_progress}</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 whitespace-nowrap">
-      <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D97706] whitespace-nowrap">
+      <Clock className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
       <span>{TICKET_STATUS_LABELS.open}</span>
     </span>
   );

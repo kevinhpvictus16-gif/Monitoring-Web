@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { getTableColumns, getTableName, type SQL } from 'drizzle-orm';
 import { PgDialect, type PgColumn, type PgTable } from 'drizzle-orm/pg-core';
 
@@ -12,13 +14,64 @@ interface TableStore {
 
 declare global {
   var _mockDbStore: Map<string, TableStore> | undefined;
+  var _mockDbLoadedFromDisk: boolean | undefined;
+}
+
+const DATA_DIR = path.resolve(process.cwd(), '.data');
+const MOCK_DB_FILE = path.join(DATA_DIR, 'mock-db.json');
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
+function reviveValue(_key: string, val: unknown): unknown {
+  if (typeof val === 'string' && ISO_DATE_RE.test(val)) {
+    const parsed = new Date(val);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return val;
 }
 
 function getStore(): Map<string, TableStore> {
   if (!global._mockDbStore) {
     global._mockDbStore = new Map();
   }
+  if (!global._mockDbLoadedFromDisk) {
+    global._mockDbLoadedFromDisk = true;
+    try {
+      if (fs.existsSync(MOCK_DB_FILE)) {
+        const raw = fs.readFileSync(MOCK_DB_FILE, 'utf8');
+        const parsed = JSON.parse(raw, reviveValue) as Record<string, TableStore>;
+        if (parsed && typeof parsed === 'object') {
+          for (const [tableName, tableStore] of Object.entries(parsed)) {
+            if (
+              tableStore &&
+              typeof tableStore.nextId === 'number' &&
+              Array.isArray(tableStore.rows)
+            ) {
+              global._mockDbStore.set(tableName, tableStore);
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt/missing local mock store and start clean
+    }
+  }
   return global._mockDbStore;
+}
+
+function persistStore(): void {
+  try {
+    const store = getStore();
+    const serializable: Record<string, TableStore> = {};
+    for (const [k, v] of store.entries()) {
+      serializable[k] = v;
+    }
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmpFile = `${MOCK_DB_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(serializable), 'utf8');
+    fs.renameSync(tmpFile, MOCK_DB_FILE);
+  } catch {
+    // Ignore persistence write failures in read-only environments
+  }
 }
 
 function getTableStore(tableName: string): TableStore {
@@ -593,6 +646,7 @@ function createQueryRunner(): MockRunner {
           inserted.push(built);
         }
 
+        if (inserted.length > 0) persistStore();
         return projectFields(inserted, returningFields, null, table);
       };
 
@@ -648,6 +702,7 @@ function createQueryRunner(): MockRunner {
           }
         }
 
+        if (updatedRows.length > 0) persistStore();
         return projectFields(updatedRows, returningFields, null, table);
       };
 
@@ -698,6 +753,7 @@ function createQueryRunner(): MockRunner {
         }
         store.rows = kept;
 
+        if (deleted.length > 0) persistStore();
         return projectFields(deleted, returningFields, null, table);
       };
 
@@ -730,9 +786,12 @@ function createQueryRunner(): MockRunner {
         });
       }
       try {
-        return await fn(runner);
+        const result = await fn(runner);
+        persistStore();
+        return result;
       } catch (err) {
         global._mockDbStore = snapshot;
+        persistStore();
         throw err;
       }
     },

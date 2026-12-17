@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { users } from '../db/schema.ts';
+import { getLocalFallbackSecrets } from '../lib/localSecrets.ts';
 
 export interface AppUser {
   id: number;
@@ -20,7 +21,7 @@ export interface AuthRequest extends Request {
 }
 
 const SESSION_SECRET =
-  process.env['SESSION_SECRET']?.trim() || crypto.randomBytes(32).toString('hex');
+  process.env['SESSION_SECRET']?.trim() || getLocalFallbackSecrets().sessionSecret;
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
