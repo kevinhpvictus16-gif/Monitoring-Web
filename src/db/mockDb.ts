@@ -299,6 +299,19 @@ function evaluateSqlExpression(
     if (next.type === 'op') {
       consume();
       const right = parsePrimary();
+      const toNum = (val: unknown): number => {
+        if (val instanceof Date) return val.getTime();
+        if (typeof val === 'number') return val;
+        if (typeof val === 'string') {
+          const trimmed = val.trim();
+          if (trimmed && !Number.isNaN(Number(trimmed))) return Number(trimmed);
+          if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+            const parsed = Date.parse(trimmed);
+            if (!Number.isNaN(parsed)) return parsed;
+          }
+        }
+        return Number(val);
+      };
       switch (next.value) {
         case '=':
           return left === right;
@@ -306,13 +319,13 @@ function evaluateSqlExpression(
         case '!=':
           return left !== right;
         case '<':
-          return Number(left) < Number(right);
+          return toNum(left) < toNum(right);
         case '<=':
-          return Number(left) <= Number(right);
+          return toNum(left) <= toNum(right);
         case '>':
-          return Number(left) > Number(right);
+          return toNum(left) > toNum(right);
         case '>=':
-          return Number(left) >= Number(right);
+          return toNum(left) >= toNum(right);
       }
     }
 
@@ -419,7 +432,11 @@ function compareOrderValues(a: unknown, b: unknown): number {
   if (a === b) return 0;
   if (a === null || a === undefined) return 1;
   if (b === null || b === undefined) return -1;
-  if (a instanceof Date && b instanceof Date) return a.getTime() - b.getTime();
+  if (a instanceof Date || b instanceof Date) {
+    const ta = a instanceof Date ? a.getTime() : Date.parse(String(a));
+    const tb = b instanceof Date ? b.getTime() : Date.parse(String(b));
+    if (!Number.isNaN(ta) && !Number.isNaN(tb)) return ta - tb;
+  }
   if (typeof a === 'number' && typeof b === 'number') return a - b;
   return String(a).localeCompare(String(b));
 }
@@ -753,7 +770,52 @@ function createQueryRunner(): MockRunner {
         }
         store.rows = kept;
 
-        if (deleted.length > 0) persistStore();
+        if (deleted.length > 0) {
+          if (tableName === 'devices') {
+            const deletedIds = new Set(
+              deleted.map((row) => row.id).filter((id): id is number => typeof id === 'number'),
+            );
+            if (deletedIds.size > 0) {
+              for (const childTable of [
+                'router_interfaces',
+                'router_traffic_samples',
+                'ups_telemetry_samples',
+                'probe_results',
+                'device_logs',
+              ]) {
+                const childStore = getStore().get(childTable);
+                if (childStore) {
+                  childStore.rows = childStore.rows.filter(
+                    (r) => typeof r.deviceId !== 'number' || !deletedIds.has(r.deviceId),
+                  );
+                }
+              }
+              const ticketStore = getStore().get('tickets');
+              if (ticketStore) {
+                for (const ticketRow of ticketStore.rows) {
+                  if (typeof ticketRow.deviceId === 'number' && deletedIds.has(ticketRow.deviceId)) {
+                    ticketRow.deviceId = null;
+                  }
+                }
+              }
+            }
+          } else if (tableName === 'tickets') {
+            const deletedIds = new Set(
+              deleted.map((row) => row.id).filter((id): id is number => typeof id === 'number'),
+            );
+            if (deletedIds.size > 0) {
+              for (const childTable of ['ticket_actions', 'ticket_attachments']) {
+                const childStore = getStore().get(childTable);
+                if (childStore) {
+                  childStore.rows = childStore.rows.filter(
+                    (r) => typeof r.ticketId !== 'number' || !deletedIds.has(r.ticketId),
+                  );
+                }
+              }
+            }
+          }
+          persistStore();
+        }
         return projectFields(deleted, returningFields, null, table);
       };
 

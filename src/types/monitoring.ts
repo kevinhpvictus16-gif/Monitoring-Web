@@ -390,3 +390,140 @@ export function getSnmpDisplayInfo(device: Device): {
     tone: 'muted',
   };
 }
+
+export interface RouterInterface {
+  id: number;
+  deviceId: number;
+  ifIndex: number;
+  ifName: string;
+  ifDescr: string;
+  ifAlias: string;
+  ifType: number;
+  operStatus: 'up' | 'down' | 'unknown';
+  speedMbps: number | null;
+  monitored: boolean;
+  lastInBps: number | null;
+  lastOutBps: number | null;
+  lastSampledAt: string | null;
+  displayLabel: string;
+}
+
+export interface TrafficSamplePoint {
+  recordedAt: string;
+  inBps: number | null;
+  outBps: number | null;
+  inErrors: number | null;
+  outErrors: number | null;
+}
+
+export interface TrafficInterfaceStats {
+  currentInBps: number | null;
+  currentOutBps: number | null;
+  avgInBps: number | null;
+  avgOutBps: number | null;
+  maxInBps: number | null;
+  maxOutBps: number | null;
+  avgUtilInPct: number | null;
+  avgUtilOutPct: number | null;
+  peakUtilInPct: number | null;
+  peakUtilOutPct: number | null;
+  totalInErrors: number;
+  totalOutErrors: number;
+  sampleCount: number;
+  gapCount: number;
+}
+
+export interface TrafficInterfaceSeries {
+  interface: RouterInterface;
+  samples: TrafficSamplePoint[];
+  stats: TrafficInterfaceStats;
+}
+
+export interface RouterTrafficResponse {
+  router: Device;
+  from: string;
+  to: string;
+  pollIntervalSec: number;
+  interfaces: RouterInterface[];
+  series: TrafficInterfaceSeries[];
+}
+
+export function formatIfDisplayLabel(iface: {
+  ifName?: string | null;
+  ifDescr?: string | null;
+  ifAlias?: string | null;
+  ifIndex: number;
+}): string {
+  const name = (iface.ifName ?? '').trim();
+  const descr = (iface.ifDescr ?? '').trim();
+  const alias = (iface.ifAlias ?? '').trim();
+  const primary = name || descr || `ifIndex-${iface.ifIndex}`;
+  if (alias && alias.toLowerCase() !== primary.toLowerCase()) {
+    return `${primary} (${alias})`;
+  }
+  if (descr && descr.toLowerCase() !== primary.toLowerCase()) {
+    return `${primary} (${descr})`;
+  }
+  return primary;
+}
+
+export function formatTrafficBps(bps: number | null | undefined, compact = false): string {
+  if (bps === null || bps === undefined || !Number.isFinite(bps)) return '-';
+  const abs = Math.abs(bps);
+  if (abs === 0) return compact ? '0' : '0 bps';
+  if (abs >= 1_000_000_000) {
+    return `${(abs / 1_000_000_000).toFixed(2)}${compact ? 'G' : ' Gbps'}`;
+  }
+  if (abs >= 1_000_000) {
+    return `${(abs / 1_000_000).toFixed(1)}${compact ? 'M' : ' Mbps'}`;
+  }
+  if (abs >= 1_000) {
+    return `${(abs / 1_000).toFixed(1)}${compact ? 'K' : ' Kbps'}`;
+  }
+  return `${Math.round(abs)}${compact ? '' : ' bps'}`;
+}
+
+export interface UpsTelemetrySamplePoint {
+  recordedAt: string;
+  batteryVoltageV: number | null;
+  inputVoltageV: number | null;
+  outputVoltageV: number | null;
+  backupMinutes: number | null;
+  outputSource: string | null;
+}
+
+export interface VoltageMetricSummary {
+  current: number | null;
+  min: number | null;
+  avg: number | null;
+  max: number | null;
+}
+
+export interface UpsTelemetryStats {
+  battery: VoltageMetricSummary;
+  input: VoltageMetricSummary;
+  output: VoltageMetricSummary;
+  latestSource: string | null;
+  latestBackupMinutes: number | null;
+  hasBatteryData: boolean;
+  hasAcVoltageData: boolean;
+  batteryEventsCount: number;
+  sampleCount: number;
+  gapCount: number;
+}
+
+export interface UpsTelemetryResponse {
+  ups: Device;
+  from: string;
+  to: string;
+  pollIntervalSec: number;
+  samples: UpsTelemetrySamplePoint[];
+  stats: UpsTelemetryStats;
+}
+
+export function formatVoltageV(volts: number | null | undefined): string {
+  if (volts === null || volts === undefined || !Number.isFinite(volts)) return '-';
+  return `${volts.toFixed(1)} V`;
+}
+
+

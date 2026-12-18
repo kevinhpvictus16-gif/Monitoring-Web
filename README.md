@@ -19,13 +19,13 @@ Aplikasi pemantauan perangkat jaringan instansi (Router, Switch, Access Point, d
 ```text
 ├── server.ts               # Server API Express, autentikasi, migrasi startup, & Vite (port 3000)
 ├── src/
-│   ├── App.tsx             # Shell utama aplikasi & navigasi sidebar
-│   ├── components/         # Dashboard, Daftar Perangkat, Detail & Form Perangkat, Tiket, Pengaturan
-│   ├── db/                 # Skema Drizzle PostgreSQL & fallback in-memory database
+│   ├── App.tsx             # Shell utama aplikasi & navigasi sidebar (termasuk sub-menu Traffic Router & UPS)
+│   ├── components/         # Dashboard, Traffic Router, Telemetri UPS, Perangkat, Tiket, Pengaturan
+│   ├── db/                 # Skema Drizzle PostgreSQL, drizzle.config.ts, & fallback in-memory database
 │   ├── lib/                # Helper enkripsi AES-256-GCM, fetch API, & sesi login
 │   ├── middleware/         # Middleware autentikasi sesi & kontrol peran (Admin / Teknisi)
-│   ├── services/           # Engine probe ICMP/TCP/SNMP, deteksi lokasi/monitor, & scheduler 60 detik
-│   └── types/              # Tipe TypeScript, label status, & formatter durasi
+│   ├── services/           # Engine probe ICMP/TCP/SNMP, kolektor traffic router & voltase UPS per 60 detik
+│   └── types/              # Tipe TypeScript, label status, & formatter durasi/traffic/voltase
 └── .env.example            # Template variabel lingkungan
 ```
 
@@ -74,7 +74,7 @@ SQL_DB_NAME=netgov_monitor
    ```
 2. Jika menggunakan PostgreSQL, siapkan database lalu dorong skema:
    ```bash
-   npx drizzle-kit push
+   npm run db:push
    ```
 3. Jalankan server pengembangan di port `3000`:
    ```bash

@@ -12,6 +12,7 @@ import {
   deviceLogs,
   devices,
   probeResults,
+  routerInterfaces,
   telegramSettings,
   ticketActions,
   ticketAttachments,
@@ -49,6 +50,16 @@ import {
   validateTargetIpv4,
 } from './src/services/monitorEngine.ts';
 import {
+  collectSingleRouterTraffic,
+  discoverRouterInterfaces,
+  getRouterTrafficSeries,
+} from './src/services/trafficEngine.ts';
+import {
+  ensureSimulatedUpsTelemetry,
+  getUpsTelemetrySeries,
+} from './src/services/upsTelemetryEngine.ts';
+import {
+  formatIfDisplayLabel,
   isReachableStatus,
   isUnreachableStatus,
   normalizeDeviceCategory,
@@ -310,6 +321,50 @@ async function runStartupMigrations(sqlPool: ReturnType<typeof createPool>) {
       'ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS alert_on_restart boolean NOT NULL DEFAULT true',
       'ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS reference_ip_1 text NOT NULL DEFAULT \'\'',
       'ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS reference_ip_2 text NOT NULL DEFAULT \'\'',
+      `CREATE TABLE IF NOT EXISTS router_interfaces (
+        id serial PRIMARY KEY,
+        device_id integer NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+        if_index integer NOT NULL,
+        if_name text NOT NULL DEFAULT '',
+        if_descr text NOT NULL DEFAULT '',
+        if_alias text NOT NULL DEFAULT '',
+        if_type integer NOT NULL DEFAULT 6,
+        oper_status text NOT NULL DEFAULT 'unknown',
+        speed_mbps integer,
+        monitored boolean NOT NULL DEFAULT true,
+        last_in_octets text,
+        last_out_octets text,
+        last_in_errors text,
+        last_out_errors text,
+        last_sampled_at timestamp,
+        last_in_bps double precision,
+        last_out_bps double precision,
+        last_sys_uptime integer,
+        updated_at timestamp NOT NULL DEFAULT now()
+      )`,
+      'CREATE UNIQUE INDEX IF NOT EXISTS router_interfaces_device_if_unique ON router_interfaces (device_id, if_index)',
+      `CREATE TABLE IF NOT EXISTS router_traffic_samples (
+        id serial PRIMARY KEY,
+        device_id integer NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+        if_index integer NOT NULL,
+        in_bps double precision,
+        out_bps double precision,
+        in_errors double precision,
+        out_errors double precision,
+        recorded_at timestamp NOT NULL DEFAULT now()
+      )`,
+      'CREATE INDEX IF NOT EXISTS router_traffic_samples_lookup_idx ON router_traffic_samples (device_id, if_index, recorded_at)',
+      `CREATE TABLE IF NOT EXISTS ups_telemetry_samples (
+        id serial PRIMARY KEY,
+        device_id integer NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+        battery_voltage_v double precision,
+        input_voltage_v double precision,
+        output_voltage_v double precision,
+        backup_minutes integer,
+        output_source text,
+        recorded_at timestamp NOT NULL DEFAULT now()
+      )`,
+      'CREATE INDEX IF NOT EXISTS ups_telemetry_samples_lookup_idx ON ups_telemetry_samples (device_id, recorded_at)',
     ];
     for (const stmt of ddlStatements) {
       await sqlPool.query(stmt).catch((err) => {
@@ -1039,6 +1094,19 @@ async function startServer() {
       const outcome = await probeSingleDevice(created);
       const updated = await persistAndNotifySingleProbe(created, outcome);
 
+      if (normalizeDeviceCategory(updated.category) === 'router') {
+        await discoverRouterInterfaces(updated).catch((err) => {
+          console.warn(`Initial router interface discovery skipped for ${updated.id}:`, err);
+        });
+      } else if (
+        normalizeDeviceCategory(updated.category) === 'ups' &&
+        updated.probeMode === 'simulation'
+      ) {
+        await ensureSimulatedUpsTelemetry(updated).catch((err) => {
+          console.warn(`Initial UPS simulation telemetry skipped for ${updated.id}:`, err);
+        });
+      }
+
       res.status(201).json({
         device: toPublicDevice(updated),
         probes: outcome.probeResults,
@@ -1395,6 +1463,305 @@ async function startServer() {
     } catch (error) {
       console.error('Failed to fetch probe results:', error);
       res.status(500).json({ error: 'Gagal memuat hasil probe perangkat.' });
+    }
+  });
+
+  // Router interface inventory (Router only)
+  app.get('/api/devices/:id/interfaces', requireAuth, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'ID perangkat tidak valid.' });
+        return;
+      }
+      const rows = await db.select().from(devices).where(eq(devices.id, id)).limit(1);
+      if (rows.length === 0) {
+        res.status(404).json({ error: 'Perangkat tidak ditemukan.' });
+        return;
+      }
+      const dev = rows[0];
+      if (normalizeDeviceCategory(dev.category) !== 'router') {
+        res.status(400).json({ error: 'Interface traffic hanya tersedia untuk kategori Router.' });
+        return;
+      }
+
+      let ifaces = await db
+        .select()
+        .from(routerInterfaces)
+        .where(eq(routerInterfaces.deviceId, id))
+        .orderBy(asc(routerInterfaces.ifIndex));
+
+      if (ifaces.length === 0 && dev.probeMode === 'simulation') {
+        await discoverRouterInterfaces(dev);
+        ifaces = await db
+          .select()
+          .from(routerInterfaces)
+          .where(eq(routerInterfaces.deviceId, id))
+          .orderBy(asc(routerInterfaces.ifIndex));
+      }
+
+      res.json({
+        router: toPublicDevice(dev),
+        interfaces: ifaces.map((row) => ({
+          id: row.id,
+          deviceId: row.deviceId,
+          ifIndex: row.ifIndex,
+          ifName: row.ifName ?? '',
+          ifDescr: row.ifDescr ?? '',
+          ifAlias: row.ifAlias ?? '',
+          ifType: row.ifType ?? 6,
+          operStatus: row.operStatus === 'up' || row.operStatus === 'down' ? row.operStatus : 'unknown',
+          speedMbps: row.speedMbps ?? null,
+          monitored: Boolean(row.monitored),
+          lastInBps: row.lastInBps ?? null,
+          lastOutBps: row.lastOutBps ?? null,
+          lastSampledAt: row.lastSampledAt ? new Date(row.lastSampledAt).toISOString() : null,
+          displayLabel: formatIfDisplayLabel(row),
+        })),
+      });
+    } catch (error) {
+      console.error('Failed to fetch router interfaces:', error);
+      res.status(500).json({ error: 'Gagal memuat daftar interface router.' });
+    }
+  });
+
+  // Discover interfaces via SNMP IF-MIB or Simulation (Admin only)
+  app.post('/api/devices/:id/interfaces/discover', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'ID perangkat tidak valid.' });
+        return;
+      }
+      const rows = await db.select().from(devices).where(eq(devices.id, id)).limit(1);
+      if (rows.length === 0) {
+        res.status(404).json({ error: 'Perangkat tidak ditemukan.' });
+        return;
+      }
+      const dev = rows[0];
+      if (normalizeDeviceCategory(dev.category) !== 'router') {
+        res.status(400).json({ error: 'Scan interface hanya berlaku untuk kategori Router.' });
+        return;
+      }
+
+      const result = await discoverRouterInterfaces(dev);
+      if (result.interfaces.some((i) => i.monitored)) {
+        await collectSingleRouterTraffic(dev, {
+          isReachable: isReachableStatus(dev.lastStatus),
+        }).catch(() => {});
+      }
+
+      res.json({
+        interfaces: result.interfaces,
+        warning: result.error,
+      });
+    } catch (error) {
+      console.error('Failed to discover router interfaces:', error);
+      res.status(500).json({ error: 'Gagal memindai interface router.' });
+    }
+  });
+
+  // Toggle monitored interfaces for a Router (Admin only)
+  app.patch('/api/devices/:id/interfaces', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'ID perangkat tidak valid.' });
+        return;
+      }
+      const rows = await db.select().from(devices).where(eq(devices.id, id)).limit(1);
+      if (rows.length === 0) {
+        res.status(404).json({ error: 'Perangkat tidak ditemukan.' });
+        return;
+      }
+      if (normalizeDeviceCategory(rows[0].category) !== 'router') {
+        res.status(400).json({ error: 'Pengaturan interface hanya berlaku untuk kategori Router.' });
+        return;
+      }
+
+      const rawIndices: unknown[] = Array.isArray(req.body?.monitoredIfIndices)
+        ? req.body.monitoredIfIndices
+        : [];
+      const selectedSet = new Set<number>(
+        rawIndices
+          .map((v) => Number(v))
+          .filter((n) => Number.isInteger(n) && n > 0),
+      );
+
+      const existing = await db
+        .select()
+        .from(routerInterfaces)
+        .where(eq(routerInterfaces.deviceId, id))
+        .orderBy(asc(routerInterfaces.ifIndex));
+
+      for (const iface of existing) {
+        const shouldMonitor = selectedSet.has(iface.ifIndex);
+        if (Boolean(iface.monitored) !== shouldMonitor) {
+          await db
+            .update(routerInterfaces)
+            .set({ monitored: shouldMonitor, updatedAt: new Date() })
+            .where(eq(routerInterfaces.id, iface.id));
+        }
+      }
+
+      const updated = await db
+        .select()
+        .from(routerInterfaces)
+        .where(eq(routerInterfaces.deviceId, id))
+        .orderBy(asc(routerInterfaces.ifIndex));
+
+      res.json({
+        interfaces: updated.map((row) => ({
+          id: row.id,
+          deviceId: row.deviceId,
+          ifIndex: row.ifIndex,
+          ifName: row.ifName ?? '',
+          ifDescr: row.ifDescr ?? '',
+          ifAlias: row.ifAlias ?? '',
+          ifType: row.ifType ?? 6,
+          operStatus: row.operStatus === 'up' || row.operStatus === 'down' ? row.operStatus : 'unknown',
+          speedMbps: row.speedMbps ?? null,
+          monitored: Boolean(row.monitored),
+          lastInBps: row.lastInBps ?? null,
+          lastOutBps: row.lastOutBps ?? null,
+          lastSampledAt: row.lastSampledAt ? new Date(row.lastSampledAt).toISOString() : null,
+          displayLabel: formatIfDisplayLabel(row),
+        })),
+      });
+    } catch (error) {
+      console.error('Failed to update monitored router interfaces:', error);
+      res.status(500).json({ error: 'Gagal menyimpan pilihan interface router.' });
+    }
+  });
+
+  const parseTimeSeriesRange = (
+    query: express.Request['query'],
+  ): { ok: true; fromDate: Date; toDate: Date } | { ok: false; error: string } => {
+    const now = new Date();
+    let toDate = now;
+    let fromDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+    if (typeof query.to === 'string' && query.to.trim()) {
+      const parsedTo = new Date(query.to.trim());
+      if (Number.isNaN(parsedTo.getTime())) {
+        return { ok: false, error: 'Parameter waktu akhir (to) tidak valid.' };
+      }
+      toDate = parsedTo;
+    }
+    if (typeof query.from === 'string' && query.from.trim()) {
+      const parsedFrom = new Date(query.from.trim());
+      if (Number.isNaN(parsedFrom.getTime())) {
+        return { ok: false, error: 'Parameter waktu awal (from) tidak valid.' };
+      }
+      fromDate = parsedFrom;
+    }
+    if (fromDate >= toDate) {
+      return { ok: false, error: 'Waktu awal harus lebih awal dari waktu akhir.' };
+    }
+
+    const maxSpanMs = 30 * 24 * 60 * 60 * 1000;
+    if (toDate.getTime() - fromDate.getTime() > maxSpanMs) {
+      fromDate = new Date(toDate.getTime() - maxSpanMs);
+    }
+    return { ok: true, fromDate, toDate };
+  };
+
+  // Fetch bidirectional router traffic time series (Router only)
+  app.get('/api/traffic/router/:id', requireAuth, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'ID router tidak valid.' });
+        return;
+      }
+
+      const rows = await db.select().from(devices).where(eq(devices.id, id)).limit(1);
+      if (rows.length === 0) {
+        res.status(404).json({ error: 'Router tidak ditemukan.' });
+        return;
+      }
+      const dev = rows[0];
+      if (normalizeDeviceCategory(dev.category) !== 'router') {
+        res.status(400).json({ error: 'Grafik traffic saat ini khusus untuk perangkat kategori Router.' });
+        return;
+      }
+
+      const range = parseTimeSeriesRange(req.query);
+      if (!range.ok) {
+        res.status(400).json({ error: range.error });
+        return;
+      }
+
+      const rawIfIndex = req.query.ifIndex ? Number(req.query.ifIndex) : null;
+      const ifIndexFilter =
+        rawIfIndex !== null && Number.isInteger(rawIfIndex) && rawIfIndex > 0
+          ? rawIfIndex
+          : null;
+
+      const { interfaces, series } = await getRouterTrafficSeries({
+        device: dev,
+        from: range.fromDate,
+        to: range.toDate,
+        ifIndexFilter,
+      });
+
+      res.json({
+        router: toPublicDevice(dev),
+        from: range.fromDate.toISOString(),
+        to: range.toDate.toISOString(),
+        pollIntervalSec: 60,
+        interfaces,
+        series,
+      });
+    } catch (error) {
+      console.error('Failed to fetch router traffic:', error);
+      res.status(500).json({ error: 'Gagal memuat data traffic router.' });
+    }
+  });
+
+  // Fetch UPS AC/Battery voltage & power telemetry time series (UPS only)
+  app.get('/api/traffic/ups/:id', requireAuth, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'ID UPS tidak valid.' });
+        return;
+      }
+
+      const rows = await db.select().from(devices).where(eq(devices.id, id)).limit(1);
+      if (rows.length === 0) {
+        res.status(404).json({ error: 'Perangkat UPS tidak ditemukan.' });
+        return;
+      }
+      const dev = rows[0];
+      if (normalizeDeviceCategory(dev.category) !== 'ups') {
+        res.status(400).json({ error: 'Grafik voltase ini khusus untuk perangkat kategori UPS.' });
+        return;
+      }
+
+      const range = parseTimeSeriesRange(req.query);
+      if (!range.ok) {
+        res.status(400).json({ error: range.error });
+        return;
+      }
+
+      const { samples, stats } = await getUpsTelemetrySeries({
+        device: dev,
+        from: range.fromDate,
+        to: range.toDate,
+      });
+
+      res.json({
+        ups: toPublicDevice(dev),
+        from: range.fromDate.toISOString(),
+        to: range.toDate.toISOString(),
+        pollIntervalSec: 60,
+        samples,
+        stats,
+      });
+    } catch (error) {
+      console.error('Failed to fetch UPS telemetry:', error);
+      res.status(500).json({ error: 'Gagal memuat data voltase UPS.' });
     }
   });
 

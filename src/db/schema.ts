@@ -1,6 +1,7 @@
 import { relations } from 'drizzle-orm';
 import {
   boolean,
+  doublePrecision,
   integer,
   pgTable,
   serial,
@@ -181,10 +182,93 @@ export const alertLogs = pgTable('alert_logs', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const routerInterfaces = pgTable(
+  'router_interfaces',
+  {
+    id: serial('id').primaryKey(),
+    deviceId: integer('device_id')
+      .references(() => devices.id, { onDelete: 'cascade' })
+      .notNull(),
+    ifIndex: integer('if_index').notNull(),
+    ifName: text('if_name').notNull().default(''),
+    ifDescr: text('if_descr').notNull().default(''),
+    ifAlias: text('if_alias').notNull().default(''),
+    ifType: integer('if_type').notNull().default(6),
+    operStatus: text('oper_status').notNull().default('unknown'), // 'up' | 'down' | 'unknown'
+    speedMbps: integer('speed_mbps'),
+    monitored: boolean('monitored').notNull().default(true),
+    lastInOctets: text('last_in_octets'),
+    lastOutOctets: text('last_out_octets'),
+    lastInErrors: text('last_in_errors'),
+    lastOutErrors: text('last_out_errors'),
+    lastSampledAt: timestamp('last_sampled_at'),
+    lastInBps: doublePrecision('last_in_bps'),
+    lastOutBps: doublePrecision('last_out_bps'),
+    lastSysUptime: integer('last_sys_uptime'),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [
+    unique('router_interfaces_device_if_unique').on(table.deviceId, table.ifIndex),
+  ],
+);
+
+export const routerTrafficSamples = pgTable('router_traffic_samples', {
+  id: serial('id').primaryKey(),
+  deviceId: integer('device_id')
+    .references(() => devices.id, { onDelete: 'cascade' })
+    .notNull(),
+  ifIndex: integer('if_index').notNull(),
+  inBps: doublePrecision('in_bps'),
+  outBps: doublePrecision('out_bps'),
+  inErrors: doublePrecision('in_errors'),
+  outErrors: doublePrecision('out_errors'),
+  recordedAt: timestamp('recorded_at').defaultNow().notNull(),
+});
+
+export const upsTelemetrySamples = pgTable('ups_telemetry_samples', {
+  id: serial('id').primaryKey(),
+  deviceId: integer('device_id')
+    .references(() => devices.id, { onDelete: 'cascade' })
+    .notNull(),
+  batteryVoltageV: doublePrecision('battery_voltage_v'),
+  inputVoltageV: doublePrecision('input_voltage_v'),
+  outputVoltageV: doublePrecision('output_voltage_v'),
+  backupMinutes: integer('backup_minutes'),
+  outputSource: text('output_source'),
+  recordedAt: timestamp('recorded_at').defaultNow().notNull(),
+});
+
 export const devicesRelations = relations(devices, ({ many }) => ({
   logs: many(deviceLogs),
   probeResults: many(probeResults),
   tickets: many(tickets),
+  routerInterfaces: many(routerInterfaces),
+  routerTrafficSamples: many(routerTrafficSamples),
+  upsTelemetrySamples: many(upsTelemetrySamples),
+}));
+
+export const upsTelemetrySamplesRelations = relations(
+  upsTelemetrySamples,
+  ({ one }) => ({
+    device: one(devices, {
+      fields: [upsTelemetrySamples.deviceId],
+      references: [devices.id],
+    }),
+  }),
+);
+
+export const routerInterfacesRelations = relations(routerInterfaces, ({ one }) => ({
+  device: one(devices, {
+    fields: [routerInterfaces.deviceId],
+    references: [devices.id],
+  }),
+}));
+
+export const routerTrafficSamplesRelations = relations(routerTrafficSamples, ({ one }) => ({
+  device: one(devices, {
+    fields: [routerTrafficSamples.deviceId],
+    references: [devices.id],
+  }),
 }));
 
 export const probeResultsRelations = relations(probeResults, ({ one }) => ({

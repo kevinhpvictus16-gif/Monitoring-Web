@@ -395,6 +395,7 @@ html.dark [class~="border-emerald-300"] {
   border-color: #1b543b !important;
 }
 
+html.dark [class~="divide-[#E2E8F0]"] > :not(:last-child),
 html.dark [class~="divide-slate-200"] > :not(:last-child),
 html.dark [class~="divide-slate-200/80"] > :not(:last-child) {
   border-color: #1e2f47 !important;

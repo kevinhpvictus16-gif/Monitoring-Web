@@ -9,5 +9,4 @@ coverage/
 .netgov-monitor.key
 .aistudio/
 uploads/
-public/assets/aistudio/
 .data/

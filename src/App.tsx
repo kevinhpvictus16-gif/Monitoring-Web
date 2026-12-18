@@ -3,14 +3,18 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   Activity,
   ArrowUp,
+  BatteryCharging,
+  ChevronDown,
   ClipboardList,
   LogOut,
   Menu,
   Moon,
+  Network,
   RefreshCw,
   Router,
   Settings,
   Sun,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { DashboardView } from './components/DashboardView';
@@ -20,9 +24,12 @@ import { LoginView } from './components/LoginView';
 import { SettingsView } from './components/SettingsView';
 import { CreateTicketModal, TicketsView } from './components/TicketsView';
 import { ToastContainer, type ToastMessage } from './components/Toast';
+import { TrafficView } from './components/TrafficView';
+import { UpsTrafficView } from './components/UpsTrafficView';
 import { authFetch, getSessionToken, setSessionToken } from './lib/api';
 import {
   isUnreachableStatus,
+  normalizeDeviceCategory,
   STATUS_LABELS,
   type AppUser,
   type Device,
@@ -31,7 +38,13 @@ import {
   type SimState,
 } from './types/monitoring';
 
-type ActiveTab = 'dashboard' | 'devices' | 'tickets' | 'settings';
+type ActiveTab =
+  | 'dashboard'
+  | 'traffic-router'
+  | 'traffic-ups'
+  | 'devices'
+  | 'tickets'
+  | 'settings';
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
@@ -85,6 +98,9 @@ export default function App() {
   const [createTicketOpen, setCreateTicketOpen] = useState(false);
   const [ticketDeviceTarget, setTicketDeviceTarget] = useState<Device | null>(null);
   const [ticketRefreshKey, setTicketRefreshKey] = useState(0);
+  const [selectedTrafficRouterId, setSelectedTrafficRouterId] = useState<number | null>(null);
+  const [selectedUpsTelemetryId, setSelectedUpsTelemetryId] = useState<number | null>(null);
+  const [trafficMenuOpen, setTrafficMenuOpen] = useState(true);
 
   const pushToast = useCallback(
     (text: string, tone: ToastMessage['tone'] = 'success') => {
@@ -156,6 +172,9 @@ export default function App() {
 
   const handleTabChange = (tab: ActiveTab) => {
     setActiveTab(tab);
+    if (tab === 'traffic-router' || tab === 'traffic-ups') {
+      setTrafficMenuOpen(true);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -170,6 +189,8 @@ export default function App() {
     setSessionToken(null);
     setAppUser(null);
     setInspectingDevice(null);
+    setSelectedTrafficRouterId(null);
+    setSelectedUpsTelemetryId(null);
     setDashboardData(null);
     setInventoryData(null);
     setAllDevices([]);
@@ -473,24 +494,34 @@ export default function App() {
   }
 
   const globalSummary = dashboardData?.summary ?? inventoryData?.summary ?? null;
+  const routerCount = allDevices.filter(
+    (d) => normalizeDeviceCategory(d.category) === 'router',
+  ).length;
+  const upsCount = allDevices.filter(
+    (d) => normalizeDeviceCategory(d.category) === 'ups',
+  ).length;
+  const isTrafficActive = activeTab === 'traffic-router' || activeTab === 'traffic-ups';
 
-  const navItems: Array<{
-    id: ActiveTab;
+  type FlatNavItem = {
+    id: Extract<ActiveTab, 'dashboard' | 'devices' | 'tickets' | 'settings'>;
     label: string;
     icon: typeof Activity;
     meta?: string;
     metaTone?: 'default' | 'alert';
-  }> = [
-    {
-      id: 'dashboard',
-      label: 'Monitoring 60 Detik',
-      icon: Activity,
-      meta:
-        globalSummary && globalSummary.unreachable > 0
-          ? `${globalSummary.unreachable} gangguan`
-          : undefined,
-      metaTone: 'alert',
-    },
+  };
+
+  const dashboardNavItem: FlatNavItem = {
+    id: 'dashboard',
+    label: 'Monitoring 60 Detik',
+    icon: Activity,
+    meta:
+      globalSummary && globalSummary.unreachable > 0
+        ? `${globalSummary.unreachable} gangguan`
+        : undefined,
+    metaTone: 'alert',
+  };
+
+  const bottomNavItems: FlatNavItem[] = [
     {
       id: 'devices',
       label: 'Perangkat Jaringan',
@@ -502,10 +533,38 @@ export default function App() {
     { id: 'settings', label: 'Telegram & Pengguna', icon: Settings },
   ];
 
+  const trafficSubItems: Array<{
+    id: Extract<ActiveTab, 'traffic-router' | 'traffic-ups'>;
+    label: string;
+    icon: typeof Network;
+    count: number;
+  }> = [
+    {
+      id: 'traffic-router',
+      label: 'Router',
+      icon: Network,
+      count: routerCount,
+    },
+    {
+      id: 'traffic-ups',
+      label: 'UPS',
+      icon: BatteryCharging,
+      count: upsCount,
+    },
+  ];
+
   const tabMeta: Record<ActiveTab, { section: string; title: string }> = {
     dashboard: {
       section: 'Pemantauan',
       title: 'Monitoring 60 Detik',
+    },
+    'traffic-router': {
+      section: 'Traffic',
+      title: 'Router',
+    },
+    'traffic-ups': {
+      section: 'Traffic',
+      title: 'UPS',
     },
     devices: {
       section: 'Inventaris',
@@ -577,21 +636,14 @@ export default function App() {
 
           </div>
 
-          <nav className="flex-1 px-3 py-4 space-y-1">
-            {navItems.map((item, idx) => {
+          <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+            {[dashboardNavItem].map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (
                 <div key={item.id}>
-                  <motion.button
+                  <button
                     type="button"
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{
-                      duration: 0.2,
-                      delay: idx * 0.04,
-                      ease: [0.16, 1, 0.3, 1],
-                    }}
                     onClick={() => handleTabChange(item.id)}
                     title={!sidebarExpanded ? item.label : undefined}
                     className={`relative w-full flex items-center py-2.5 rounded-lg text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
@@ -614,16 +666,7 @@ export default function App() {
                     )}
                     <span className="relative z-10 flex items-center gap-2.5 min-w-0">
                       <Icon className="w-4 h-4 shrink-0" />
-                      {sidebarExpanded && (
-                        <motion.span
-                          initial={{ opacity: 0, x: -6 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                          className="truncate"
-                        >
-                          {item.label}
-                        </motion.span>
-                      )}
+                      {sidebarExpanded && <span className="truncate">{item.label}</span>}
                     </span>
                     {sidebarExpanded && item.meta && (
                       <span
@@ -640,8 +683,170 @@ export default function App() {
                         {item.meta}
                       </span>
                     )}
-                  </motion.button>
+                  </button>
+                </div>
+              );
+            })}
 
+            {/* Collapsible Parent Menu: Traffic -> Router | UPS */}
+            <div>
+              <button
+                type="button"
+                aria-expanded={trafficMenuOpen}
+                onClick={() => {
+                  if (!sidebarExpanded) {
+                    handleTabChange(activeTab === 'traffic-ups' ? 'traffic-ups' : 'traffic-router');
+                    return;
+                  }
+                  setTrafficMenuOpen((open) => !open);
+                }}
+                title={!sidebarExpanded ? 'Traffic (Router & UPS)' : undefined}
+                className={`relative w-full flex items-center py-2.5 rounded-lg text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
+                  sidebarExpanded
+                    ? 'justify-between gap-2 px-3'
+                    : 'justify-center px-2'
+                } ${
+                  isTrafficActive && (!sidebarExpanded || !trafficMenuOpen)
+                    ? 'text-[#07264D] dark:text-[#F2B705] font-semibold'
+                    : isTrafficActive
+                      ? 'bg-[#08467C]/90 dark:bg-[#16253A] text-white dark:text-[#F2B705] font-semibold'
+                      : 'text-[#E0ECFF] dark:text-slate-300 font-medium hover:bg-[#08467C] dark:hover:bg-[#182840] hover:text-white dark:hover:text-slate-50'
+                }`}
+              >
+                {isTrafficActive && (!sidebarExpanded || !trafficMenuOpen) && (
+                  <motion.span
+                    layoutId="sidebarActiveNav"
+                    transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                    className="absolute inset-0 bg-[#E5980A] shadow-xs dark:bg-[#1B2D47] dark:border dark:border-[#E5980A]/60 rounded-lg"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                  <TrendingUp className="w-4 h-4 shrink-0" />
+                  {sidebarExpanded && <span className="truncate">Traffic</span>}
+                </span>
+                {sidebarExpanded && (
+                  <motion.span
+                    animate={{ rotate: trafficMenuOpen ? 180 : 0 }}
+                    transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                    className="relative z-10 flex items-center justify-center shrink-0"
+                    aria-hidden="true"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </motion.span>
+                )}
+              </button>
+
+              <AnimatePresence initial={false}>
+                {sidebarExpanded && trafficMenuOpen && (
+                  <motion.div
+                    key="desktop-traffic-submenu"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <div className="pt-1">
+                      <div className="pl-4 ml-3 border-l border-white/20 dark:border-[#223552] space-y-1">
+                        {trafficSubItems.map((sub, idx) => {
+                          const SubIcon = sub.icon;
+                          const active = activeTab === sub.id;
+                          return (
+                            <motion.button
+                              key={sub.id}
+                              type="button"
+                              initial={{ opacity: 0, y: -6 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, y: -4 }}
+                              transition={{
+                                duration: 0.18,
+                                delay: idx * 0.035,
+                                ease: [0.16, 1, 0.3, 1],
+                              }}
+                              onClick={() => handleTabChange(sub.id)}
+                              className={`relative w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] transition-colors cursor-pointer whitespace-nowrap ${
+                                active
+                                  ? 'text-[#07264D] dark:text-[#F2B705] font-semibold'
+                                  : 'text-[#DBEAFE] dark:text-slate-300 font-medium hover:bg-[#08467C] dark:hover:bg-[#182840] hover:text-white dark:hover:text-slate-50'
+                              }`}
+                            >
+                              {active && (
+                                <motion.span
+                                  layoutId="sidebarActiveNav"
+                                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                                  className="absolute inset-0 bg-[#E5980A] shadow-xs dark:bg-[#1B2D47] dark:border dark:border-[#E5980A]/60 rounded-lg"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span className="relative z-10 flex items-center gap-2 min-w-0">
+                                <SubIcon className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">{sub.label}</span>
+                              </span>
+                              {sub.count > 0 && (
+                                <span
+                                  className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
+                                    active
+                                      ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                                      : 'text-[#BFDBFE] dark:text-slate-500'
+                                  }`}
+                                >
+                                  {sub.count}
+                                </span>
+                              )}
+                            </motion.button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {bottomNavItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <div key={item.id}>
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange(item.id)}
+                    title={!sidebarExpanded ? item.label : undefined}
+                    className={`relative w-full flex items-center py-2.5 rounded-lg text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
+                      sidebarExpanded
+                        ? 'justify-between gap-2 px-3'
+                        : 'justify-center px-2'
+                    } ${
+                      active
+                        ? 'text-[#07264D] dark:text-[#F2B705] font-semibold'
+                        : 'text-[#E0ECFF] dark:text-slate-300 font-medium hover:bg-[#08467C] dark:hover:bg-[#182840] hover:text-white dark:hover:text-slate-50'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="sidebarActiveNav"
+                        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-0 bg-[#E5980A] shadow-xs dark:bg-[#1B2D47] dark:border dark:border-[#E5980A]/60 rounded-lg"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10 flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {sidebarExpanded && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {sidebarExpanded && item.meta && (
+                      <span
+                        className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
+                          active
+                            ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                            : 'text-[#BFDBFE] dark:text-slate-500'
+                        }`}
+                      >
+                        {item.meta}
+                      </span>
+                    )}
+                  </button>
                 </div>
               );
             })}
@@ -730,49 +935,170 @@ export default function App() {
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <nav className="flex-1 p-3 space-y-1">
-                  {navItems.map((item, idx) => {
+                <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+                  {[dashboardNavItem].map((item) => {
                     const Icon = item.icon;
                     const active = activeTab === item.id;
                     return (
-                      <div key={item.id}>
-                        <motion.button
-                          type="button"
-                          initial={{ opacity: 0, x: -12 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          transition={{
-                            duration: 0.18,
-                            delay: 0.05 + idx * 0.04,
-                            ease: [0.16, 1, 0.3, 1],
-                          }}
-                          onClick={() => {
-                            handleTabChange(item.id);
-                            setMobileMenuOpen(false);
-                          }}
-                          className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
-                              : 'text-[#E0ECFF] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <Icon className="w-4 h-4" />
-                            <span>{item.label}</span>
-                          </span>
-                          {item.meta && (
-                            <span
-                              className={`font-mono text-[11px] tabular-nums ${
-                                active
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          handleTabChange(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                            : 'text-[#E0ECFF] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Icon className="w-4 h-4" />
+                          <span>{item.label}</span>
+                        </span>
+                        {item.meta && (
+                          <span
+                            className={`font-mono text-[11px] tabular-nums ${
+                              item.metaTone === 'alert'
+                                ? active
+                                  ? 'text-[#7F1D1D] dark:text-red-300 font-semibold'
+                                  : 'text-[#F2B705] dark:text-red-400 font-semibold'
+                                : active
                                   ? 'text-[#07264D]/80 dark:text-[#F2B705]'
                                   : 'text-[#BFDBFE] dark:text-slate-500'
-                              }`}
-                            >
-                              {item.meta}
-                            </span>
-                          )}
-                        </motion.button>
+                            }`}
+                          >
+                            {item.meta}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
 
-                      </div>
+                  {/* Mobile Collapsible Parent Menu: Traffic -> Router | UPS */}
+                  <div>
+                    <button
+                      type="button"
+                      aria-expanded={trafficMenuOpen}
+                      onClick={() => setTrafficMenuOpen((open) => !open)}
+                      className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                        isTrafficActive && !trafficMenuOpen
+                          ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                          : isTrafficActive
+                            ? 'bg-[#08467C]/90 text-white dark:bg-[#16253A] dark:text-[#F2B705] font-semibold'
+                            : 'text-[#E0ECFF] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <TrendingUp className="w-4 h-4" />
+                        <span>Traffic</span>
+                      </span>
+                      <motion.span
+                        animate={{ rotate: trafficMenuOpen ? 180 : 0 }}
+                        transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                        className="flex items-center justify-center shrink-0"
+                        aria-hidden="true"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </motion.span>
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {trafficMenuOpen && (
+                        <motion.div
+                          key="mobile-traffic-submenu"
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                          className="overflow-hidden"
+                        >
+                          <div className="pt-1">
+                            <div className="pl-3.5 ml-3 border-l border-white/20 dark:border-[#223552] space-y-1">
+                              {trafficSubItems.map((sub, idx) => {
+                                const SubIcon = sub.icon;
+                                const active = activeTab === sub.id;
+                                return (
+                                  <motion.button
+                                    key={sub.id}
+                                    type="button"
+                                    initial={{ opacity: 0, y: -6 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    exit={{ opacity: 0, y: -4 }}
+                                    transition={{
+                                      duration: 0.18,
+                                      delay: idx * 0.035,
+                                      ease: [0.16, 1, 0.3, 1],
+                                    }}
+                                    onClick={() => {
+                                      handleTabChange(sub.id);
+                                      setMobileMenuOpen(false);
+                                    }}
+                                    className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                                      active
+                                        ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                                        : 'text-[#DBEAFE] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
+                                    }`}
+                                  >
+                                    <span className="flex items-center gap-2">
+                                      <SubIcon className="w-3.5 h-3.5" />
+                                      <span>{sub.label}</span>
+                                    </span>
+                                    {sub.count > 0 && (
+                                      <span
+                                        className={`font-mono text-[11px] tabular-nums ${
+                                          active
+                                            ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                                            : 'text-[#BFDBFE] dark:text-slate-500'
+                                        }`}
+                                      >
+                                        {sub.count}
+                                      </span>
+                                    )}
+                                  </motion.button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+
+                  {bottomNavItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          handleTabChange(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                            : 'text-[#E0ECFF] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Icon className="w-4 h-4" />
+                          <span>{item.label}</span>
+                        </span>
+                        {item.meta && (
+                          <span
+                            className={`font-mono text-[11px] tabular-nums ${
+                              active
+                                ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                                : 'text-[#BFDBFE] dark:text-slate-500'
+                            }`}
+                          >
+                            {item.meta}
+                          </span>
+                        )}
+                      </button>
                     );
                   })}
                 </nav>
@@ -926,6 +1252,34 @@ export default function App() {
                   />
                 )}
 
+                {activeTab === 'traffic-router' && (
+                  <TrafficView
+                    devices={allDevices}
+                    selectedRouterId={selectedTrafficRouterId}
+                    onSelectRouterId={setSelectedTrafficRouterId}
+                    userRole={appUser.role}
+                    onOpenAddModal={() => {
+                      setEditingDevice(null);
+                      setAddDeviceOpen(true);
+                    }}
+                    onNotify={pushToast}
+                  />
+                )}
+
+                {activeTab === 'traffic-ups' && (
+                  <UpsTrafficView
+                    devices={allDevices}
+                    selectedUpsId={selectedUpsTelemetryId}
+                    onSelectUpsId={setSelectedUpsTelemetryId}
+                    userRole={appUser.role}
+                    onOpenAddModal={() => {
+                      setEditingDevice(null);
+                      setAddDeviceOpen(true);
+                    }}
+                    onNotify={pushToast}
+                  />
+                )}
+
                 {activeTab === 'devices' && (
                   <DevicesView
                     data={inventoryData}
@@ -1023,6 +1377,16 @@ export default function App() {
           device={detailDevice}
           onClose={() => setInspectingDevice(null)}
           onProbe={handleProbeSingle}
+          onViewTraffic={(d) => {
+            setInspectingDevice(null);
+            setSelectedTrafficRouterId(d.id);
+            handleTabChange('traffic-router');
+          }}
+          onViewUpsTelemetry={(d) => {
+            setInspectingDevice(null);
+            setSelectedUpsTelemetryId(d.id);
+            handleTabChange('traffic-ups');
+          }}
           onCreateTicket={(d) => {
             setInspectingDevice(null);
             setTicketDeviceTarget(d);

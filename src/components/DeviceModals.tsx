@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
+  BatteryCharging,
   Check,
   Copy,
   Eye,
@@ -9,6 +10,7 @@ import {
   RefreshCw,
   Server,
   ShieldCheck,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { authFetch } from '../lib/api';
@@ -763,6 +765,8 @@ interface DeviceDetailDrawerProps {
   onClose: () => void;
   onProbe: (device: Device) => Promise<void>;
   onCreateTicket: (device: Device) => void;
+  onViewTraffic?: (device: Device) => void;
+  onViewUpsTelemetry?: (device: Device) => void;
   onNotify?: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
@@ -771,6 +775,8 @@ export function DeviceDetailDrawer({
   onClose,
   onProbe,
   onCreateTicket,
+  onViewTraffic,
+  onViewUpsTelemetry,
   onNotify,
 }: DeviceDetailDrawerProps) {
   const [logs, setLogs] = useState<DeviceLog[]>([]);
@@ -938,6 +944,26 @@ export function DeviceDetailDrawer({
                     <RefreshCw className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} />
                     <span>{probing ? 'Memeriksa...' : 'Cek IP Sekarang'}</span>
                   </button>
+                  {isRouter && onViewTraffic && (
+                    <button
+                      type="button"
+                      onClick={() => onViewTraffic(device)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1B6B3A] bg-[#EDF7F1] border border-[#A7DFC0] hover:bg-[#DCF2E4] dark:text-[#4ADE80] dark:bg-[#112B20] dark:border-[#276E4A] dark:hover:bg-[#163829] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                    >
+                      <TrendingUp className="w-3.5 h-3.5" />
+                      <span>Grafik Traffic</span>
+                    </button>
+                  )}
+                  {isUps && onViewUpsTelemetry && (
+                    <button
+                      type="button"
+                      onClick={() => onViewUpsTelemetry(device)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] hover:bg-[#DBEAFE] dark:text-[#60A5FA] dark:bg-[#10243C] dark:border-[#1E3A5F] dark:hover:bg-[#163150] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                    >
+                      <BatteryCharging className="w-3.5 h-3.5" />
+                      <span>Grafik Voltase</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onCreateTicket(device)}

@@ -22,6 +22,15 @@ import {
   type DeviceStatus,
   type SnmpStatus,
 } from '../types/monitoring.ts';
+import {
+  collectSingleRouterTraffic,
+  pruneOldTrafficSamples,
+} from './trafficEngine.ts';
+import {
+  collectSingleUpsTelemetry,
+  parseVoltageNumber,
+  pruneOldUpsTelemetrySamples,
+} from './upsTelemetryEngine.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -50,6 +59,9 @@ export interface EvaluatedDeviceOutcome {
   sysName: string | null;
   upsOutputSource?: string | null;
   upsBatteryVoltage?: string | null;
+  upsBatteryVoltageV?: number | null;
+  upsInputVoltageV?: number | null;
+  upsOutputVoltageV?: number | null;
   upsBackupMinutes?: number | null;
   upsTelemetryMissing?: string[];
   routerRestarted: boolean;
@@ -464,6 +476,9 @@ interface RouterSnmpResult {
   error: string | null;
   upsOutputSource?: string | null;
   upsBatteryVoltage?: string | null;
+  upsBatteryVoltageV?: number | null;
+  upsInputVoltageV?: number | null;
+  upsOutputVoltageV?: number | null;
   upsBackupMinutes?: number | null;
   upsTelemetryMissing?: string[];
 }
@@ -608,9 +623,11 @@ interface UpsOidProfile {
   sourceOids: string[];
   onBatteryOids?: string[];
   inputVoltageOids?: string[];
+  outputVoltageOids?: string[];
   inputVoltageBatteryThreshold?: number;
   runtimeFormat: 'minutes' | 'seconds' | 'hundredths' | 'mixed' | 'huawei';
   voltageFormat: 'tenths' | 'whole';
+  acVoltageFormat?: 'mixed_vac' | 'tenths';
   sourceFormat: 'standard' | 'apc' | 'huawei';
 }
 
@@ -622,9 +639,11 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
     sourceOids: ['1.3.6.1.2.1.33.1.4.1'],
     onBatteryOids: ['1.3.6.1.2.1.33.1.2.2'],
     inputVoltageOids: ['1.3.6.1.2.1.33.1.3.3.1.3'],
+    outputVoltageOids: ['1.3.6.1.2.1.33.1.4.4.1.2'],
     inputVoltageBatteryThreshold: 0,
     runtimeFormat: 'minutes',
     voltageFormat: 'tenths',
+    acVoltageFormat: 'mixed_vac',
     sourceFormat: 'standard',
   },
   {
@@ -634,9 +653,11 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
     sourceOids: ['1.3.6.1.4.1.935.1.1.1.4.1.1'],
     onBatteryOids: ['1.3.6.1.4.1.935.1.1.1.2.1.2'],
     inputVoltageOids: ['1.3.6.1.4.1.935.1.1.1.3.2.1'],
+    outputVoltageOids: ['1.3.6.1.4.1.935.1.1.1.4.2.1'],
     inputVoltageBatteryThreshold: 50,
     runtimeFormat: 'mixed',
     voltageFormat: 'tenths',
+    acVoltageFormat: 'mixed_vac',
     sourceFormat: 'apc',
   },
   {
@@ -645,8 +666,11 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
     voltageOids: ['1.3.6.1.4.1.318.1.1.1.2.2.8'],
     sourceOids: ['1.3.6.1.4.1.318.1.1.1.4.1.1'],
     onBatteryOids: ['1.3.6.1.4.1.318.1.1.1.2.1.2'],
+    inputVoltageOids: ['1.3.6.1.4.1.318.1.1.1.3.2.1'],
+    outputVoltageOids: ['1.3.6.1.4.1.318.1.1.1.4.2.1'],
     runtimeFormat: 'hundredths',
     voltageFormat: 'whole',
+    acVoltageFormat: 'mixed_vac',
     sourceFormat: 'apc',
   },
   {
@@ -655,8 +679,11 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
     voltageOids: ['1.3.6.1.4.1.4555.1.1.1.1.2.5'],
     sourceOids: ['1.3.6.1.4.1.4555.1.1.1.1.4.1'],
     onBatteryOids: ['1.3.6.1.4.1.4555.1.1.1.1.2.2'],
+    inputVoltageOids: ['1.3.6.1.4.1.4555.1.1.1.1.3.3.1.2'],
+    outputVoltageOids: ['1.3.6.1.4.1.4555.1.1.1.1.4.4.1.2'],
     runtimeFormat: 'minutes',
     voltageFormat: 'tenths',
+    acVoltageFormat: 'mixed_vac',
     sourceFormat: 'standard',
   },
   {
@@ -664,8 +691,11 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
     backupOids: ['1.3.6.1.4.1.534.1.2.1'],
     voltageOids: ['1.3.6.1.4.1.534.1.2.2'],
     sourceOids: ['1.3.6.1.4.1.534.1.4.5'],
+    inputVoltageOids: ['1.3.6.1.4.1.534.1.3.4.1.2'],
+    outputVoltageOids: ['1.3.6.1.4.1.534.1.4.4.1.2'],
     runtimeFormat: 'seconds',
     voltageFormat: 'whole',
+    acVoltageFormat: 'mixed_vac',
     sourceFormat: 'standard',
   },
   {
@@ -674,8 +704,11 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
     voltageOids: ['1.3.6.1.4.1.3808.1.1.1.2.2.2'],
     sourceOids: ['1.3.6.1.4.1.3808.1.1.1.4.1.1'],
     onBatteryOids: ['1.3.6.1.4.1.3808.1.1.1.2.1.2'],
+    inputVoltageOids: ['1.3.6.1.4.1.3808.1.1.1.3.2.1'],
+    outputVoltageOids: ['1.3.6.1.4.1.3808.1.1.1.4.2.1'],
     runtimeFormat: 'hundredths',
     voltageFormat: 'tenths',
+    acVoltageFormat: 'mixed_vac',
     sourceFormat: 'apc',
   },
   {
@@ -694,6 +727,7 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
     ],
     runtimeFormat: 'minutes',
     voltageFormat: 'tenths',
+    acVoltageFormat: 'mixed_vac',
     sourceFormat: 'standard',
   },
   {
@@ -701,8 +735,11 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
     backupOids: ['1.3.6.1.4.1.476.1.42.3.5.1.19'],
     voltageOids: ['1.3.6.1.4.1.476.1.42.3.5.1.20'],
     sourceOids: ['1.3.6.1.4.1.476.1.42.3.5.2.1'],
+    inputVoltageOids: ['1.3.6.1.4.1.476.1.42.3.5.2.2.1.6'],
+    outputVoltageOids: ['1.3.6.1.4.1.476.1.42.3.5.2.3.1.6'],
     runtimeFormat: 'minutes',
     voltageFormat: 'tenths',
+    acVoltageFormat: 'mixed_vac',
     sourceFormat: 'standard',
   },
   {
@@ -710,8 +747,11 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
     backupOids: ['1.3.6.1.4.1.2011.6.174.1.6.2'],
     voltageOids: ['1.3.6.1.4.1.2011.6.174.1.6.3'],
     sourceOids: ['1.3.6.1.4.1.2011.6.174.1.2.102.1.1'],
+    inputVoltageOids: ['1.3.6.1.4.1.2011.6.174.1.3.101.1.1'],
+    outputVoltageOids: ['1.3.6.1.4.1.2011.6.174.1.4.101.1.1'],
     runtimeFormat: 'huawei',
     voltageFormat: 'tenths',
+    acVoltageFormat: 'tenths',
     sourceFormat: 'huawei',
   },
   {
@@ -721,6 +761,7 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
     sourceOids: ['1.3.6.1.4.1.2254.2.4.5.1'],
     runtimeFormat: 'minutes',
     voltageFormat: 'tenths',
+    acVoltageFormat: 'mixed_vac',
     sourceFormat: 'standard',
   },
 ];
@@ -728,6 +769,9 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
 interface UpsTelemetry {
   upsOutputSource: string | null;
   upsBatteryVoltage: string | null;
+  upsBatteryVoltageV: number | null;
+  upsInputVoltageV: number | null;
+  upsOutputVoltageV: number | null;
   upsBackupMinutes: number | null;
 }
 
@@ -834,6 +878,16 @@ function mapUpsSource(value: number, format: UpsOidProfile['sourceFormat']): str
   }
 }
 
+function normalizeAcVoltage(
+  value: number,
+  format: UpsOidProfile['acVoltageFormat'] = 'mixed_vac',
+): number {
+  const volts = format === 'tenths' || (format === 'mixed_vac' && value >= 1000)
+    ? value / 10
+    : value;
+  return Math.round(volts * 10) / 10;
+}
+
 async function queryUpsProfile(
   session: snmp.Session,
   profile: UpsOidProfile,
@@ -845,6 +899,7 @@ async function queryUpsProfile(
       ...profile.sourceOids,
       ...(profile.onBatteryOids ?? []),
       ...(profile.inputVoltageOids ?? []),
+      ...(profile.outputVoltageOids ?? []),
     ]),
   ];
   const values = await readKnownUpsOidValues(session, prefixes);
@@ -860,6 +915,7 @@ async function queryUpsProfile(
   const source = firstValue(profile.sourceOids);
   const onBattery = firstValue(profile.onBatteryOids ?? []);
   const inputVoltage = firstValue(profile.inputVoltageOids ?? []);
+  const outputVoltage = firstValue(profile.outputVoltageOids ?? []);
   const batteryDetected =
     (onBattery !== null && onBattery > 0) ||
     (inputVoltage !== null &&
@@ -869,10 +925,23 @@ async function queryUpsProfile(
   if (batteryDetected && upsOutputSource !== 'Output nonaktif') {
     upsOutputSource = 'Baterai';
   }
+  const upsBatteryVoltageV =
+    voltage === null
+      ? null
+      : Math.round((profile.voltageFormat === 'tenths' ? voltage / 10 : voltage) * 10) / 10;
   return {
     upsBackupMinutes: backup === null ? null : convertUpsMinutes(backup, profile.runtimeFormat),
     upsBatteryVoltage:
       voltage === null ? null : formatUpsVoltage(voltage, profile.voltageFormat),
+    upsBatteryVoltageV,
+    upsInputVoltageV:
+      inputVoltage === null
+        ? null
+        : normalizeAcVoltage(inputVoltage, profile.acVoltageFormat),
+    upsOutputVoltageV:
+      outputVoltage === null
+        ? null
+        : normalizeAcVoltage(outputVoltage, profile.acVoltageFormat),
     upsOutputSource,
   };
 }
@@ -884,6 +953,9 @@ function mergeUpsTelemetry(base: UpsTelemetry, next: UpsTelemetry): UpsTelemetry
         ? 'Baterai'
         : base.upsOutputSource ?? next.upsOutputSource,
     upsBatteryVoltage: base.upsBatteryVoltage ?? next.upsBatteryVoltage,
+    upsBatteryVoltageV: base.upsBatteryVoltageV ?? next.upsBatteryVoltageV,
+    upsInputVoltageV: base.upsInputVoltageV ?? next.upsInputVoltageV,
+    upsOutputVoltageV: base.upsOutputVoltageV ?? next.upsOutputVoltageV,
     upsBackupMinutes: base.upsBackupMinutes ?? next.upsBackupMinutes,
   };
 }
@@ -892,6 +964,8 @@ function hasUpsTelemetry(telemetry: UpsTelemetry): boolean {
   return Boolean(
     telemetry.upsOutputSource ||
       telemetry.upsBatteryVoltage ||
+      telemetry.upsInputVoltageV !== null ||
+      telemetry.upsOutputVoltageV !== null ||
       telemetry.upsBackupMinutes !== null,
   );
 }
@@ -1016,6 +1090,9 @@ async function queryUpsSnmp(
   const emptyTelemetry: UpsTelemetry = {
     upsOutputSource: null,
     upsBatteryVoltage: null,
+    upsBatteryVoltageV: null,
+    upsInputVoltageV: null,
+    upsOutputVoltageV: null,
     upsBackupMinutes: null,
   };
   if (!community) {
@@ -1059,6 +1136,8 @@ async function queryUpsSnmp(
       !hasUpsTelemetry(telemetry) ||
       !telemetry.upsOutputSource ||
       !telemetry.upsBatteryVoltage ||
+      telemetry.upsInputVoltageV === null ||
+      telemetry.upsOutputVoltageV === null ||
       telemetry.upsBackupMinutes === null
     ) {
       const vendorResults = await Promise.all(
@@ -1448,6 +1527,11 @@ export async function probeSingleDevice(
   let sysName: string | null = isRouter || isUps ? device.sysName : null;
   let upsOutputSource: string | null = isUps ? device.upsOutputSource : null;
   let upsBatteryVoltage: string | null = isUps ? device.upsBatteryVoltage : null;
+  let upsBatteryVoltageV: number | null = isUps
+    ? parseVoltageNumber(device.upsBatteryVoltage)
+    : null;
+  let upsInputVoltageV: number | null = null;
+  let upsOutputVoltageV: number | null = null;
   let upsBackupMinutes: number | null = isUps ? device.upsBackupMinutes : null;
   let upsTelemetryMissing: string[] = isUps
     ? (device.upsTelemetryMissing ?? '').split(',').filter(Boolean)
@@ -1475,6 +1559,9 @@ export async function probeSingleDevice(
       if (isUps) {
         upsOutputSource = snmpResult.upsOutputSource ?? upsOutputSource;
         upsBatteryVoltage = snmpResult.upsBatteryVoltage ?? upsBatteryVoltage;
+        upsBatteryVoltageV = snmpResult.upsBatteryVoltageV ?? upsBatteryVoltageV;
+        upsInputVoltageV = snmpResult.upsInputVoltageV ?? null;
+        upsOutputVoltageV = snmpResult.upsOutputVoltageV ?? null;
         upsBackupMinutes = snmpResult.upsBackupMinutes ?? upsBackupMinutes;
         upsTelemetryMissing = snmpResult.upsTelemetryMissing ?? [];
       }
@@ -1627,6 +1714,9 @@ export async function probeSingleDevice(
     sysName,
     upsOutputSource,
     upsBatteryVoltage,
+    upsBatteryVoltageV,
+    upsInputVoltageV,
+    upsOutputVoltageV,
     upsBackupMinutes,
     upsTelemetryMissing,
     routerRestarted,
@@ -2086,6 +2176,18 @@ export async function persistAndNotifySingleProbe(
     }
   }
 
+  if (updated.category === 'router') {
+    collectSingleRouterTraffic(updated, {
+      isReachable: isReachableStatus(updated.lastStatus),
+    }).catch((err) => {
+      console.error(`Traffic collection error for router ${updated.id}:`, err);
+    });
+  } else if (updated.category === 'ups') {
+    collectSingleUpsTelemetry(updated, outcome).catch((err) => {
+      console.error(`UPS telemetry collection error for UPS ${updated.id}:`, err);
+    });
+  }
+
   return updated;
 }
 
@@ -2362,6 +2464,49 @@ export async function runFullPollCycle(): Promise<{
           'critical',
         );
       }
+    }
+
+    const routerDevices = evalResults
+      .filter(({ prev }) => prev.category === 'router')
+      .map(({ prev, outcome }) => ({
+        device: {
+          ...prev,
+          lastStatus: outcome.nextStatus,
+        },
+        isReachable: isReachableStatus(outcome.nextStatus),
+      }));
+
+    if (routerDevices.length > 0) {
+      await runWithConcurrency(routerDevices, 10, async ({ device, isReachable }) => {
+        await collectSingleRouterTraffic(device, { isReachable });
+      }).catch((err) => {
+        console.error('Router traffic cycle warning:', err);
+      });
+      await pruneOldTrafficSamples().catch((err) => {
+        console.error('Traffic sample pruning warning:', err);
+      });
+    }
+
+    const upsItems = evalResults
+      .filter(({ prev }) => prev.category === 'ups')
+      .map(({ prev, outcome }) => ({
+        device: {
+          ...prev,
+          lastStatus: outcome.nextStatus,
+          snmpStatus: outcome.snmpStatus,
+        },
+        outcome,
+      }));
+
+    if (upsItems.length > 0) {
+      await runWithConcurrency(upsItems, 10, async ({ device, outcome }) => {
+        await collectSingleUpsTelemetry(device, outcome);
+      }).catch((err) => {
+        console.error('UPS telemetry cycle warning:', err);
+      });
+      await pruneOldUpsTelemetrySamples().catch((err) => {
+        console.error('UPS telemetry pruning warning:', err);
+      });
     }
 
     const finishedAt = new Date();
