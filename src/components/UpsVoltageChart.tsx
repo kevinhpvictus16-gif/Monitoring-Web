@@ -152,7 +152,7 @@ export function UpsVoltageChart({
     const batteryAreas = buildBatteryMarkAreas(samples);
     const axisLabelColor = isDark ? '#94A3B8' : '#64748B';
     const splitLineColor = isDark ? '#1E2F47' : '#E2E8F0';
-    const tooltipBg = isDark ? '#0D1A2B' : '#FFFFFF';
+    const tooltipBg = isDark ? '#0D1A2B' : '#F8FAFC';
     const tooltipBorder = isDark ? '#2C4364' : '#CBD5E1';
     const tooltipText = isDark ? '#F1F5F9' : '#0F172A';
 
