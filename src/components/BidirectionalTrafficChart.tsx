@@ -1,6 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
 import * as echarts from 'echarts';
 import { formatTrafficBps, type TrafficSamplePoint } from '../types/monitoring';
+
+export interface VisibleTimeRange {
+  startMs: number;
+  endMs: number;
+  isZoomed: boolean;
+  scale: number;
+}
+
+export interface BidirectionalTrafficChartHandle {
+  resetZoom: () => void;
+}
 
 interface BidirectionalTrafficChartProps {
   samples: TrafficSamplePoint[];
@@ -8,7 +19,14 @@ interface BidirectionalTrafficChartProps {
   toIso: string;
   speedMbps: number | null;
   height?: number;
+  onVisibleRangeChange?: (range: VisibleTimeRange) => void;
 }
+
+const GRID_TOP = 24;
+const GRID_RIGHT = 18;
+const GRID_BOTTOM = 34;
+const GRID_LEFT = 64;
+const MIN_ZOOM_SPAN_MS = 10 * 60 * 1000; // 10 minutes max zoom-in
 
 function formatTooltipTimestamp(ms: number): string {
   const d = new Date(ms);
@@ -24,15 +42,23 @@ function formatTooltipTimestamp(ms: number): string {
   });
 }
 
-function formatAxisTime(ms: number, multiDay: boolean): string {
+function formatAxisTime(ms: number, spanMs: number): string {
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return '';
-  if (multiDay) {
+  if (spanMs > 36 * 3600 * 1000) {
     return d.toLocaleString('id-ID', {
       day: '2-digit',
       month: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
+      hour12: false,
+    });
+  }
+  if (spanMs <= 45 * 60 * 1000) {
+    return d.toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
       hour12: false,
     });
   }
@@ -51,18 +77,65 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function BidirectionalTrafficChart({
-  samples,
-  fromIso,
-  toIso,
-  speedMbps,
-  height = 290,
-}: BidirectionalTrafficChartProps) {
+function computeVisibleYBounds(
+  parsedPoints: Array<{ ts: number; inVal: number | null; outVal: number | null }>,
+  startMs: number,
+  endMs: number,
+): { min: number; max: number } {
+  let maxIn = 0;
+  let maxOut = 0;
+
+  for (const pt of parsedPoints) {
+    if (pt.ts < startMs || pt.ts > endMs) continue;
+    if (pt.inVal !== null && pt.inVal > maxIn) maxIn = pt.inVal;
+    if (pt.outVal !== null && Math.abs(pt.outVal) > maxOut) maxOut = Math.abs(pt.outVal);
+  }
+
+  if (maxIn === 0 && maxOut === 0) {
+    return { min: -1_000_000, max: 1_000_000 };
+  }
+
+  const paddedIn = maxIn > 0 ? maxIn * 1.15 : Math.max(100_000, maxOut * 0.25);
+  const paddedOut = maxOut > 0 ? maxOut * 1.15 : Math.max(100_000, maxIn * 0.25);
+  return {
+    min: -paddedOut,
+    max: paddedIn,
+  };
+}
+
+export const BidirectionalTrafficChart = forwardRef<
+  BidirectionalTrafficChartHandle,
+  BidirectionalTrafficChartProps
+>(function BidirectionalTrafficChart(
+  { samples, fromIso, toIso, speedMbps, height = 290, onVisibleRangeChange },
+  ref,
+) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const [isDark, setIsDark] = useState(() =>
     document.documentElement.classList.contains('dark'),
   );
+  const [isZoomed, setIsZoomed] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const parsedPointsRef = useRef<
+    Array<{ ts: number; inVal: number | null; outVal: number | null }>
+  >([]);
+  const fullRangeRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
+  const currentRangeRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
+  const targetRangeRef = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
+  const rafIdRef = useRef<number | null>(null);
+  const lastFrameTimeRef = useRef<number>(0);
+  const lastNotifyTimeRef = useRef<number>(0);
+  const onVisibleRangeChangeRef = useRef(onVisibleRangeChange);
+  onVisibleRangeChangeRef.current = onVisibleRangeChange;
+
+  const dragStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    startRange: { start: number; end: number };
+    plotWidth: number;
+  } | null>(null);
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -75,6 +148,122 @@ export function BidirectionalTrafficChart({
     return () => observer.disconnect();
   }, []);
 
+  const cancelAnimation = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  }, []);
+
+  const emitVisibleRange = useCallback(
+    (startMs: number, endMs: number, force = false) => {
+      const full = fullRangeRef.current;
+      const fullSpan = Math.max(1, full.end - full.start);
+      const span = Math.max(1, endMs - startMs);
+      const zoomed = span < fullSpan * 0.995;
+      const scale = Math.max(1, Math.round((fullSpan / span) * 10) / 10);
+
+      setIsZoomed((prev) => (prev !== zoomed ? zoomed : prev));
+
+      const now = performance.now();
+      if (!force && now - lastNotifyTimeRef.current < 48) return;
+      lastNotifyTimeRef.current = now;
+
+      onVisibleRangeChangeRef.current?.({
+        startMs,
+        endMs,
+        isZoomed: zoomed,
+        scale: zoomed ? scale : 1,
+      });
+    },
+    [],
+  );
+
+  const applyChartDomain = useCallback((startMs: number, endMs: number) => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const spanMs = Math.max(1, endMs - startMs);
+    const yBounds = computeVisibleYBounds(parsedPointsRef.current, startMs, endMs);
+
+    chart.setOption(
+      {
+        xAxis: {
+          min: startMs,
+          max: endMs,
+          axisLabel: {
+            formatter: (val: number) => formatAxisTime(val, spanMs),
+          },
+        },
+        yAxis: {
+          min: yBounds.min,
+          max: yBounds.max,
+        },
+      },
+      { notMerge: false, lazyUpdate: true },
+    );
+  }, []);
+
+  const animateToTarget = useCallback(() => {
+    cancelAnimation();
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) {
+      const target = targetRangeRef.current;
+      currentRangeRef.current = { ...target };
+      applyChartDomain(target.start, target.end);
+      emitVisibleRange(target.start, target.end, true);
+      return;
+    }
+
+    lastFrameTimeRef.current = performance.now();
+    const step = (now: number) => {
+      const dtSec = Math.min(0.05, Math.max(0.001, (now - lastFrameTimeRef.current) / 1000));
+      lastFrameTimeRef.current = now;
+
+      const cur = currentRangeRef.current;
+      const target = targetRangeRef.current;
+      const fullSpan = Math.max(1, fullRangeRef.current.end - fullRangeRef.current.start);
+      const tolerance = Math.max(250, fullSpan * 0.0004);
+
+      const diffStart = target.start - cur.start;
+      const diffEnd = target.end - cur.end;
+
+      if (Math.abs(diffStart) <= tolerance && Math.abs(diffEnd) <= tolerance) {
+        currentRangeRef.current = { start: target.start, end: target.end };
+        applyChartDomain(target.start, target.end);
+        emitVisibleRange(target.start, target.end, true);
+        rafIdRef.current = null;
+        return;
+      }
+
+      const alpha = 1 - Math.exp(-dtSec * 20);
+      const nextStart = cur.start + diffStart * alpha;
+      const nextEnd = cur.end + diffEnd * alpha;
+      currentRangeRef.current = { start: nextStart, end: nextEnd };
+
+      applyChartDomain(nextStart, nextEnd);
+      emitVisibleRange(nextStart, nextEnd, false);
+      rafIdRef.current = requestAnimationFrame(step);
+    };
+
+    rafIdRef.current = requestAnimationFrame(step);
+  }, [applyChartDomain, cancelAnimation, emitVisibleRange]);
+
+  const resetZoom = useCallback(() => {
+    const full = fullRangeRef.current;
+    if (full.end <= full.start) return;
+    targetRangeRef.current = { start: full.start, end: full.end };
+    animateToTarget();
+  }, [animateToTarget]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      resetZoom,
+    }),
+    [resetZoom],
+  );
+
+  // Initialize ECharts instance
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -88,35 +277,45 @@ export function BidirectionalTrafficChart({
     resizeObserver.observe(el);
 
     return () => {
+      cancelAnimation();
       resizeObserver.disconnect();
       instance.dispose();
       chartRef.current = null;
     };
-  }, []);
+  }, [cancelAnimation]);
 
+  // Render full chart series & reset active domain when data/window changes
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
 
-    const fromMs = new Date(fromIso).getTime();
-    const toMs = new Date(toIso).getTime();
-    const multiDay = Number.isFinite(fromMs) && Number.isFinite(toMs) && toMs - fromMs > 36 * 3600 * 1000;
+    cancelAnimation();
+
+    const parsedFrom = new Date(fromIso).getTime();
+    const parsedTo = new Date(toIso).getTime();
 
     const inData: Array<[number, number | null]> = [];
     const outData: Array<[number, number | null]> = [];
+    const parsedPoints: Array<{ ts: number; inVal: number | null; outVal: number | null }> = [];
     const metaByTs = new Map<
       number,
       { inBps: number | null; outBps: number | null; inErrors: number | null; outErrors: number | null }
     >();
 
+    let minDataTs = Infinity;
+    let maxDataTs = -Infinity;
+
     for (const pt of samples) {
       const ts = new Date(pt.recordedAt).getTime();
       if (!Number.isFinite(ts)) continue;
+      if (ts < minDataTs) minDataTs = ts;
+      if (ts > maxDataTs) maxDataTs = ts;
       const inVal = pt.inBps !== null && Number.isFinite(pt.inBps) ? pt.inBps : null;
       const outVal =
         pt.outBps !== null && Number.isFinite(pt.outBps) ? -Math.abs(pt.outBps) : null;
       inData.push([ts, inVal]);
       outData.push([ts, outVal]);
+      parsedPoints.push({ ts, inVal, outVal });
       metaByTs.set(ts, {
         inBps: inVal,
         outBps: pt.outBps,
@@ -124,6 +323,42 @@ export function BidirectionalTrafficChart({
         outErrors: pt.outErrors,
       });
     }
+
+    parsedPointsRef.current = parsedPoints;
+
+    const fullStart = Number.isFinite(parsedFrom)
+      ? parsedFrom
+      : Number.isFinite(minDataTs)
+        ? minDataTs
+        : Date.now() - 3600_000;
+    const fullEnd = Number.isFinite(parsedTo)
+      ? parsedTo
+      : Number.isFinite(maxDataTs)
+        ? maxDataTs
+        : Date.now();
+
+    const fullSpan = Math.max(1, fullEnd - fullStart);
+    const prevFull = fullRangeRef.current;
+    const prevFullSpan = prevFull.end - prevFull.start;
+    const prevCur = currentRangeRef.current;
+    const wasZoomed = prevFullSpan > 0 && prevCur.end - prevCur.start < prevFullSpan * 0.995;
+    const samePresetScale =
+      prevFullSpan > 0 && Math.abs(fullSpan - prevFullSpan) <= 120_000;
+
+    let initStart = fullStart;
+    let initEnd = fullEnd;
+    if (wasZoomed && samePresetScale && prevCur.end > fullStart && prevCur.start < fullEnd) {
+      const preservedSpan = Math.min(fullSpan, prevCur.end - prevCur.start);
+      initStart = Math.max(fullStart, Math.min(fullEnd - preservedSpan, prevCur.start));
+      initEnd = Math.min(fullEnd, initStart + preservedSpan);
+    }
+
+    fullRangeRef.current = { start: fullStart, end: fullEnd };
+    currentRangeRef.current = { start: initStart, end: initEnd };
+    targetRangeRef.current = { start: initStart, end: initEnd };
+
+    const initSpan = Math.max(1, initEnd - initStart);
+    const yBounds = computeVisibleYBounds(parsedPoints, initStart, initEnd);
 
     const inColor = isDark ? '#22C55E' : '#10B981';
     const outColor = isDark ? '#60A5FA' : '#3B82F6';
@@ -139,10 +374,10 @@ export function BidirectionalTrafficChart({
       {
         animation: false,
         grid: {
-          top: 24,
-          right: 18,
-          bottom: 34,
-          left: 64,
+          top: GRID_TOP,
+          right: GRID_RIGHT,
+          bottom: GRID_BOTTOM,
+          left: GRID_LEFT,
         },
         tooltip: {
           trigger: 'axis',
@@ -164,6 +399,7 @@ export function BidirectionalTrafficChart({
             },
           },
           formatter: (params: unknown) => {
+            if (dragStateRef.current?.active) return '';
             const list = Array.isArray(params) ? params : [];
             if (list.length === 0) return '';
             const first = list[0] as { value?: [number, number | null] };
@@ -212,8 +448,8 @@ export function BidirectionalTrafficChart({
         },
         xAxis: {
           type: 'time',
-          min: Number.isFinite(fromMs) ? fromMs : undefined,
-          max: Number.isFinite(toMs) ? toMs : undefined,
+          min: initStart,
+          max: initEnd,
           boundaryGap: false,
           axisLine: {
             lineStyle: { color: splitLineColor },
@@ -226,7 +462,7 @@ export function BidirectionalTrafficChart({
             color: axisLabelColor,
             fontSize: 11,
             fontFamily: 'JetBrains Mono, monospace',
-            formatter: (val: number) => formatAxisTime(val, multiDay),
+            formatter: (val: number) => formatAxisTime(val, initSpan),
           },
           splitLine: {
             show: true,
@@ -242,6 +478,8 @@ export function BidirectionalTrafficChart({
           name: 'bps',
           nameLocation: 'end',
           nameGap: 8,
+          min: yBounds.min,
+          max: yBounds.max,
           nameTextStyle: {
             color: axisLabelColor,
             fontSize: 11,
@@ -273,7 +511,6 @@ export function BidirectionalTrafficChart({
             symbol: 'circle',
             symbolSize: 5,
             connectNulls: false,
-            sampling: 'lttb',
             lineStyle: {
               width: 1.5,
               color: inColor,
@@ -307,7 +544,6 @@ export function BidirectionalTrafficChart({
             symbol: 'circle',
             symbolSize: 5,
             connectNulls: false,
-            sampling: 'lttb',
             lineStyle: {
               width: 1.5,
               color: outColor,
@@ -327,14 +563,148 @@ export function BidirectionalTrafficChart({
       },
       { notMerge: true },
     );
-  }, [samples, fromIso, toIso, speedMbps, isDark]);
+
+    emitVisibleRange(initStart, initEnd, true);
+  }, [samples, fromIso, toIso, speedMbps, isDark, cancelAnimation, emitVisibleRange]);
+
+  // Cursor-anchored Ctrl/Cmd + Wheel zoom & drag-to-pan listeners
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const full = fullRangeRef.current;
+      const fullSpan = full.end - full.start;
+      if (fullSpan <= 0) return;
+
+      const minSpan = Math.min(fullSpan, MIN_ZOOM_SPAN_MS);
+      const target = targetRangeRef.current;
+      const currentSpan = Math.max(minSpan, target.end - target.start);
+
+      const rect = el.getBoundingClientRect();
+      const plotWidth = Math.max(1, rect.width - GRID_LEFT - GRID_RIGHT);
+      const offsetX = e.clientX - rect.left;
+      const ratio = Math.min(1, Math.max(0, (offsetX - GRID_LEFT) / plotWidth));
+      const anchorTs = target.start + ratio * currentSpan;
+
+      const normalizedDelta =
+        e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 240 : e.deltaY;
+      const clampedDelta = Math.max(-240, Math.min(240, normalizedDelta));
+      if (clampedDelta === 0) return;
+
+      const scaleFactor = Math.exp(clampedDelta * 0.0024);
+      let nextSpan = Math.min(fullSpan, Math.max(minSpan, currentSpan * scaleFactor));
+
+      if (nextSpan >= fullSpan * 0.995) {
+        targetRangeRef.current = { start: full.start, end: full.end };
+        animateToTarget();
+        return;
+      }
+
+      let nextStart = anchorTs - ratio * nextSpan;
+      let nextEnd = nextStart + nextSpan;
+
+      if (nextStart < full.start) {
+        nextStart = full.start;
+        nextEnd = Math.min(full.end, nextStart + nextSpan);
+      }
+      if (nextEnd > full.end) {
+        nextEnd = full.end;
+        nextStart = Math.max(full.start, nextEnd - nextSpan);
+      }
+
+      targetRangeRef.current = { start: nextStart, end: nextEnd };
+      animateToTarget();
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const full = fullRangeRef.current;
+      const fullSpan = full.end - full.start;
+      const cur = currentRangeRef.current;
+      if (cur.end - cur.start >= fullSpan * 0.995) return;
+
+      const rect = el.getBoundingClientRect();
+      const offsetX = e.clientX - rect.left;
+      if (offsetX < GRID_LEFT || offsetX > rect.width - GRID_RIGHT) return;
+
+      cancelAnimation();
+      const plotWidth = Math.max(1, rect.width - GRID_LEFT - GRID_RIGHT);
+      dragStateRef.current = {
+        active: true,
+        startX: e.clientX,
+        startRange: { ...cur },
+        plotWidth,
+      };
+      setIsDragging(true);
+      chartRef.current?.dispatchAction({ type: 'hideTip' });
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const drag = dragStateRef.current;
+      if (!drag?.active) return;
+
+      const full = fullRangeRef.current;
+      const span = drag.startRange.end - drag.startRange.start;
+      const dx = e.clientX - drag.startX;
+      const dtMs = -(dx / drag.plotWidth) * span;
+
+      let nextStart = drag.startRange.start + dtMs;
+      let nextEnd = nextStart + span;
+
+      if (nextStart < full.start) {
+        nextStart = full.start;
+        nextEnd = nextStart + span;
+      }
+      if (nextEnd > full.end) {
+        nextEnd = full.end;
+        nextStart = nextEnd - span;
+      }
+
+      currentRangeRef.current = { start: nextStart, end: nextEnd };
+      targetRangeRef.current = { start: nextStart, end: nextEnd };
+      applyChartDomain(nextStart, nextEnd);
+      emitVisibleRange(nextStart, nextEnd, false);
+    };
+
+    const handlePointerUp = () => {
+      if (!dragStateRef.current?.active) return;
+      dragStateRef.current = null;
+      setIsDragging(false);
+      const cur = currentRangeRef.current;
+      emitVisibleRange(cur.start, cur.end, true);
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    el.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+
+    return () => {
+      el.removeEventListener('wheel', handleWheel);
+      el.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [animateToTarget, applyChartDomain, cancelAnimation, emitVisibleRange]);
 
   return (
     <div
       ref={containerRef}
+      onDoubleClick={() => {
+        if (isZoomed) resetZoom();
+      }}
       style={{ height: `${height}px` }}
-      className="w-full"
-      aria-label="Grafik traffic router dua arah IN dan OUT"
+      className={`w-full select-none ${
+        isDragging ? 'cursor-grabbing' : isZoomed ? 'cursor-grab' : 'cursor-crosshair'
+      }`}
+      aria-label="Grafik traffic router dua arah IN dan OUT. Gunakan Ctrl dan Scroll untuk zoom."
     />
   );
-}
+});

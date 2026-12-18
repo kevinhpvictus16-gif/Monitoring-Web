@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
@@ -17,9 +17,15 @@ import {
   type Device,
   type RouterInterface,
   type RouterTrafficResponse,
+  type TrafficInterfaceStats,
+  type TrafficSamplePoint,
   type UserRole,
 } from '../types/monitoring';
-import { BidirectionalTrafficChart } from './BidirectionalTrafficChart';
+import {
+  BidirectionalTrafficChart,
+  type BidirectionalTrafficChartHandle,
+  type VisibleTimeRange,
+} from './BidirectionalTrafficChart';
 import { DeviceStatusIndicator, RouterSnmpBadge } from './StatusIndicator';
 
 interface TrafficViewProps {
@@ -63,6 +69,97 @@ function formatRangeSummary(fromIso: string, toIso: string): string {
   return `${fmt(fromIso)}  ->  ${fmt(toIso)}`;
 }
 
+function formatZoomWindowLabel(startMs: number, endMs: number): string {
+  const sameDay =
+    new Date(startMs).toDateString() === new Date(endMs).toDateString();
+  const fmt = (ms: number) => {
+    const d = new Date(ms);
+    if (sameDay) {
+      return d.toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
+    }
+    return d.toLocaleString('id-ID', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  };
+  return `${fmt(startMs)} - ${fmt(endMs)}`;
+}
+
+function computeVisibleTrafficStats(
+  samples: TrafficSamplePoint[],
+  range: VisibleTimeRange,
+  speedMbps: number | null,
+): TrafficInterfaceStats {
+  let sumIn = 0;
+  let countIn = 0;
+  let sumOut = 0;
+  let countOut = 0;
+  let maxIn: number | null = null;
+  let maxOut: number | null = null;
+  let currentIn: number | null = null;
+  let currentOut: number | null = null;
+  let totalInErrors = 0;
+  let totalOutErrors = 0;
+  let gapCount = 0;
+  let sampleCount = 0;
+
+  for (const pt of samples) {
+    const ts = new Date(pt.recordedAt).getTime();
+    if (!Number.isFinite(ts) || ts < range.startMs || ts > range.endMs) continue;
+    sampleCount++;
+    if (pt.inBps === null && pt.outBps === null) {
+      gapCount++;
+      continue;
+    }
+    if (pt.inBps !== null) {
+      sumIn += pt.inBps;
+      countIn++;
+      if (maxIn === null || pt.inBps > maxIn) maxIn = pt.inBps;
+      currentIn = pt.inBps;
+    }
+    if (pt.outBps !== null) {
+      sumOut += pt.outBps;
+      countOut++;
+      if (maxOut === null || pt.outBps > maxOut) maxOut = pt.outBps;
+      currentOut = pt.outBps;
+    }
+    if (pt.inErrors && pt.inErrors > 0) totalInErrors += pt.inErrors;
+    if (pt.outErrors && pt.outErrors > 0) totalOutErrors += pt.outErrors;
+  }
+
+  const avgIn = countIn > 0 ? Math.round((sumIn / countIn) * 100) / 100 : null;
+  const avgOut = countOut > 0 ? Math.round((sumOut / countOut) * 100) / 100 : null;
+  const capacityBps = speedMbps && speedMbps > 0 ? speedMbps * 1_000_000 : null;
+  const pct = (bps: number | null) =>
+    bps !== null && capacityBps
+      ? Math.round((bps / capacityBps) * 10_000) / 100
+      : null;
+
+  return {
+    currentInBps: currentIn,
+    currentOutBps: currentOut,
+    avgInBps: avgIn,
+    avgOutBps: avgOut,
+    maxInBps: maxIn,
+    maxOutBps: maxOut,
+    avgUtilInPct: pct(avgIn),
+    avgUtilOutPct: pct(avgOut),
+    peakUtilInPct: pct(maxIn),
+    peakUtilOutPct: pct(maxOut),
+    totalInErrors: Math.round(totalInErrors),
+    totalOutErrors: Math.round(totalOutErrors),
+    sampleCount,
+    gapCount,
+  };
+}
+
 export function TrafficView({
   devices,
   selectedRouterId,
@@ -94,6 +191,10 @@ export function TrafficView({
     }
   }, [activeRouter, selectedRouterId, onSelectRouterId]);
 
+  useEffect(() => {
+    setZoomByIf({});
+  }, [activeRouter?.id]);
+
   const [preset, setPreset] = useState<RangePreset>('24h');
   const [customFrom, setCustomFrom] = useState(() => {
     const { from } = getRangeFromPreset('24h');
@@ -108,6 +209,9 @@ export function TrafficView({
   const [trafficData, setTrafficData] = useState<RouterTrafficResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [zoomByIf, setZoomByIf] = useState<Record<number, VisibleTimeRange>>({});
+  const [syncMetricsToZoom, setSyncMetricsToZoom] = useState(true);
+  const chartRefs = useRef<Record<number, BidirectionalTrafficChartHandle | null>>({});
 
   // Interface selector drawer/panel state
   const [interfaceModalOpen, setInterfaceModalOpen] = useState(false);
@@ -561,9 +665,16 @@ export function TrafficView({
       {monitoredSeries.map(({ interface: iface, samples, stats }) => {
         const isUp = iface.operStatus === 'up';
         const isDown = iface.operStatus === 'down';
+        const zoomState = zoomByIf[iface.ifIndex];
+        const isChartZoomed = Boolean(zoomState?.isZoomed);
+        const displayedStats =
+          isChartZoomed && syncMetricsToZoom && zoomState
+            ? computeVisibleTrafficStats(samples, zoomState, iface.speedMbps)
+            : stats;
+
         return (
           <article
-            key={iface.ifIndex}
+            key={`${activeRouter?.id ?? 'none'}-${iface.ifIndex}`}
             className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden"
           >
             {/* Card Header matching Mentor Reference: Left "Traffic - <label>", Right "<label> @ <IP>" */}
@@ -599,7 +710,40 @@ export function TrafficView({
             </div>
 
             {/* Chart Area */}
-            <div className="px-3 sm:px-5 pt-3 pb-2">
+            <div className="px-3 sm:px-5 pt-2.5 pb-2">
+              {samples.length > 0 && (
+                <div className="px-1 pb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span className="tabular-nums">
+                    {isChartZoomed && zoomState
+                      ? `Rentang terlihat: ${formatZoomWindowLabel(zoomState.startMs, zoomState.endMs)} · Geser grafik untuk pan`
+                      : 'Ctrl + Scroll untuk zoom'}
+                  </span>
+                  <div className="flex items-center gap-2.5">
+                    {isChartZoomed && (
+                      <button
+                        type="button"
+                        onClick={() => setSyncMetricsToZoom((v) => !v)}
+                        className="text-[11px] font-medium text-slate-500 hover:text-[#1E293B] dark:hover:text-slate-200 underline-offset-2 hover:underline cursor-pointer"
+                      >
+                        {syncMetricsToZoom ? 'Metrik: rentang zoom' : 'Metrik: rentang penuh'}
+                      </button>
+                    )}
+                    <span className="font-mono tabular-nums text-slate-500">
+                      {isChartZoomed && zoomState ? `${zoomState.scale.toFixed(1)}x` : '1x'}
+                    </span>
+                    {isChartZoomed && (
+                      <button
+                        type="button"
+                        onClick={() => chartRefs.current[iface.ifIndex]?.resetZoom()}
+                        className="px-2 py-0.5 text-[11px] font-medium text-[#1E293B] bg-slate-100 hover:bg-slate-200 border border-[#E2E8F0] dark:text-slate-200 dark:bg-[#182840] dark:hover:bg-[#1E314D] dark:border-[#2C4364] rounded transition-colors cursor-pointer"
+                      >
+                        Reset Zoom
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {samples.length === 0 ? (
                 <div className="h-[240px] flex flex-col items-center justify-center text-center px-4">
                   <p className="text-xs font-semibold text-slate-700">
@@ -611,11 +755,20 @@ export function TrafficView({
                 </div>
               ) : (
                 <BidirectionalTrafficChart
+                  ref={(instance) => {
+                    chartRefs.current[iface.ifIndex] = instance;
+                  }}
                   samples={samples}
                   fromIso={trafficData?.from ?? activeWindow.from.toISOString()}
                   toIso={trafficData?.to ?? activeWindow.to.toISOString()}
                   speedMbps={iface.speedMbps}
                   height={290}
+                  onVisibleRangeChange={(range) => {
+                    setZoomByIf((prev) => ({
+                      ...prev,
+                      [iface.ifIndex]: range,
+                    }));
+                  }}
                 />
               )}
 
@@ -657,19 +810,21 @@ export function TrafficView({
                       IN (Masuk)
                     </td>
                     <td className="px-4 py-2 text-right font-semibold text-[#1E293B]">
-                      {formatTrafficBps(stats.currentInBps)}
+                      {formatTrafficBps(displayedStats.currentInBps)}
                     </td>
                     <td className="px-4 py-2 text-right text-slate-600">
-                      {formatTrafficBps(stats.avgInBps)}
+                      {formatTrafficBps(displayedStats.avgInBps)}
                     </td>
                     <td className="px-4 py-2 text-right font-semibold text-[#1E293B]">
-                      {formatTrafficBps(stats.maxInBps)}
+                      {formatTrafficBps(displayedStats.maxInBps)}
                     </td>
                     <td className="px-4 py-2 text-right text-slate-600">
-                      {stats.peakUtilInPct !== null ? `${stats.peakUtilInPct.toFixed(1)}%` : '-'}
+                      {displayedStats.peakUtilInPct !== null
+                        ? `${displayedStats.peakUtilInPct.toFixed(1)}%`
+                        : '-'}
                     </td>
                     <td className="px-5 py-2 text-right text-slate-600">
-                      {stats.totalInErrors}
+                      {displayedStats.totalInErrors}
                     </td>
                   </tr>
                   <tr>
@@ -677,27 +832,32 @@ export function TrafficView({
                       OUT (Keluar)
                     </td>
                     <td className="px-4 py-2 text-right font-semibold text-[#1E293B]">
-                      {formatTrafficBps(stats.currentOutBps)}
+                      {formatTrafficBps(displayedStats.currentOutBps)}
                     </td>
                     <td className="px-4 py-2 text-right text-slate-600">
-                      {formatTrafficBps(stats.avgOutBps)}
+                      {formatTrafficBps(displayedStats.avgOutBps)}
                     </td>
                     <td className="px-4 py-2 text-right font-semibold text-[#1E293B]">
-                      {formatTrafficBps(stats.maxOutBps)}
+                      {formatTrafficBps(displayedStats.maxOutBps)}
                     </td>
                     <td className="px-4 py-2 text-right text-slate-600">
-                      {stats.peakUtilOutPct !== null ? `${stats.peakUtilOutPct.toFixed(1)}%` : '-'}
+                      {displayedStats.peakUtilOutPct !== null
+                        ? `${displayedStats.peakUtilOutPct.toFixed(1)}%`
+                        : '-'}
                     </td>
                     <td className="px-5 py-2 text-right text-slate-600">
-                      {stats.totalOutErrors}
+                      {displayedStats.totalOutErrors}
                     </td>
                   </tr>
                 </tbody>
               </table>
               <div className="px-5 py-2 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                 <span className="font-mono tabular-nums">
-                  {stats.sampleCount} sampel tercatat
-                  {stats.gapCount > 0 ? ` · ${stats.gapCount} interval terputus/gap` : ''}
+                  {displayedStats.sampleCount} sampel{' '}
+                  {isChartZoomed && syncMetricsToZoom ? 'pada rentang zoom' : 'tercatat'}
+                  {displayedStats.gapCount > 0
+                    ? ` · ${displayedStats.gapCount} interval terputus/gap`
+                    : ''}
                 </span>
                 <span className="tabular-nums">
                   Sampel terakhir: {formatDateTime(iface.lastSampledAt)}
