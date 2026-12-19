@@ -24,10 +24,15 @@ import {
 
 interface SettingsViewProps {
   currentUser: AppUser;
+  section?: 'users' | 'telegram';
   onNotify?: (text: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
-export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
+export function SettingsView({
+  currentUser,
+  section = 'users',
+  onNotify,
+}: SettingsViewProps) {
   const [settings, setSettings] = useState<TelegramSettings | null>(null);
   const [hasBotToken, setHasBotToken] = useState(false);
   const [logs, setLogs] = useState<AlertLog[]>([]);
@@ -323,10 +328,17 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
     }
   };
 
-  if (loading && !settings) {
+  useEffect(() => {
+    setFeedback(null);
+    setError(null);
+  }, [section]);
+
+  if (loading && ((section === 'telegram' && !settings) || (section === 'users' && isAdmin && usersList.length === 0))) {
     return (
       <div className="text-xs text-slate-600 dark:text-slate-400 p-4">
-        Memuat pengaturan...
+        {section === 'telegram'
+          ? 'Memuat pengaturan Telegram...'
+          : 'Memuat data pengguna...'}
       </div>
     );
   }
@@ -335,8 +347,15 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
     <div className="space-y-6 max-w-5xl">
       <div>
         <h2 className="text-xl font-display font-bold text-[#1E293B] dark:text-slate-50 tracking-tight">
-          Pengaturan Sistem
+          {section === 'telegram' ? 'Pengaturan Telegram' : 'Pengaturan Pengguna'}
         </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+          {section === 'telegram'
+            ? 'Konfigurasi notifikasi bot Telegram, IP referensi monitor, dan riwayat pengiriman alert.'
+            : isAdmin
+              ? 'Kelola akun pengguna serta perbarui password akun Anda.'
+              : 'Perbarui password akun Anda.'}
+        </p>
       </div>
 
       {feedback && (
@@ -351,7 +370,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
       )}
 
       {/* Admin User Management Card */}
-      {isAdmin && (
+      {section === 'users' && isAdmin && (
         <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -464,6 +483,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
       )}
 
       {/* Telegram Alert & Reference IP Card */}
+      {section === 'telegram' && (
       <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
           <div>
@@ -692,8 +712,10 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
           )}
         </div>
       </div>
+      )}
 
       {/* Change Own Password Card */}
+      {section === 'users' && (
       <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-xl p-6 space-y-4">
         <div className="flex items-center gap-2">
           <KeyRound className="w-4 h-4 text-[#0A589C] dark:text-[#60A5FA]" />
@@ -739,6 +761,7 @@ export function SettingsView({ currentUser, onNotify }: SettingsViewProps) {
           </button>
         </form>
       </div>
+      )}
 
       {/* Create User Modal */}
       <AnimatePresence>
