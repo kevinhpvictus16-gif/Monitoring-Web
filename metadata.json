@@ -1,6 +1,0 @@
-{
-  "name": "NetGov Monitor",
-  "description": "Web monitoring jaringan instansi pemerintahan (Router, Switch, Distri, Access Point, Baterai UPS) per 60 detik dengan SNMP, alert Telegram, dan sistem tiketing.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
