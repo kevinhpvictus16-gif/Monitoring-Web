@@ -54,12 +54,14 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F4F6F9] bg-[radial-gradient(#CBD5E1_1px,transparent_1px)] dark:bg-[#0B1320] dark:bg-[radial-gradient(#23354F_1px,transparent_1px)] [background-size:24px_24px] flex flex-col justify-center items-center px-6 py-12">
+    <div
+      className="relative min-h-screen flex flex-col justify-center items-center px-6 py-12 bg-[#F4F6F9] dark:bg-[#0B1320]"
+    >
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        className="w-full max-w-md bg-white border border-[#E2E8F0] rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/50 overflow-hidden"
+        transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+        className="relative z-10 w-full max-w-md bg-white/90 dark:bg-[#132033]/90 backdrop-blur-md border border-[#E2E8F0]/90 dark:border-[#1E2F47] rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/50 overflow-hidden"
       >
         <div className="h-[3px] w-full bg-[#E5980A]" aria-hidden="true" />
         <div className="p-8">

@@ -1590,6 +1590,7 @@ export default function App() {
                 {activeTab === 'tickets' && (
                   <TicketsView
                     devices={allDevices}
+                    userRole={appUser.role}
                     refreshKey={ticketRefreshKey}
                     onOpenCreateModal={() => {
                       setTicketDeviceTarget(null);

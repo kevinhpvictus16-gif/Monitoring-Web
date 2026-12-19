@@ -2249,6 +2249,57 @@ async function startServer() {
     },
   );
 
+  // Admin-only ticket deletion (cascades actions/attachments and removes physical files from uploads/)
+  app.delete('/api/tickets/:id', requireAuth, requireAdmin, async (req, res) => {
+    try {
+      const ticketId = Number(req.params.id);
+      if (!Number.isInteger(ticketId) || ticketId <= 0) {
+        res.status(400).json({ error: 'ID tiket tidak valid.' });
+        return;
+      }
+
+      const existing = await db
+        .select()
+        .from(tickets)
+        .where(eq(tickets.id, ticketId))
+        .limit(1);
+
+      if (existing.length === 0) {
+        res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+        return;
+      }
+
+      const attachmentsToDelete = await db
+        .select()
+        .from(ticketAttachments)
+        .where(eq(ticketAttachments.ticketId, ticketId));
+
+      await db.delete(tickets).where(eq(tickets.id, ticketId));
+
+      let deletedFiles = 0;
+      for (const att of attachmentsToDelete) {
+        const safePath = resolveSafeUploadPath(att.fileName);
+        if (safePath && fs.existsSync(safePath)) {
+          try {
+            fs.unlinkSync(safePath);
+            deletedFiles += 1;
+          } catch (unlinkErr) {
+            console.warn('Failed to unlink ticket attachment file:', att.fileName, unlinkErr);
+          }
+        }
+      }
+
+      res.json({
+        deletedId: ticketId,
+        deletedTicketNumber: existing[0].ticketNumber,
+        deletedAttachments: deletedFiles,
+      });
+    } catch (error) {
+      console.error('Failed to delete ticket:', error);
+      res.status(500).json({ error: 'Gagal menghapus tiket gangguan.' });
+    }
+  });
+
   // Telegram alert settings & reference IP guard (chatId masked as ****)
   app.get('/api/settings/telegram', requireAuth, async (_req, res) => {
     try {

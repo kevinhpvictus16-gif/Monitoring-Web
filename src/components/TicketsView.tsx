@@ -27,6 +27,7 @@ import {
   type TicketAttachment,
   type TicketPriority,
   type TicketStatus,
+  type UserRole,
 } from '../types/monitoring';
 import { TicketStatusIndicator } from './StatusIndicator';
 
@@ -54,9 +55,23 @@ export function CreateTicketModal({
   const [priority, setPriority] = useState<TicketPriority>('high');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const devicesRef = useRef(devices);
+  devicesRef.current = devices;
+
+  const prevOpenRef = useRef(false);
+  const prevPreselectedIdRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !prevOpenRef.current;
+    const preselectedId = preselectedDevice?.id ?? null;
+    const preselectedChanged = open && preselectedId !== prevPreselectedIdRef.current;
+
+    prevOpenRef.current = open;
+    prevPreselectedIdRef.current = open ? preselectedId : null;
+
+    if (!justOpened && !preselectedChanged) return;
+
+    const currentDevices = devicesRef.current;
     if (preselectedDevice) {
       setSelectedDeviceId(String(preselectedDevice.id));
       setManualName(preselectedDevice.name);
@@ -68,7 +83,7 @@ export function CreateTicketModal({
       );
       setCause(preselectedDevice.lastError ?? '');
     } else {
-      setSelectedDeviceId(devices[0] ? String(devices[0].id) : 'manual');
+      setSelectedDeviceId(currentDevices[0] ? String(currentDevices[0].id) : 'manual');
       setManualName('');
       setManualIp('');
       setTitle('');
@@ -77,7 +92,15 @@ export function CreateTicketModal({
     setInitialAction('');
     setPriority('high');
     setError(null);
-  }, [open, preselectedDevice, devices]);
+  }, [open, preselectedDevice]);
+
+  // If the modal opened before devices finished loading, fill only selectedDeviceId without resetting user input.
+  useEffect(() => {
+    if (!open || preselectedDevice) return;
+    if (selectedDeviceId === '' && devices.length > 0) {
+      setSelectedDeviceId(String(devices[0].id));
+    }
+  }, [open, preselectedDevice, selectedDeviceId, devices]);
 
   useEffect(() => {
     if (!open) return;
@@ -311,6 +334,7 @@ export function CreateTicketModal({
 
 interface TicketsViewProps {
   devices: Device[];
+  userRole?: UserRole;
   refreshKey?: number;
   onOpenCreateModal: () => void;
   onNotify?: (text: string, tone?: 'success' | 'error' | 'info') => void;
@@ -318,10 +342,12 @@ interface TicketsViewProps {
 
 export function TicketsView({
   devices: _devices,
+  userRole = 'technician',
   refreshKey = 0,
   onOpenCreateModal,
   onNotify,
 }: TicketsViewProps) {
+  const isAdmin = userRole === 'admin';
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -346,6 +372,8 @@ export function TicketsView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadCaption, setUploadCaption] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletingTicket, setDeletingTicket] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -371,11 +399,13 @@ export function TicketsView({
   }, [statusFilter, search, refreshKey]);
 
   useEffect(() => {
-    if (!activeTicket && !previewUrl) return;
+    if (!activeTicket && !previewUrl && !deleteConfirmOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (previewUrl) {
           setPreviewUrl(null);
+        } else if (deleteConfirmOpen) {
+          setDeleteConfirmOpen(false);
         } else {
           setActiveTicket(null);
         }
@@ -383,7 +413,33 @@ export function TicketsView({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeTicket, previewUrl]);
+  }, [activeTicket, previewUrl, deleteConfirmOpen]);
+
+  const handleDeleteTicket = async () => {
+    if (!activeTicket || !isAdmin || deletingTicket) return;
+    setDeletingTicket(true);
+    try {
+      const ticketNumber = activeTicket.ticketNumber;
+      const res = await authFetch(`/api/tickets/${activeTicket.id}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onNotify?.(data.error ?? 'Gagal menghapus tiket.', 'error');
+        return;
+      }
+      setDeleteConfirmOpen(false);
+      setActiveTicket(null);
+      setActions([]);
+      setAttachments([]);
+      await loadTickets();
+      onNotify?.(`Tiket ${ticketNumber} berhasil dihapus beserta lampirannya.`, 'info');
+    } catch {
+      onNotify?.('Gagal menghapus tiket.', 'error');
+    } finally {
+      setDeletingTicket(false);
+    }
+  };
 
   const openTicketDetail = async (ticketId: number) => {
     setLoadingDetail(true);
@@ -749,8 +805,19 @@ export function TicketsView({
                     {activeTicket.title}
                   </h3>
                 </div>
-                <div className="flex items-center gap-3 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
                   <TicketStatusIndicator status={activeTicket.status} />
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteConfirmOpen(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-red-600 dark:text-red-400 bg-red-50/70 dark:bg-red-500/10 border border-red-200/80 dark:border-red-500/25 rounded-lg hover:bg-red-100 dark:hover:bg-red-500/20 transition-colors cursor-pointer"
+                      title="Hapus tiket (khusus Admin)"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Hapus</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setActiveTicket(null)}
@@ -1010,6 +1077,73 @@ export function TicketsView({
                   </div>
                 </div>
               )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Delete Ticket Confirmation Modal (Admin Only) */}
+      <AnimatePresence>
+        {deleteConfirmOpen && activeTicket && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => !deletingTicket && setDeleteConfirmOpen(false)}
+            className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 6 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-ticket-dialog-title"
+              className="w-full max-w-sm bg-white dark:bg-[#132033] border border-slate-200 dark:border-[#1E2F47] rounded-xl shadow-xl overflow-hidden"
+            >
+              <div className="p-5 space-y-2.5">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-lg bg-red-50 dark:bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                    <Trash2 className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3
+                      id="delete-ticket-dialog-title"
+                      className="text-sm font-display font-bold text-slate-900 dark:text-slate-50"
+                    >
+                      Hapus Tiket Permanen?
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                      Tiket{' '}
+                      <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                        {activeTicket.ticketNumber}
+                      </span>{' '}
+                      ({activeTicket.title}) beserta seluruh catatan tindakan dan file lampirannya akan dihapus permanen.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="px-5 py-3.5 bg-slate-50 dark:bg-[#0D1A2B] border-t border-slate-200 dark:border-[#1E2F47] flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={deletingTicket}
+                  onClick={() => setDeleteConfirmOpen(false)}
+                  className="px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#182840] border border-slate-200 dark:border-[#1E2F47] rounded-lg hover:bg-slate-100 dark:hover:bg-[#1E314D] disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingTicket}
+                  onClick={handleDeleteTicket}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer"
+                >
+                  {deletingTicket ? 'Menghapus...' : 'Ya, Hapus Tiket'}
+                </button>
+              </div>
             </motion.div>
           </motion.div>
         )}
