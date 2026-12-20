@@ -526,4 +526,43 @@ export function formatVoltageV(volts: number | null | undefined): string {
   return `${volts.toFixed(1)} V`;
 }
 
+export type DashboardChartRange = '24h' | '7d';
 
+export type DashboardDonutCategoryKey = 'router' | 'switch' | 'ap' | 'ups';
+
+export interface DashboardCategoryItem {
+  key: DashboardDonutCategoryKey;
+  label: string;
+  count: number;
+}
+
+export interface DashboardTrendPoint {
+  bucketKey: string;
+  label: string;
+  fullLabel: string;
+  unreachable: number;
+  slow: number;
+}
+
+export interface DashboardSlowestDevice {
+  id: number;
+  name: string;
+  ipAddress: string;
+  location: string;
+  category: string;
+  lastStatus: string;
+  lastLatencyMs: number;
+  latencyThresholdMs: number;
+}
+
+export interface DashboardChartsResponse {
+  range: DashboardChartRange;
+  trends: DashboardTrendPoint[];
+  totals: {
+    unreachable: number;
+    slow: number;
+  };
+  totalUnits: number;
+  categoryDistribution: DashboardCategoryItem[];
+  slowestDevices?: DashboardSlowestDevice[];
+}

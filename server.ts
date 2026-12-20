@@ -2,7 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import express from 'express';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
@@ -1028,6 +1028,214 @@ async function startServer() {
     } catch (error) {
       console.error('Failed to load devices:', error);
       res.status(500).json({ error: 'Gagal memuat daftar perangkat.' });
+    }
+  });
+
+  app.get('/api/dashboard/charts', requireAuth, async (req, res) => {
+    try {
+      const range = req.query.range === '7d' ? '7d' : '24h';
+      const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+      const MONTHS_ID = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'Mei',
+        'Jun',
+        'Jul',
+        'Agu',
+        'Sep',
+        'Okt',
+        'Nov',
+        'Des',
+      ];
+      const nowMs = Date.now();
+      const wibNow = new Date(nowMs + WIB_OFFSET_MS);
+
+      const buckets: Array<{
+        bucketKey: string;
+        label: string;
+        fullLabel: string;
+        unreachable: number;
+        slow: number;
+      }> = [];
+      const bucketMap = new Map<string, (typeof buckets)[number]>();
+
+      let fromUtcDate: Date;
+
+      if (range === '7d') {
+        const todayStartWibMs = Date.UTC(
+          wibNow.getUTCFullYear(),
+          wibNow.getUTCMonth(),
+          wibNow.getUTCDate(),
+        );
+        const startWibMs = todayStartWibMs - 6 * 86_400_000;
+        fromUtcDate = new Date(startWibMs - WIB_OFFSET_MS);
+
+        for (let i = 0; i < 7; i++) {
+          const dayWibMs = startWibMs + i * 86_400_000;
+          const d = new Date(dayWibMs);
+          const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+          const shortDate = `${d.getUTCDate()} ${MONTHS_ID[d.getUTCMonth()]}`;
+          const entry = {
+            bucketKey: key,
+            label: shortDate,
+            fullLabel: `${shortDate} ${d.getUTCFullYear()} (WIB)`,
+            unreachable: 0,
+            slow: 0,
+          };
+          buckets.push(entry);
+          bucketMap.set(key, entry);
+        }
+      } else {
+        const currentHourWibMs = Date.UTC(
+          wibNow.getUTCFullYear(),
+          wibNow.getUTCMonth(),
+          wibNow.getUTCDate(),
+          wibNow.getUTCHours(),
+        );
+        const startWibMs = currentHourWibMs - 23 * 3_600_000;
+        fromUtcDate = new Date(startWibMs - WIB_OFFSET_MS);
+
+        for (let i = 0; i < 24; i++) {
+          const hourWibMs = startWibMs + i * 3_600_000;
+          const d = new Date(hourWibMs);
+          const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}-${String(d.getUTCHours()).padStart(2, '0')}`;
+          const hh = String(d.getUTCHours()).padStart(2, '0');
+          const entry = {
+            bucketKey: key,
+            label: `${hh}:00`,
+            fullLabel: `${d.getUTCDate()} ${MONTHS_ID[d.getUTCMonth()]}, ${hh}:00 WIB`,
+            unreachable: 0,
+            slow: 0,
+          };
+          buckets.push(entry);
+          bucketMap.set(key, entry);
+        }
+      }
+
+      const [logs, allDeviceRows] = await Promise.all([
+        db
+          .select({
+            status: deviceLogs.status,
+            message: deviceLogs.message,
+            checkedAt: deviceLogs.checkedAt,
+          })
+          .from(deviceLogs)
+          .where(
+            and(
+              gte(deviceLogs.checkedAt, fromUtcDate),
+              inArray(deviceLogs.status, ['unreachable', 'location_down', 'slow']),
+            ),
+          ),
+        db
+          .select({
+            id: devices.id,
+            name: devices.name,
+            ipAddress: devices.ipAddress,
+            location: devices.location,
+            category: devices.category,
+            lastStatus: devices.lastStatus,
+            lastLatencyMs: devices.lastLatencyMs,
+            latencyThresholdMs: devices.latencyThresholdMs,
+          })
+          .from(devices),
+      ]);
+
+      let totalUnreachable = 0;
+      let totalSlow = 0;
+
+      for (const log of logs) {
+        const msg = log.message ?? '';
+        if (
+          msg.startsWith('SNMP ') ||
+          msg.startsWith('Sumber daya UPS:') ||
+          msg.startsWith('Router restart')
+        ) {
+          continue;
+        }
+        const ts = new Date(log.checkedAt).getTime();
+        if (!Number.isFinite(ts)) continue;
+        const wibDate = new Date(ts + WIB_OFFSET_MS);
+        const key =
+          range === '7d'
+            ? `${wibDate.getUTCFullYear()}-${String(wibDate.getUTCMonth() + 1).padStart(2, '0')}-${String(wibDate.getUTCDate()).padStart(2, '0')}`
+            : `${wibDate.getUTCFullYear()}-${String(wibDate.getUTCMonth() + 1).padStart(2, '0')}-${String(wibDate.getUTCDate()).padStart(2, '0')}-${String(wibDate.getUTCHours()).padStart(2, '0')}`;
+        const bucket = bucketMap.get(key);
+        if (!bucket) continue;
+
+        if (log.status === 'slow') {
+          bucket.slow += 1;
+          totalSlow += 1;
+        } else if (log.status === 'unreachable' || log.status === 'location_down') {
+          bucket.unreachable += 1;
+          totalUnreachable += 1;
+        }
+      }
+
+      const categoryCounts: Record<'router' | 'switch' | 'ap' | 'ups', number> = {
+        router: 0,
+        switch: 0,
+        ap: 0,
+        ups: 0,
+      };
+
+      for (const d of allDeviceRows) {
+        const rawCat = String(d.category ?? '').toLowerCase();
+        if (rawCat === 'router') {
+          categoryCounts.router += 1;
+        } else if (rawCat === 'ap') {
+          categoryCounts.ap += 1;
+        } else if (rawCat === 'ups') {
+          categoryCounts.ups += 1;
+        } else {
+          categoryCounts.switch += 1;
+        }
+      }
+
+      const categoryDistribution = [
+        { key: 'router' as const, label: 'Router', count: categoryCounts.router },
+        { key: 'switch' as const, label: 'Switch', count: categoryCounts.switch },
+        { key: 'ap' as const, label: 'Access Point', count: categoryCounts.ap },
+        { key: 'ups' as const, label: 'UPS', count: categoryCounts.ups },
+      ];
+
+      const slowestDevices = allDeviceRows
+        .filter(
+          (d) =>
+            d.lastLatencyMs !== null &&
+            d.lastLatencyMs !== undefined &&
+            Number.isFinite(d.lastLatencyMs) &&
+            d.lastStatus !== 'unknown' &&
+            !isUnreachableStatus(d.lastStatus),
+        )
+        .sort((a, b) => (b.lastLatencyMs ?? 0) - (a.lastLatencyMs ?? 0))
+        .slice(0, 5)
+        .map((d) => ({
+          id: d.id,
+          name: d.name,
+          ipAddress: d.ipAddress,
+          location: d.location,
+          category: d.category,
+          lastStatus: d.lastStatus,
+          lastLatencyMs: Number(d.lastLatencyMs),
+          latencyThresholdMs: d.latencyThresholdMs || 100,
+        }));
+
+      res.json({
+        range,
+        trends: buckets,
+        totals: {
+          unreachable: totalUnreachable,
+          slow: totalSlow,
+        },
+        totalUnits: allDeviceRows.length,
+        categoryDistribution,
+        slowestDevices,
+      });
+    } catch (error) {
+      console.error('Failed to load dashboard charts:', error);
+      res.status(500).json({ error: 'Gagal memuat grafik dashboard.' });
     }
   });
 

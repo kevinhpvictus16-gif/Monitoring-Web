@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
@@ -24,18 +24,22 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { useMountEaseOut } from '../lib/useMountEaseOut';
 import {
   CATEGORY_LABELS,
   formatDateTime,
   getDeviceCategoryDisplay,
   normalizeDeviceCategory,
   SNMP_STATUS_LABELS,
+  type DashboardChartRange,
+  type DashboardChartsResponse,
   type Device,
   type DeviceCategory,
   type DevicesResponse,
   type SimState,
   type UserRole,
 } from '../types/monitoring';
+import { DashboardCharts } from './DashboardCharts';
 import { DeviceStatusIndicator } from './StatusIndicator';
 
 export type DashboardSortKey = 'default' | 'name' | 'ip' | 'status' | 'latency';
@@ -43,6 +47,12 @@ export type DashboardSortKey = 'default' | 'name' | 'ip' | 'status' | 'latency';
 interface DashboardViewProps {
   data: DevicesResponse | null;
   loading: boolean;
+  chartsData: DashboardChartsResponse | null;
+  chartsLoading: boolean;
+  chartsError: string | null;
+  chartRange: DashboardChartRange;
+  onChartRangeChange: (nextRange: DashboardChartRange) => void;
+  onRetryCharts: () => void;
   userRole: UserRole;
   search: string;
   onSearchChange: (val: string) => void;
@@ -56,8 +66,8 @@ interface DashboardViewProps {
   sortDir: 'asc' | 'desc';
   onSortChange: (sortBy: DashboardSortKey, sortDir: 'asc' | 'desc') => void;
   page: number;
-  pageSize: number;
   onPageChange: (page: number) => void;
+  pageSize: number;
   onPageSizeChange: (size: number) => void;
   onProbeSingle: (device: Device) => Promise<void>;
   onInspectDevice: (device: Device) => void;
@@ -82,9 +92,88 @@ function getProbeProfileLabel(device: Device, isRouter: boolean, isUps: boolean)
   return 'Pantau IP';
 }
 
+function SmoothHeightContainer({ children }: { children: ReactNode }) {
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  const lastHeightRef = useRef<number | null>(null);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const outer = outerRef.current;
+    const inner = innerRef.current;
+    if (!outer || !inner) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const measure = () => Math.round(inner.getBoundingClientRect().height);
+    lastHeightRef.current = measure();
+
+    const ro = new ResizeObserver(() => {
+      const nextHeight = measure();
+      const prevHeight = lastHeightRef.current;
+      if (prevHeight === null) {
+        lastHeightRef.current = nextHeight;
+        return;
+      }
+      if (Math.abs(nextHeight - prevHeight) <= 1) {
+        return;
+      }
+      if (prefersReduced) {
+        lastHeightRef.current = nextHeight;
+        outer.style.height = '';
+        outer.style.overflow = 'visible';
+        return;
+      }
+
+      const activeCurrentHeight = Math.round(outer.getBoundingClientRect().height);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+
+      outer.style.transition = 'none';
+      outer.style.height = `${activeCurrentHeight}px`;
+      outer.style.overflow = 'hidden';
+      void outer.offsetHeight;
+
+      outer.style.transition = 'height 230ms cubic-bezier(0.22, 1, 0.36, 1)';
+      outer.style.height = `${nextHeight}px`;
+      lastHeightRef.current = nextHeight;
+
+      timerRef.current = window.setTimeout(() => {
+        outer.style.transition = '';
+        outer.style.height = '';
+        outer.style.overflow = 'visible';
+        timerRef.current = null;
+      }, 240);
+    });
+
+    ro.observe(inner);
+    return () => {
+      ro.disconnect();
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  return (
+    <div ref={outerRef} style={{ overflow: 'visible' }}>
+      <div ref={innerRef}>{children}</div>
+    </div>
+  );
+}
+
 export function DashboardView({
   data,
   loading,
+  chartsData,
+  chartsLoading,
+  chartsError,
+  chartRange,
+  onChartRangeChange,
+  onRetryCharts,
   userRole,
   search,
   onSearchChange,
@@ -98,8 +187,8 @@ export function DashboardView({
   sortDir,
   onSortChange,
   page,
-  pageSize,
   onPageChange,
+  pageSize,
   onPageSizeChange,
   onProbeSingle,
   onInspectDevice,
@@ -113,6 +202,9 @@ export function DashboardView({
   const [seeding, setSeeding] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [locationsExpanded, setLocationsExpanded] = useState(false);
+  const [hoveredAvailKey, setHoveredAvailKey] = useState<
+    'healthy' | 'slow' | 'unreachable' | 'unknown' | null
+  >(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const tableCardRef = useRef<HTMLDivElement | null>(null);
 
@@ -239,11 +331,57 @@ export function DashboardView({
   const slowPct = summary.total > 0 ? (summary.slow / summary.total) * 100 : 0;
   const unreachablePct =
     summary.total > 0 ? (summary.unreachable / summary.total) * 100 : 0;
+  const unknownPct =
+    summary.total > 0 ? (summary.unknown / summary.total) * 100 : 0;
+
+  const hasAvailData = Boolean(data) && summary.total > 0;
+  const availProgress = useMountEaseOut(hasAvailData, 680, 40);
+  const animatedAvailabilityPct = Math.round(availabilityPct * availProgress);
+  const animatedReachable = Math.round(summary.reachable * availProgress);
+  const animatedHealthyCount = Math.round(healthyCount * availProgress);
+  const animatedSlowCount = Math.round(summary.slow * availProgress);
+  const animatedUnreachableCount = Math.round(summary.unreachable * availProgress);
+  const animatedUnknownCount = Math.round(summary.unknown * availProgress);
+
+  const availTooltipMeta = (() => {
+    if (!hoveredAvailKey || summary.total <= 0) return null;
+    const formatPct = (pct: number) => `${pct.toFixed(1).replace(/\.0$/, '')}%`;
+    if (hoveredAvailKey === 'healthy') {
+      return {
+        label: 'Normal',
+        count: healthyCount,
+        pctLabel: formatPct(healthyPct),
+        color: '#16A34A',
+      };
+    }
+    if (hoveredAvailKey === 'slow') {
+      return {
+        label: 'Lambat',
+        count: summary.slow,
+        pctLabel: formatPct(slowPct),
+        color: '#F59E0B',
+      };
+    }
+    if (hoveredAvailKey === 'unreachable') {
+      return {
+        label: 'Gangguan',
+        count: summary.unreachable,
+        pctLabel: formatPct(unreachablePct),
+        color: '#DC2626',
+      };
+    }
+    return {
+      label: 'Belum Dicek',
+      count: summary.unknown,
+      pctLabel: formatPct(unknownPct),
+      color: '#94A3B8',
+    };
+  })();
 
   // Keep location strip compact so live table remains visible immediately on load
   const hasMoreLocations = summary.locationSummary.length > 4;
-  const compactLocations = (() => {
-    if (!hasMoreLocations) return summary.locationSummary;
+  const visibleLocations = (() => {
+    if (!hasMoreLocations || locationsExpanded) return summary.locationSummary;
     const top4 = summary.locationSummary.slice(0, 4);
     if (!locationFilter) return top4;
     const selectedInTop4 = top4.some(
@@ -255,14 +393,6 @@ export function DashboardView({
     );
     return selectedLoc ? [...top4.slice(0, 3), selectedLoc] : top4;
   })();
-  const compactLocationSet = new Set(
-    compactLocations.map((loc) => loc.location.toLowerCase()),
-  );
-  const extraLocations = hasMoreLocations
-    ? summary.locationSummary.filter(
-        (loc) => !compactLocationSet.has(loc.location.toLowerCase()),
-      )
-    : [];
 
   const isRefreshing = loading && Boolean(data);
 
@@ -287,16 +417,21 @@ export function DashboardView({
       {/* Clean Single-Elevation Overview Strip */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Primary Overview Anchor (5 cols) */}
-        <div className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-xl p-5 flex flex-col justify-between">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.38, delay: 0, ease: [0.22, 1, 0.36, 1] }}
+          className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-xl p-5 flex flex-col justify-between relative"
+        >
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-slate-500">Ketersediaan Jaringan</p>
               <div className="mt-1.5 flex items-baseline gap-2.5">
                 <span className="text-3xl font-display font-bold text-[#1E293B] tabular-nums tracking-tight">
-                  {summary.total > 0 ? `${availabilityPct}%` : '-'}
+                  {summary.total > 0 ? `${animatedAvailabilityPct}%` : '-'}
                 </span>
                 <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  {summary.reachable} / {summary.total} terjangkau
+                  {animatedReachable} / {summary.total} terjangkau
                 </span>
               </div>
             </div>
@@ -312,7 +447,27 @@ export function DashboardView({
             )}
           </div>
 
-          <div className="mt-5 space-y-2">
+          <div
+            className="mt-5 space-y-2 relative"
+            onMouseLeave={() => setHoveredAvailKey(null)}
+          >
+            {availTooltipMeta && (
+              <div
+                role="status"
+                className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 -translate-y-full z-20 px-2.5 py-1 rounded-lg bg-[#0D1A2B] dark:bg-[#08101C] border border-[#2C4364] text-slate-100 shadow-md whitespace-nowrap text-[11px] flex items-center gap-2"
+              >
+                <span
+                  className="w-2 h-2 rounded-xs shrink-0"
+                  style={{ backgroundColor: availTooltipMeta.color }}
+                  aria-hidden="true"
+                />
+                <span className="font-medium">{availTooltipMeta.label}:</span>
+                <span className="font-mono font-semibold tabular-nums">
+                  {availTooltipMeta.count} unit ({availTooltipMeta.pctLabel})
+                </span>
+              </div>
+            )}
+
             <div
               className="h-2 w-full bg-slate-100 rounded-full overflow-hidden flex gap-0.5"
               role="img"
@@ -320,49 +475,85 @@ export function DashboardView({
             >
               {healthyCount > 0 && (
                 <div
-                  style={{ width: `${healthyPct}%` }}
-                  className="h-full bg-[#16A34A] transition-[width] duration-300"
-                  title={`Terjangkau normal: ${healthyCount} perangkat`}
+                  style={{ width: `${healthyPct * availProgress}%` }}
+                  onMouseEnter={() => setHoveredAvailKey('healthy')}
+                  className={`h-full bg-[#16A34A] transition-opacity duration-150 cursor-pointer ${
+                    hoveredAvailKey && hoveredAvailKey !== 'healthy'
+                      ? 'opacity-40'
+                      : 'opacity-100'
+                  }`}
                 />
               )}
               {summary.slow > 0 && (
                 <div
-                  style={{ width: `${slowPct}%` }}
-                  className="h-full bg-[#F59E0B] transition-[width] duration-300"
-                  title={`Lambat: ${summary.slow} perangkat`}
+                  style={{ width: `${slowPct * availProgress}%` }}
+                  onMouseEnter={() => setHoveredAvailKey('slow')}
+                  className={`h-full bg-[#F59E0B] transition-opacity duration-150 cursor-pointer ${
+                    hoveredAvailKey && hoveredAvailKey !== 'slow'
+                      ? 'opacity-40'
+                      : 'opacity-100'
+                  }`}
                 />
               )}
               {summary.unreachable > 0 && (
                 <div
-                  style={{ width: `${unreachablePct}%` }}
-                  className="h-full bg-[#DC2626] transition-[width] duration-300"
-                  title={`Tidak terjangkau: ${summary.unreachable} perangkat`}
+                  style={{ width: `${unreachablePct * availProgress}%` }}
+                  onMouseEnter={() => setHoveredAvailKey('unreachable')}
+                  className={`h-full bg-[#DC2626] transition-opacity duration-150 cursor-pointer ${
+                    hoveredAvailKey && hoveredAvailKey !== 'unreachable'
+                      ? 'opacity-40'
+                      : 'opacity-100'
+                  }`}
                 />
               )}
             </div>
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 tabular-nums">
-              <span className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onMouseEnter={() => setHoveredAvailKey('healthy')}
+                onFocus={() => setHoveredAvailKey('healthy')}
+                onBlur={() => setHoveredAvailKey(null)}
+                className="inline-flex items-center gap-1.5 hover:text-slate-800 transition-colors cursor-default focus:outline-none"
+              >
                 <span className="w-2 h-2 rounded-xs bg-[#16A34A] inline-block" aria-hidden="true" />
-                <span>Normal {healthyCount}</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
+                <span>Normal {animatedHealthyCount}</span>
+              </button>
+              <button
+                type="button"
+                onMouseEnter={() => setHoveredAvailKey('slow')}
+                onFocus={() => setHoveredAvailKey('slow')}
+                onBlur={() => setHoveredAvailKey(null)}
+                className="inline-flex items-center gap-1.5 hover:text-slate-800 transition-colors cursor-default focus:outline-none"
+              >
                 <span className="w-2 h-2 rounded-xs bg-[#F59E0B] inline-block" aria-hidden="true" />
-                <span>Lambat {summary.slow}</span>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
+                <span>Lambat {animatedSlowCount}</span>
+              </button>
+              <button
+                type="button"
+                onMouseEnter={() => setHoveredAvailKey('unreachable')}
+                onFocus={() => setHoveredAvailKey('unreachable')}
+                onBlur={() => setHoveredAvailKey(null)}
+                className="inline-flex items-center gap-1.5 hover:text-slate-800 transition-colors cursor-default focus:outline-none"
+              >
                 <span className="w-2 h-2 rounded-xs bg-[#DC2626] inline-block" aria-hidden="true" />
-                <span>Gangguan {summary.unreachable}</span>
-              </span>
+                <span>Gangguan {animatedUnreachableCount}</span>
+              </button>
               {summary.unknown > 0 && (
-                <span className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onMouseEnter={() => setHoveredAvailKey('unknown')}
+                  onFocus={() => setHoveredAvailKey('unknown')}
+                  onBlur={() => setHoveredAvailKey(null)}
+                  className="inline-flex items-center gap-1.5 hover:text-slate-800 transition-colors cursor-default focus:outline-none"
+                >
                   <span className="w-2 h-2 rounded-xs bg-slate-300 inline-block" aria-hidden="true" />
-                  <span>Belum Dicek {summary.unknown}</span>
-                </span>
+                  <span>Belum Dicek {animatedUnknownCount}</span>
+                </button>
               )}
             </div>
           </div>
-        </div>
+        </motion.div>
 
         {/* 3 Interactive Status Filter Tiles (7 cols) */}
         <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -471,6 +662,16 @@ export function DashboardView({
         </div>
       </div>
 
+      {/* Compact Analytical Charts: Riwayat Gangguan & Komposisi Jenis Perangkat */}
+      <DashboardCharts
+        data={chartsData}
+        loading={chartsLoading}
+        error={chartsError}
+        range={chartRange}
+        onRangeChange={onChartRangeChange}
+        onRetry={onRetryCharts}
+      />
+
       {/* Compact Collapsible Location Summary */}
       {summary.locationSummary.length > 0 && (
         <section className="space-y-2.5" aria-label="Ringkasan per lokasi">
@@ -495,28 +696,25 @@ export function DashboardView({
                   type="button"
                   onClick={() => setLocationsExpanded((v) => !v)}
                   aria-expanded={locationsExpanded}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-50 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
                 >
                   <span>
                     {locationsExpanded
                       ? 'Ringkas lokasi'
                       : `Lihat semua (${summary.locationSummary.length})`}
                   </span>
-                  <motion.span
-                    animate={{ rotate: locationsExpanded ? 180 : 0 }}
-                    transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                    className="inline-flex items-center justify-center"
-                    aria-hidden="true"
-                  >
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  </motion.span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                      locationsExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
                 </button>
               )}
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {compactLocations.map((loc) => {
+            {visibleLocations.map((loc) => {
               const active = locationFilter.toLowerCase() === loc.location.toLowerCase();
               return (
                 <button
@@ -568,101 +766,13 @@ export function DashboardView({
               );
             })}
           </div>
-
-          <AnimatePresence initial={false}>
-            {hasMoreLocations && locationsExpanded && extraLocations.length > 0 && (
-              <motion.div
-                key="dashboard-extra-locations"
-                initial={{ height: 0, opacity: 0 }}
-                animate={{ height: 'auto', opacity: 1 }}
-                exit={{ height: 0, opacity: 0 }}
-                transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-                className="overflow-hidden"
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-0.5 pb-1">
-                  {extraLocations.map((loc, idx) => {
-                    const active =
-                      locationFilter.toLowerCase() === loc.location.toLowerCase();
-                    return (
-                      <motion.button
-                        key={loc.location}
-                        type="button"
-                        initial={{ opacity: 0, y: -8, scale: 0.98 }}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                        transition={{
-                          duration: 0.22,
-                          delay: Math.min(idx * 0.025, 0.16),
-                          ease: [0.22, 1, 0.36, 1],
-                        }}
-                        onClick={() =>
-                          onLocationFilterChange(active ? '' : loc.location)
-                        }
-                        aria-pressed={active}
-                        className={`text-left rounded-xl border px-4 py-3 transition-all cursor-pointer ${
-                          loc.isLocationDown
-                            ? active
-                              ? 'border-red-400 bg-red-50/70 ring-2 ring-[#DC2626]/20'
-                              : 'border-red-200 bg-red-50/40 hover:border-red-300'
-                            : active
-                              ? 'border-[#E5980A] bg-[#FEF9E7] ring-2 ring-[#F2B705]/25 dark:border-[#8A6212] dark:bg-[#262011] dark:ring-[#F2B705]/20'
-                              : 'bg-white border-[#E2E8F0] hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-xs font-semibold text-[#1E293B] truncate">
-                            {loc.location}
-                          </p>
-                          {loc.isLocationDown ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#DC2626] shrink-0">
-                              <AlertTriangle className="w-3 h-3" />
-                              Terputus
-                            </span>
-                          ) : (
-                            <span className="text-[11px] font-mono text-slate-400 tabular-nums shrink-0">
-                              {loc.total} unit
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1.5 text-[11px] text-slate-500 tabular-nums truncate">
-                          <span className="text-[#1B6B3A] font-medium">
-                            {loc.reachable} terjangkau
-                          </span>
-                          {loc.slow > 0 && (
-                            <>
-                              <span className="mx-1.5 text-slate-300" aria-hidden="true">
-                                ·
-                              </span>
-                              <span className="text-[#D97706] font-medium">
-                                {loc.slow} lambat
-                              </span>
-                            </>
-                          )}
-                          {loc.unreachable > 0 && (
-                            <>
-                              <span className="mx-1.5 text-slate-300" aria-hidden="true">
-                                ·
-                              </span>
-                              <span className="text-[#DC2626] font-semibold">
-                                {loc.unreachable} gagal
-                              </span>
-                            </>
-                          )}
-                        </p>
-                      </motion.button>
-                    );
-                  })}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
         </section>
       )}
 
       {/* Filter & Search Toolbar + Live Device Table */}
       <div
         ref={tableCardRef}
-        className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden scroll-mt-20"
+        className="bg-white border border-[#E2E8F0] rounded-xl overflow-x-clip scroll-mt-20"
       >
         <div className="p-4 border-b border-[#E2E8F0] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto smooth-scroll max-w-full">
@@ -741,8 +851,7 @@ export function DashboardView({
               value={pageSize}
               onChange={(e) => onPageSizeChange(Number(e.target.value))}
               aria-label="Jumlah baris per halaman"
-              className="px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-700 tabular-nums cursor-pointer"
-              title="Baris per halaman"
+              className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white text-slate-700 cursor-pointer tabular-nums"
             >
               <option value={25}>25 / hal</option>
               <option value={50}>50 / hal</option>
@@ -751,161 +860,201 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Active Filter Bar */}
-        {hasActiveFilters && (
-          <div className="px-4 py-2.5 border-b border-slate-200/80 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-              <span className="font-medium text-slate-500">Filter aktif:</span>
-              {statusFilter !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => onStatusFilterChange('all')}
-                  className="inline-flex items-center gap-1 px-2 py-1 font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
-                >
-                  <span>Status: {DASHBOARD_STATUS_FILTER_LABELS[statusFilter] ?? statusFilter}</span>
-                  <X className="w-3 h-3 shrink-0" />
-                </button>
-              )}
-              {categoryFilter !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => onCategoryFilterChange('all')}
-                  className="inline-flex items-center gap-1 px-2 py-1 font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
-                >
-                  <span>
-                    Kategori: {CATEGORY_LABELS[categoryFilter as DeviceCategory] ?? categoryFilter}
-                  </span>
-                  <X className="w-3 h-3 shrink-0" />
-                </button>
-              )}
-              {locationFilter && (
-                <button
-                  type="button"
-                  onClick={() => onLocationFilterChange('')}
-                  className="inline-flex items-center gap-1 px-2 py-1 font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
-                >
-                  <span>Lokasi: {locationFilter}</span>
-                  <X className="w-3 h-3 shrink-0" />
-                </button>
-              )}
-              {search.trim() && (
-                <button
-                  type="button"
-                  onClick={() => onSearchChange('')}
-                  className="inline-flex items-center gap-1 px-2 py-1 font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
-                >
-                  <span>Cari: &ldquo;{search.trim()}&rdquo;</span>
-                  <X className="w-3 h-3 shrink-0" />
-                </button>
-              )}
-              {sortBy !== 'default' && (
-                <button
-                  type="button"
-                  onClick={() => onSortChange('default', 'asc')}
-                  className="inline-flex items-center gap-1 px-2 py-1 font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
-                >
-                  <span>
-                    Urut: {sortBy} ({sortDir})
-                  </span>
-                  <X className="w-3 h-3 shrink-0" />
-                </button>
-              )}
-            </div>
-            <div className="flex items-center gap-3">
-              <span className="text-[11px] text-slate-500 tabular-nums">
-                {pagination.total} perangkat cocok
-              </span>
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
+        <SmoothHeightContainer>
+          <div>
+          {/* Active Filter Bar */}
+          <AnimatePresence initial={false}>
+            {hasActiveFilters && (
+              <motion.div
+                key="active-filter-bar"
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="px-4 py-2.5 border-b border-slate-200/80 bg-slate-50/60 flex flex-wrap items-center justify-between gap-2 text-xs"
               >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset Semua</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Content Body */}
-        {loading && !data ? (
-          <div className="p-6 space-y-3">
-            {Array.from({ length: 5 }).map((_, i) => (
-              <div key={i} className="h-11 bg-slate-100 rounded-lg animate-pulse" />
-            ))}
-          </div>
-        ) : devices.length === 0 ? (
-          <div className="p-12 text-center">
-            <Activity className="w-9 h-9 text-slate-300 mx-auto" />
-            <h3 className="mt-3 text-sm font-display font-bold text-slate-900">
-              {summary.total === 0
-                ? 'Belum ada perangkat IP yang dipantau'
-                : 'Tidak ada perangkat sesuai filter'}
-            </h3>
-            <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
-              {summary.total === 0
-                ? 'Tambahkan perangkat untuk mulai pemantauan otomatis setiap 60 detik.'
-                : 'Ubah kata kunci, lokasi, atau filter status lainnya.'}
-            </p>
-            {summary.total === 0 && userRole === 'admin' ? (
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={onOpenAddModal}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah Perangkat</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSeed}
-                  disabled={seeding}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 active:scale-[0.98] rounded-lg transition-all cursor-pointer"
-                >
-                  {seeding ? 'Menyiapkan Contoh...' : 'Muat Data Contoh'}
-                </button>
-              </div>
-            ) : (
-              hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Tampilkan Semua Perangkat</span>
-                </button>
-              )
-            )}
-          </div>
-        ) : (
-          <div className={`transition-opacity duration-150 ${isRefreshing ? 'opacity-60' : ''}`}>
-            {/* Mobile Card List (< md) */}
-            <div className="md:hidden divide-y divide-slate-200/80">
-              {devices.map((device) => {
-                const isRouter = normalizeDeviceCategory(device.category) === 'router';
-                const isUps = normalizeDeviceCategory(device.category) === 'ups';
-                const displayAddress = isUps
-                  ? `${device.ipAddress}:${device.snmpPort}`
-                  : device.ipAddress;
-                const isUnreachable =
-                  device.lastStatus === 'unreachable' ||
-                  device.lastStatus === 'location_down';
-                const upsBattery =
-                  isUps && !device.upsTelemetryMissing?.includes('upsBatteryVoltage')
-                    ? device.upsBatteryVoltage
-                    : null;
-                const upsSource =
-                  isUps && !device.upsTelemetryMissing?.includes('upsOutputSource')
-                    ? device.upsOutputSource
-                    : null;
-
-                return (
-                  <div
-                    key={device.id}
-                    className={`p-4 space-y-3 ${isUnreachable ? 'bg-red-50/30' : ''}`}
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <span className="font-medium text-slate-500">Filter aktif:</span>
+                  {statusFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => onStatusFilterChange('all')}
+                      className="inline-flex items-center gap-1 px-2 py-1 font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
+                    >
+                      <span>Status: {DASHBOARD_STATUS_FILTER_LABELS[statusFilter] ?? statusFilter}</span>
+                      <X className="w-3 h-3 shrink-0" />
+                    </button>
+                  )}
+                  {categoryFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => onCategoryFilterChange('all')}
+                      className="inline-flex items-center gap-1 px-2 py-1 font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
+                    >
+                      <span>
+                        Kategori: {CATEGORY_LABELS[categoryFilter as DeviceCategory] ?? categoryFilter}
+                      </span>
+                      <X className="w-3 h-3 shrink-0" />
+                    </button>
+                  )}
+                  {locationFilter && (
+                    <button
+                      type="button"
+                      onClick={() => onLocationFilterChange('')}
+                      className="inline-flex items-center gap-1 px-2 py-1 font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
+                    >
+                      <span>Lokasi: {locationFilter}</span>
+                      <X className="w-3 h-3 shrink-0" />
+                    </button>
+                  )}
+                  {search.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => onSearchChange('')}
+                      className="inline-flex items-center gap-1 px-2 py-1 font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
+                    >
+                      <span>Cari: &ldquo;{search.trim()}&rdquo;</span>
+                      <X className="w-3 h-3 shrink-0" />
+                    </button>
+                  )}
+                  {sortBy !== 'default' && (
+                    <button
+                      type="button"
+                      onClick={() => onSortChange('default', 'asc')}
+                      className="inline-flex items-center gap-1 px-2 py-1 font-medium text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] rounded-md hover:bg-[#DBEAFE] dark:text-[#93C5FD] dark:bg-[#142845] dark:border-[#2D5185] dark:hover:bg-[#1B365D] transition-colors cursor-pointer"
+                    >
+                      <span>
+                        Urut: {sortBy} ({sortDir})
+                      </span>
+                      <X className="w-3 h-3 shrink-0" />
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-[11px] text-slate-500 tabular-nums">
+                    {pagination.total} perangkat cocok
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
                   >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset Semua</span>
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Content Body */}
+          {loading && !data ? (
+            <div className="p-6 space-y-3">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="h-11 bg-slate-100 rounded-lg animate-pulse" />
+              ))}
+            </div>
+          ) : devices.length === 0 ? (
+            <div className="p-12 text-center">
+              <Activity className="w-9 h-9 text-slate-300 mx-auto" />
+              <h3 className="mt-3 text-sm font-display font-bold text-slate-900">
+                {summary.total === 0
+                  ? 'Belum ada perangkat IP yang dipantau'
+                  : 'Tidak ada perangkat sesuai filter'}
+              </h3>
+              <p className="mt-1 text-xs text-slate-500 max-w-sm mx-auto">
+                {summary.total === 0
+                  ? 'Tambahkan perangkat untuk mulai pemantauan otomatis setiap 60 detik.'
+                  : 'Ubah kata kunci, lokasi, atau filter status lainnya.'}
+              </p>
+              {summary.total === 0 && userRole === 'admin' ? (
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onOpenAddModal}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Perangkat</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSeed}
+                    disabled={seeding}
+                    className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                  >
+                    {seeding ? 'Menyiapkan Contoh...' : 'Muat Data Contoh'}
+                  </button>
+                </div>
+              ) : (
+                hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Tampilkan Semua Perangkat</span>
+                  </button>
+                )
+              )}
+            </div>
+          ) : (
+            <div
+              className={
+                isRefreshing
+                  ? 'opacity-80 transition-opacity duration-150'
+                  : 'transition-opacity duration-150'
+              }
+            >
+              {/* Mobile Card List (< md) */}
+              <div className="md:hidden divide-y divide-slate-200/80">
+                <AnimatePresence initial={false} mode="popLayout">
+                  {devices.map((device, index) => {
+                    const isRouter = normalizeDeviceCategory(device.category) === 'router';
+                    const isUps = normalizeDeviceCategory(device.category) === 'ups';
+                    const displayAddress = isUps
+                      ? `${device.ipAddress}:${device.snmpPort}`
+                      : device.ipAddress;
+                    const isUnreachable =
+                      device.lastStatus === 'unreachable' ||
+                      device.lastStatus === 'location_down';
+                    const upsBattery =
+                      isUps && !device.upsTelemetryMissing?.includes('upsBatteryVoltage')
+                        ? device.upsBatteryVoltage
+                        : null;
+                    const upsSource =
+                      isUps && !device.upsTelemetryMissing?.includes('upsOutputSource')
+                        ? device.upsOutputSource
+                        : null;
+
+                    return (
+                      <motion.div
+                        key={device.id}
+                        layout="position"
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{
+                          opacity: 1,
+                          y: 0,
+                          transition: {
+                            duration: 0.2,
+                            delay: Math.min(index, 8) * 0.025,
+                            ease: [0.22, 1, 0.36, 1],
+                          },
+                        }}
+                        exit={{
+                          opacity: 0,
+                          y: -4,
+                          transition: {
+                            duration: 0.16,
+                            ease: [0.22, 1, 0.36, 1],
+                          },
+                        }}
+                        transition={{
+                          layout: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                        }}
+                        className={`p-4 space-y-3 ${isUnreachable ? 'bg-red-50/30' : ''}`}
+                      >
                     <div className="flex items-start justify-between gap-3">
                       <button
                         type="button"
@@ -1007,98 +1156,122 @@ export function DashboardView({
                         <span>Tiket</span>
                       </button>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                      </motion.div>
+                    );
+                  })}
+                </AnimatePresence>
+              </div>
 
-            {/* Clean 7-Column Desktop & Tablet Table (>= md) */}
-            <div className="hidden md:block overflow-x-auto smooth-scroll">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
-                    <th className="py-3 px-4 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort('name')}
-                        className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
-                      >
-                        <span>Perangkat</span>
-                        {renderSortIcon('name')}
-                      </button>
-                    </th>
-                    <th className="py-3 px-4 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort('ip')}
-                        className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
-                      >
-                        <span>IP</span>
-                        {renderSortIcon('ip')}
-                      </button>
-                    </th>
-                    <th className="py-3 px-4 whitespace-nowrap">Lokasi &amp; Kategori</th>
-                    <th className="py-3 px-4 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort('status')}
-                        className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
-                      >
-                        <span>Status</span>
-                        {renderSortIcon('status')}
-                      </button>
-                    </th>
-                    <th className="py-3 px-4 whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => toggleSort('latency')}
-                        className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
-                      >
-                        <span>Respon / UPS</span>
-                        {renderSortIcon('latency')}
-                      </button>
-                    </th>
-                    <th className="py-3 px-4 whitespace-nowrap">Aktif &amp; Terakhir Cek</th>
-                    <th className="py-3 px-4 text-right whitespace-nowrap">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200/80 text-xs">
-                  {devices.map((device) => {
-                    const isRouter = normalizeDeviceCategory(device.category) === 'router';
-                    const isUps = normalizeDeviceCategory(device.category) === 'ups';
-                    const displayAddress = isUps
-                      ? `${device.ipAddress}:${device.snmpPort}`
-                      : device.ipAddress;
-                    const isUnreachable =
-                      device.lastStatus === 'unreachable' ||
-                      device.lastStatus === 'location_down';
-                    const snmpMetaLabel =
-                      (isRouter || isUps) && device.snmpStatus !== 'disabled'
-                        ? (SNMP_STATUS_LABELS[device.snmpStatus] ?? device.snmpStatus)
-                        : null;
-                    const upsSource =
-                      isUps && !device.upsTelemetryMissing?.includes('upsOutputSource')
-                        ? device.upsOutputSource
-                        : null;
-                    const upsBattery =
-                      isUps && !device.upsTelemetryMissing?.includes('upsBatteryVoltage')
-                        ? device.upsBatteryVoltage
-                        : null;
+              {/* Clean 7-Column Desktop & Tablet Table (>= md) */}
+              <div className="hidden md:block overflow-x-auto smooth-scroll">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
+                      <th className="py-3 px-4 whitespace-nowrap min-w-[205px]">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort('name')}
+                          className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
+                        >
+                          <span>Perangkat</span>
+                          {renderSortIcon('name')}
+                        </button>
+                      </th>
+                      <th className="py-3 px-4 whitespace-nowrap min-w-[145px]">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort('ip')}
+                          className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
+                        >
+                          <span>IP</span>
+                          {renderSortIcon('ip')}
+                        </button>
+                      </th>
+                      <th className="py-3 px-4 whitespace-nowrap min-w-[175px]">Lokasi &amp; Kategori</th>
+                      <th className="py-3 px-4 whitespace-nowrap w-[215px] min-w-[210px]">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort('status')}
+                          className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
+                        >
+                          <span>Status</span>
+                          {renderSortIcon('status')}
+                        </button>
+                      </th>
+                      <th className="py-3 px-4 whitespace-nowrap min-w-[105px]">
+                        <button
+                          type="button"
+                          onClick={() => toggleSort('latency')}
+                          className="group/th inline-flex items-center gap-1.5 hover:text-slate-900 transition-colors cursor-pointer"
+                        >
+                          <span>Respon / UPS</span>
+                          {renderSortIcon('latency')}
+                        </button>
+                      </th>
+                      <th className="py-3 px-4 whitespace-nowrap min-w-[175px]">Aktif &amp; Terakhir Cek</th>
+                      <th className="py-3 px-4 text-right whitespace-nowrap min-w-[205px]">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80 text-xs">
+                    <AnimatePresence initial={false}>
+                      {devices.map((device, index) => {
+                        const isRouter = normalizeDeviceCategory(device.category) === 'router';
+                        const isUps = normalizeDeviceCategory(device.category) === 'ups';
+                        const displayAddress = isUps
+                          ? `${device.ipAddress}:${device.snmpPort}`
+                          : device.ipAddress;
+                        const isUnreachable =
+                          device.lastStatus === 'unreachable' ||
+                          device.lastStatus === 'location_down';
+                        const snmpMetaLabel =
+                          (isRouter || isUps) && device.snmpStatus !== 'disabled'
+                            ? (SNMP_STATUS_LABELS[device.snmpStatus] ?? device.snmpStatus)
+                            : null;
+                        const upsSource =
+                          isUps && !device.upsTelemetryMissing?.includes('upsOutputSource')
+                            ? device.upsOutputSource
+                            : null;
+                        const upsBattery =
+                          isUps && !device.upsTelemetryMissing?.includes('upsBatteryVoltage')
+                            ? device.upsBatteryVoltage
+                            : null;
 
-                    return (
-                      <tr
-                        key={device.id}
-                        tabIndex={0}
-                        onClick={() => onInspectDevice(device)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && e.target === e.currentTarget) {
-                            onInspectDevice(device);
-                          }
-                        }}
-                        className={`group hover:bg-[#EFF6FF]/75 dark:hover:bg-[#182840] transition-colors duration-150 cursor-pointer ${
-                          isUnreachable ? 'bg-red-50/30' : ''
-                        }`}
-                      >
+                        return (
+                          <motion.tr
+                            key={device.id}
+                            layout="position"
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{
+                              opacity: 1,
+                              y: 0,
+                              transition: {
+                                duration: 0.2,
+                                delay: Math.min(index, 8) * 0.025,
+                                ease: [0.22, 1, 0.36, 1],
+                              },
+                            }}
+                            exit={{
+                              opacity: 0,
+                              y: -4,
+                              transition: {
+                                duration: 0.16,
+                                ease: [0.22, 1, 0.36, 1],
+                              },
+                            }}
+                            transition={{
+                              layout: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                            }}
+                            tabIndex={0}
+                            onClick={() => onInspectDevice(device)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && e.target === e.currentTarget) {
+                                onInspectDevice(device);
+                              }
+                            }}
+                            className={`group hover:bg-[#EFF6FF]/75 dark:hover:bg-[#182840] transition-colors duration-150 cursor-pointer ${
+                              isUnreachable ? 'bg-red-50/30' : ''
+                            }`}
+                          >
                         <td className="py-3 px-4 min-w-[165px]">
                           <p className="font-semibold text-[#1E293B] group-hover:text-[#0A589C] dark:group-hover:text-[#60A5FA] transition-colors">
                             {device.name}
@@ -1139,7 +1312,7 @@ export function DashboardView({
                           </p>
                         </td>
 
-                        <td className="py-3 px-4 min-w-[180px]">
+                        <td className="py-3 px-4 w-[215px] min-w-[205px]">
                           <div className="flex flex-col items-start gap-1">
                             <DeviceStatusIndicator
                               status={device.lastStatus}
@@ -1152,7 +1325,7 @@ export function DashboardView({
                                     ? device.snmpError
                                     : undefined
                                 }
-                                className={`text-[11px] truncate max-w-[210px] ${
+                                className={`text-[11px] truncate max-w-[200px] ${
                                   device.snmpStatus === 'ok'
                                     ? 'text-slate-500'
                                     : 'text-amber-700'
@@ -1162,14 +1335,17 @@ export function DashboardView({
                               </p>
                             )}
                             {device.probeMode === 'simulation' && (
-                              <div onClick={(e) => e.stopPropagation()}>
+                              <div
+                                className="w-full max-w-[195px]"
+                                onClick={(e) => e.stopPropagation()}
+                              >
                                 <select
                                   aria-label={`Simulasi kondisi ${device.name}`}
                                   value={device.simState}
                                   onChange={(e) =>
                                     onSimStateChange(device, e.target.value as SimState)
                                   }
-                                  className="mt-0.5 text-[11px] px-2 py-1 border border-slate-200 rounded bg-white text-slate-600 cursor-pointer"
+                                  className="mt-0.5 w-full text-[11px] px-2 py-1 border border-slate-200 rounded bg-white text-slate-600 cursor-pointer"
                                 >
                                   <option value="normal">Simulasi: Normal</option>
                                   <option value="slow">Simulasi: Lambat</option>
@@ -1250,47 +1426,50 @@ export function DashboardView({
                             </button>
                           </div>
                         </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          </motion.tr>
+                        );
+                      })}
+                    </AnimatePresence>
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Pagination */}
-        {pagination.total > 0 && (
-          <div className="px-4 py-3 border-t border-slate-200/90 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
-            <p className="tabular-nums">
-              Menampilkan {devices.length} dari {pagination.total} perangkat (Halaman{' '}
-              {pagination.page} / {pagination.totalPages})
-              {isRefreshing && (
-                <span className="ml-2 text-slate-400">· Memperbarui...</span>
-              )}
-            </p>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={page <= 1}
-                onClick={() => handlePageNav(page - 1)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-300 rounded-md bg-white hover:bg-slate-50 active:scale-[0.97] disabled:opacity-40 transition-all cursor-pointer"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-                <span>Sebelumnya</span>
-              </button>
-              <button
-                type="button"
-                disabled={page >= pagination.totalPages}
-                onClick={() => handlePageNav(page + 1)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-300 rounded-md bg-white hover:bg-slate-50 active:scale-[0.97] disabled:opacity-40 transition-all cursor-pointer"
-              >
-                <span>Berikutnya</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
+          {/* Pagination */}
+          {pagination.total > 0 && (
+            <div className="px-4 py-3 border-t border-slate-200/90 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+              <p className="tabular-nums">
+                Menampilkan {devices.length} dari {pagination.total} perangkat (Halaman{' '}
+                {pagination.page} / {pagination.totalPages})
+                {isRefreshing && (
+                  <span className="ml-2 text-slate-400">· Memperbarui...</span>
+                )}
+              </p>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => handlePageNav(page - 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-300 rounded-md bg-white hover:bg-slate-50 active:scale-[0.97] disabled:opacity-40 transition-all cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Sebelumnya</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= pagination.totalPages}
+                  onClick={() => handlePageNav(page + 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-300 rounded-md bg-white hover:bg-slate-50 active:scale-[0.97] disabled:opacity-40 transition-all cursor-pointer"
+                >
+                  <span>Berikutnya</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
+          )}
           </div>
-        )}
+        </SmoothHeightContainer>
       </div>
     </div>
   );

@@ -36,6 +36,8 @@ import {
   normalizeDeviceCategory,
   STATUS_LABELS,
   type AppUser,
+  type DashboardChartRange,
+  type DashboardChartsResponse,
   type Device,
   type DeviceStatus,
   type DevicesResponse,
@@ -81,6 +83,10 @@ export default function App() {
   const [dashSortDir, setDashSortDir] = useState<'asc' | 'desc'>('asc');
   const [dashPage, setDashPage] = useState(1);
   const [dashPageSize, setDashPageSize] = useState(25);
+  const [chartRange, setChartRange] = useState<DashboardChartRange>('24h');
+  const [dashboardCharts, setDashboardCharts] = useState<DashboardChartsResponse | null>(null);
+  const [chartsLoading, setChartsLoading] = useState(false);
+  const [chartsError, setChartsError] = useState<string | null>(null);
 
   // Inventory (Perangkat Jaringan) Independent State
   const [inventoryData, setInventoryData] = useState<DevicesResponse | null>(null);
@@ -213,6 +219,8 @@ export default function App() {
     setSelectedTrafficRouterId(null);
     setSelectedUpsTelemetryId(null);
     setDashboardData(null);
+    setDashboardCharts(null);
+    setChartsError(null);
     setInventoryData(null);
     setAllDevices([]);
     setActiveTab('dashboard');
@@ -339,17 +347,45 @@ export default function App() {
     }
   }, [appUser, handleLogout]);
 
+  const fetchDashboardCharts = useCallback(async () => {
+    if (!appUser) return;
+    setChartsLoading(true);
+    try {
+      const res = await authFetch(`/api/dashboard/charts?range=${chartRange}`);
+      if (res.status === 401) {
+        handleLogout();
+        return;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setChartsError(data.error ?? 'Gagal memuat grafik ringkasan.');
+        return;
+      }
+      setDashboardCharts(data as DashboardChartsResponse);
+      setChartsError(null);
+    } catch {
+      setChartsError('Gagal terhubung ke server untuk memuat grafik.');
+    } finally {
+      setChartsLoading(false);
+    }
+  }, [appUser, chartRange, handleLogout]);
+
   const refreshAllDeviceViews = useCallback(async () => {
     await Promise.all([
       fetchDashboardDevices(),
+      fetchDashboardCharts(),
       fetchInventoryDevices(),
       fetchAllDevices(),
     ]);
-  }, [fetchDashboardDevices, fetchInventoryDevices, fetchAllDevices]);
+  }, [fetchDashboardDevices, fetchDashboardCharts, fetchInventoryDevices, fetchAllDevices]);
 
   useEffect(() => {
     fetchDashboardDevices();
   }, [fetchDashboardDevices]);
+
+  useEffect(() => {
+    fetchDashboardCharts();
+  }, [fetchDashboardCharts]);
 
   useEffect(() => {
     fetchInventoryDevices();
@@ -1555,6 +1591,12 @@ export default function App() {
                   <DashboardView
                     data={dashboardData}
                     loading={dashboardLoading}
+                    chartsData={dashboardCharts}
+                    chartsLoading={chartsLoading}
+                    chartsError={chartsError}
+                    chartRange={chartRange}
+                    onChartRangeChange={setChartRange}
+                    onRetryCharts={fetchDashboardCharts}
                     userRole={appUser.role}
                     search={dashSearch}
                     onSearchChange={setDashSearch}
@@ -1571,9 +1613,12 @@ export default function App() {
                       setDashSortDir(nextDir);
                     }}
                     page={dashPage}
-                    pageSize={dashPageSize}
                     onPageChange={setDashPage}
-                    onPageSizeChange={setDashPageSize}
+                    pageSize={dashPageSize}
+                    onPageSizeChange={(size) => {
+                      setDashPageSize(size);
+                      setDashPage(1);
+                    }}
                     onProbeSingle={handleProbeSingle}
                     onInspectDevice={(d) => setInspectingDevice(d)}
                     onCreateTicketFromDevice={(d) => {
