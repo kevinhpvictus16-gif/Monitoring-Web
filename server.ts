@@ -796,6 +796,13 @@ async function startServer() {
       const status = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
       const locationFilter =
         typeof req.query.location === 'string' ? req.query.location.trim() : '';
+      const sortByRaw = typeof req.query.sortBy === 'string' ? req.query.sortBy.trim() : 'default';
+      const sortBy = (['default', 'name', 'ip', 'status', 'latency'] as const).includes(
+        sortByRaw as 'default' | 'name' | 'ip' | 'status' | 'latency',
+      )
+        ? (sortByRaw as 'default' | 'name' | 'ip' | 'status' | 'latency')
+        : 'default';
+      const sortDir = req.query.sortDir === 'desc' ? 'desc' : 'asc';
       const page = Math.max(1, Number(req.query.page ?? 1) || 1);
       const pageSize = Math.min(100, Math.max(10, Number(req.query.pageSize ?? 25) || 25));
 
@@ -855,21 +862,66 @@ async function startServer() {
 
       const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-      const [{ value: filteredTotal }] = await db
-        .select({ value: count() })
-        .from(devices)
-        .where(whereClause);
+      let filteredTotal = 0;
+      let rows: Array<typeof devices.$inferSelect> = [];
 
-      const rows = await db
-        .select()
-        .from(devices)
-        .where(whereClause)
-        .orderBy(
-          sql`CASE ${devices.lastStatus} WHEN 'location_down' THEN 0 WHEN 'unreachable' THEN 1 WHEN 'slow' THEN 2 WHEN 'ping_blocked' THEN 3 WHEN 'up_unverified' THEN 4 WHEN 'unknown' THEN 5 ELSE 6 END`,
-          asc(devices.name),
-        )
-        .limit(pageSize)
-        .offset((page - 1) * pageSize);
+      if (sortBy === 'default') {
+        const [{ value: countVal }] = await db
+          .select({ value: count() })
+          .from(devices)
+          .where(whereClause);
+        filteredTotal = Number(countVal);
+
+        rows = await db
+          .select()
+          .from(devices)
+          .where(whereClause)
+          .orderBy(
+            sql`CASE ${devices.lastStatus} WHEN 'location_down' THEN 0 WHEN 'unreachable' THEN 1 WHEN 'slow' THEN 2 WHEN 'ping_blocked' THEN 3 WHEN 'up_unverified' THEN 4 WHEN 'unknown' THEN 5 ELSE 6 END`,
+            asc(devices.name),
+          )
+          .limit(pageSize)
+          .offset((page - 1) * pageSize);
+      } else {
+        const matched = await db.select().from(devices).where(whereClause);
+        const dir = sortDir === 'asc' ? 1 : -1;
+        const STATUS_RANK: Record<string, number> = {
+          location_down: 0,
+          unreachable: 1,
+          slow: 2,
+          ping_blocked: 3,
+          up_unverified: 4,
+          unknown: 5,
+          up_verified: 6,
+        };
+        const ipToNum = (ip: string) => {
+          const p = ip.split('.').map((x) => Number(x) || 0);
+          if (p.length !== 4) return 0;
+          return ((p[0] << 24) >>> 0) + (p[1] << 16) + (p[2] << 8) + p[3];
+        };
+
+        matched.sort((a, b) => {
+          let cmp = 0;
+          if (sortBy === 'name') {
+            cmp = a.name.localeCompare(b.name, 'id') * dir;
+          } else if (sortBy === 'ip') {
+            cmp = (ipToNum(a.ipAddress) - ipToNum(b.ipAddress)) * dir;
+          } else if (sortBy === 'status') {
+            cmp = ((STATUS_RANK[a.lastStatus] ?? 9) - (STATUS_RANK[b.lastStatus] ?? 9)) * dir;
+          } else if (sortBy === 'latency') {
+            const la = a.lastLatencyMs;
+            const lb = b.lastLatencyMs;
+            if (la === null && lb === null) cmp = 0;
+            else if (la === null) cmp = 1;
+            else if (lb === null) cmp = -1;
+            else cmp = (la - lb) * dir;
+          }
+          return cmp !== 0 ? cmp : a.name.localeCompare(b.name, 'id');
+        });
+
+        filteredTotal = matched.length;
+        rows = matched.slice((page - 1) * pageSize, page * pageSize);
+      }
 
       const allStats = await db
         .select({

@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ClipboardList,
   LogOut,
+  MapPin,
   Menu,
   Moon,
   Network,
@@ -22,6 +23,7 @@ import {
 import { DashboardView } from './components/DashboardView';
 import { AddDeviceModal, DeviceDetailDrawer } from './components/DeviceModals';
 import { DevicesView } from './components/DevicesView';
+import { LocationsView } from './components/LocationsView';
 import { LoginView } from './components/LoginView';
 import { SettingsView } from './components/SettingsView';
 import { CreateTicketModal, TicketsView } from './components/TicketsView';
@@ -42,6 +44,7 @@ import {
 
 type ActiveTab =
   | 'dashboard'
+  | 'locations'
   | 'traffic-router'
   | 'traffic-ups'
   | 'devices'
@@ -67,13 +70,15 @@ export default function App() {
       : window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
 
-  // Dashboard (Monitoring 60 Detik) Independent State
+  // Dashboard Independent State
   const [dashboardData, setDashboardData] = useState<DevicesResponse | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashSearch, setDashSearch] = useState('');
   const [dashStatusFilter, setDashStatusFilter] = useState('all');
   const [dashCategoryFilter, setDashCategoryFilter] = useState('all');
   const [dashLocationFilter, setDashLocationFilter] = useState('');
+  const [dashSortBy, setDashSortBy] = useState<'default' | 'name' | 'ip' | 'status' | 'latency'>('default');
+  const [dashSortDir, setDashSortDir] = useState<'asc' | 'desc'>('asc');
   const [dashPage, setDashPage] = useState(1);
   const [dashPageSize, setDashPageSize] = useState(25);
 
@@ -227,6 +232,10 @@ export default function App() {
       if (dashStatusFilter !== 'all') params.set('status', dashStatusFilter);
       if (dashCategoryFilter !== 'all') params.set('category', dashCategoryFilter);
       if (dashLocationFilter.trim()) params.set('location', dashLocationFilter.trim());
+      if (dashSortBy !== 'default') {
+        params.set('sortBy', dashSortBy);
+        params.set('sortDir', dashSortDir);
+      }
 
       const res = await authFetch(`/api/devices?${params.toString()}`);
       if (res.status === 401) {
@@ -248,6 +257,8 @@ export default function App() {
     dashStatusFilter,
     dashCategoryFilter,
     dashLocationFilter,
+    dashSortBy,
+    dashSortDir,
     handleLogout,
   ]);
 
@@ -299,10 +310,30 @@ export default function App() {
         handleLogout();
         return;
       }
-      const data = await res.json();
-      if (res.ok && Array.isArray(data.devices)) {
-        setAllDevices(data.devices as Device[]);
+      const data = (await res.json()) as DevicesResponse;
+      if (!res.ok || !Array.isArray(data.devices)) return;
+
+      let combined = [...data.devices];
+      const totalPages = data.pagination?.totalPages ?? 1;
+      if (totalPages > 1) {
+        const restPages = Array.from(
+          { length: Math.min(totalPages - 1, 9) },
+          (_, i) => i + 2,
+        );
+        const restResponses = await Promise.all(
+          restPages.map((p) =>
+            authFetch(`/api/devices?page=${p}&pageSize=100`).then((r) =>
+              r.ok ? r.json() : null,
+            ),
+          ),
+        );
+        for (const pageData of restResponses) {
+          if (pageData && Array.isArray(pageData.devices)) {
+            combined = combined.concat(pageData.devices as Device[]);
+          }
+        }
       }
+      setAllDevices(combined);
     } catch {
       // ignore transient network errors
     }
@@ -336,7 +367,15 @@ export default function App() {
 
   useEffect(() => {
     setDashPage(1);
-  }, [dashSearch, dashStatusFilter, dashCategoryFilter, dashLocationFilter, dashPageSize]);
+  }, [
+    dashSearch,
+    dashStatusFilter,
+    dashCategoryFilter,
+    dashLocationFilter,
+    dashSortBy,
+    dashSortDir,
+    dashPageSize,
+  ]);
 
   useEffect(() => {
     setInvPage(1);
@@ -522,23 +561,40 @@ export default function App() {
     activeTab === 'settings-users' || activeTab === 'settings-telegram';
 
   type FlatNavItem = {
-    id: Extract<ActiveTab, 'dashboard' | 'devices' | 'tickets'>;
+    id: Extract<ActiveTab, 'dashboard' | 'locations' | 'devices' | 'tickets'>;
     label: string;
     icon: typeof Activity;
     meta?: string;
     metaTone?: 'default' | 'alert';
   };
 
-  const dashboardNavItem: FlatNavItem = {
-    id: 'dashboard',
-    label: 'Monitoring 60 Detik',
-    icon: Activity,
-    meta:
-      globalSummary && globalSummary.unreachable > 0
-        ? `${globalSummary.unreachable} gangguan`
-        : undefined,
-    metaTone: 'alert',
-  };
+  const locationSummaryList = globalSummary?.locationSummary ?? [];
+  const downLocationCount = locationSummaryList.filter((loc) => loc.isLocationDown).length;
+
+  const topNavItems: FlatNavItem[] = [
+    {
+      id: 'dashboard',
+      label: 'Dashboard',
+      icon: Activity,
+      meta:
+        globalSummary && globalSummary.unreachable > 0
+          ? `${globalSummary.unreachable} gangguan`
+          : undefined,
+      metaTone: 'alert',
+    },
+    {
+      id: 'locations',
+      label: 'Lokasi',
+      icon: MapPin,
+      meta:
+        downLocationCount > 0
+          ? `${downLocationCount} putus`
+          : locationSummaryList.length > 0
+            ? String(locationSummaryList.length)
+            : undefined,
+      metaTone: downLocationCount > 0 ? 'alert' : 'default',
+    },
+  ];
 
   const bottomNavItems: FlatNavItem[] = [
     {
@@ -591,7 +647,11 @@ export default function App() {
   const tabMeta: Record<ActiveTab, { section: string; title: string }> = {
     dashboard: {
       section: 'Pemantauan',
-      title: 'Monitoring 60 Detik',
+      title: 'Dashboard',
+    },
+    locations: {
+      section: 'Pemantauan',
+      title: 'Lokasi',
     },
     'traffic-router': {
       section: 'Traffic',
@@ -679,7 +739,7 @@ export default function App() {
           </div>
 
           <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-            {[dashboardNavItem].map((item) => {
+            {topNavItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
               return (
@@ -1097,7 +1157,7 @@ export default function App() {
                   </button>
                 </div>
                 <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-                  {[dashboardNavItem].map((item) => {
+                  {topNavItems.map((item) => {
                     const Icon = item.icon;
                     const active = activeTab === item.id;
                     return (
@@ -1504,6 +1564,12 @@ export default function App() {
                     onCategoryFilterChange={setDashCategoryFilter}
                     locationFilter={dashLocationFilter}
                     onLocationFilterChange={setDashLocationFilter}
+                    sortBy={dashSortBy}
+                    sortDir={dashSortDir}
+                    onSortChange={(nextBy, nextDir) => {
+                      setDashSortBy(nextBy);
+                      setDashSortDir(nextDir);
+                    }}
                     page={dashPage}
                     pageSize={dashPageSize}
                     onPageChange={setDashPage}
@@ -1520,6 +1586,33 @@ export default function App() {
                     }}
                     onSeedDemo={handleSeedDemo}
                     onSimStateChange={handleSimStateChange}
+                    onNotify={pushToast}
+                  />
+                )}
+
+                {activeTab === 'locations' && (
+                  <LocationsView
+                    devices={allDevices}
+                    locationSummary={globalSummary?.locationSummary ?? []}
+                    loading={dashboardLoading && allDevices.length === 0}
+                    userRole={appUser.role}
+                    onProbeSingle={handleProbeSingle}
+                    onInspectDevice={(d) => setInspectingDevice(d)}
+                    onCreateTicketFromDevice={(d) => {
+                      setTicketDeviceTarget(d);
+                      setCreateTicketOpen(true);
+                    }}
+                    onOpenInDashboard={(loc) => {
+                      setDashLocationFilter(loc);
+                      setDashStatusFilter('all');
+                      setDashCategoryFilter('all');
+                      setDashSearch('');
+                      handleTabChange('dashboard');
+                    }}
+                    onOpenAddModal={() => {
+                      setEditingDevice(null);
+                      setAddDeviceOpen(true);
+                    }}
                     onNotify={pushToast}
                   />
                 )}
