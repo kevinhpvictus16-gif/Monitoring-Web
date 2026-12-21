@@ -23,10 +23,6 @@ import {
   type SnmpStatus,
 } from '../types/monitoring.ts';
 import {
-  collectSingleRouterTraffic,
-  pruneOldTrafficSamples,
-} from './trafficEngine.ts';
-import {
   collectSingleUpsTelemetry,
   getSimUpsSnapshot,
   parseVoltageNumber,
@@ -2236,15 +2232,7 @@ export async function persistAndNotifySingleProbe(
     }
   }
 
-  if (updated.category === 'router') {
-    try {
-      await collectSingleRouterTraffic(updated, {
-        isReachable: isReachableStatus(updated.lastStatus),
-      });
-    } catch (err) {
-      console.error(`Traffic collection error for router ${updated.id}:`, err);
-    }
-  } else if (updated.category === 'ups') {
+  if (updated.category === 'ups') {
     try {
       await collectSingleUpsTelemetry(updated, outcome);
     } catch (err) {
@@ -2528,27 +2516,6 @@ export async function runFullPollCycle(): Promise<{
           'critical',
         );
       }
-    }
-
-    const routerDevices = evalResults
-      .filter(({ prev }) => prev.category === 'router')
-      .map(({ prev, outcome }) => ({
-        device: {
-          ...prev,
-          lastStatus: outcome.nextStatus,
-        },
-        isReachable: isReachableStatus(outcome.nextStatus),
-      }));
-
-    if (routerDevices.length > 0) {
-      await runWithConcurrency(routerDevices, 10, async ({ device, isReachable }) => {
-        await collectSingleRouterTraffic(device, { isReachable });
-      }).catch((err) => {
-        console.error('Router traffic cycle warning:', err);
-      });
-      await pruneOldTrafficSamples().catch((err) => {
-        console.error('Traffic sample pruning warning:', err);
-      });
     }
 
     const upsItems = evalResults

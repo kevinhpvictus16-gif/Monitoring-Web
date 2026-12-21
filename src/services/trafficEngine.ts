@@ -4,7 +4,10 @@ import { db } from '../db/index.ts';
 import { devices, routerInterfaces, routerTrafficSamples } from '../db/schema.ts';
 import { decryptSecret } from '../lib/crypto.ts';
 import {
+  computePercentile95,
   formatIfDisplayLabel,
+  isReachableStatus,
+  type CounterWidth,
   type RouterInterface,
   type TrafficInterfaceSeries,
   type TrafficInterfaceStats,
@@ -30,15 +33,31 @@ const OID_IF_ALIAS = '1.3.6.1.2.1.31.1.1.1.18';
 
 const COUNTER32_MAX = 4294967296n;
 const RETENTION_DAYS = 30;
-const GAP_THRESHOLD_MS = 150_000; // 2.5x 60s poll interval
+export const TRAFFIC_MIN_INTERVAL_SEC = 5;
+export const TRAFFIC_MAX_INTERVAL_SEC = 120;
+const GAP_THRESHOLD_MS = TRAFFIC_MAX_INTERVAL_SEC * 1000; // > 120 seconds triggers a gap
 const MAX_IF_WALK = 256;
 const MAX_SERIES_POINTS = 1200;
 
 let lastPrunedAt = 0;
+let routerTrafficTimer: NodeJS.Timeout | null = null;
+let isRouterTrafficPolling = false;
 const simRouterSeedLocks = new Map<number, Promise<RouterInterface[]>>();
 
 function getSimInterfaceSeed(deviceId: number, ifIndex: number): number {
   return ifIndex === 1 ? deviceId * 17 + 3 : deviceId * 29 + (ifIndex - 1) * 11;
+}
+
+function normalizeCounterWidth(value: string | null | undefined): CounterWidth | null {
+  return value === '64bit' || value === '32bit' ? value : null;
+}
+
+export function getNextMinuteBoundaryMs(nowMs: number = Date.now(), minAheadMs = 0): number {
+  let target = (Math.floor(nowMs / 60_000) + 1) * 60_000;
+  if (minAheadMs > 0 && target - nowMs < minAheadMs) {
+    target += 60_000;
+  }
+  return target;
 }
 
 function mapIfOperStatus(
@@ -94,7 +113,7 @@ export function parseSnmpCounterBigInt(val: unknown): bigint | null {
   return null;
 }
 
-function computeCounterDelta(
+export function computeCounterDelta(
   prev: bigint,
   curr: bigint,
   is32BitFallback: boolean,
@@ -107,6 +126,270 @@ function computeCounterDelta(
     return wrapped < COUNTER32_MAX ? wrapped : null;
   }
   return null;
+}
+
+export interface CounterSampleCalcInput {
+  prevSampledAtMs: number | null;
+  readAtMs: number;
+  prevInOctets: bigint | null;
+  prevOutOctets: bigint | null;
+  currInOctets: bigint | null;
+  currOutOctets: bigint | null;
+  used32BitIn: boolean;
+  used32BitOut: boolean;
+  prevCounterWidth: CounterWidth | null;
+  counterWidth: CounterWidth;
+  prevSysUptimeSec: number | null;
+  currSysUptimeSec: number | null;
+  speedMbps: number | null;
+  prevInErrors: bigint | null;
+  currInErrors: bigint | null;
+  prevOutErrors: bigint | null;
+  currOutErrors: bigint | null;
+}
+
+export interface CounterSampleCalcResult {
+  kind:
+    | 'missing_counters'
+    | 'baseline'
+    | 'too_short'
+    | 'gap'
+    | 'width_changed'
+    | 'restarted'
+    | 'valid';
+  inBps: number | null;
+  outBps: number | null;
+  inBytes: number | null;
+  outBytes: number | null;
+  inErrors: number | null;
+  outErrors: number | null;
+  intervalSec: number | null;
+  counterWidth: CounterWidth;
+  shouldInsertSample: boolean;
+  shouldResetBaselineOnly: boolean;
+  skipBaselineUpdate: boolean;
+}
+
+export function calculateInterfaceTrafficSample(
+  input: CounterSampleCalcInput,
+): CounterSampleCalcResult {
+  const {
+    prevSampledAtMs,
+    readAtMs,
+    prevInOctets,
+    prevOutOctets,
+    currInOctets,
+    currOutOctets,
+    used32BitIn,
+    used32BitOut,
+    prevCounterWidth,
+    counterWidth,
+    prevSysUptimeSec,
+    currSysUptimeSec,
+    speedMbps,
+    prevInErrors,
+    currInErrors,
+    prevOutErrors,
+    currOutErrors,
+  } = input;
+
+  if (currInOctets === null || currOutOctets === null) {
+    return {
+      kind: 'missing_counters',
+      inBps: null,
+      outBps: null,
+      inBytes: null,
+      outBytes: null,
+      inErrors: null,
+      outErrors: null,
+      intervalSec: null,
+      counterWidth,
+      shouldInsertSample: true,
+      shouldResetBaselineOnly: true,
+      skipBaselineUpdate: false,
+    };
+  }
+
+  if (
+    prevSampledAtMs === null ||
+    prevInOctets === null ||
+    prevOutOctets === null
+  ) {
+    return {
+      kind: 'baseline',
+      inBps: null,
+      outBps: null,
+      inBytes: null,
+      outBytes: null,
+      inErrors: null,
+      outErrors: null,
+      intervalSec: null,
+      counterWidth,
+      shouldInsertSample: false,
+      shouldResetBaselineOnly: false,
+      skipBaselineUpdate: false,
+    };
+  }
+
+  const dtSec = (readAtMs - prevSampledAtMs) / 1000;
+  const roundedIntervalSec =
+    Number.isFinite(dtSec) && dtSec >= 0 ? Math.round(dtSec * 100) / 100 : null;
+
+  if (!Number.isFinite(dtSec) || dtSec < TRAFFIC_MIN_INTERVAL_SEC) {
+    return {
+      kind: 'too_short',
+      inBps: null,
+      outBps: null,
+      inBytes: null,
+      outBytes: null,
+      inErrors: null,
+      outErrors: null,
+      intervalSec: roundedIntervalSec,
+      counterWidth,
+      shouldInsertSample: false,
+      shouldResetBaselineOnly: false,
+      skipBaselineUpdate: true,
+    };
+  }
+
+  if (dtSec > TRAFFIC_MAX_INTERVAL_SEC) {
+    return {
+      kind: 'gap',
+      inBps: null,
+      outBps: null,
+      inBytes: null,
+      outBytes: null,
+      inErrors: null,
+      outErrors: null,
+      intervalSec: roundedIntervalSec,
+      counterWidth,
+      shouldInsertSample: true,
+      shouldResetBaselineOnly: false,
+      skipBaselineUpdate: false,
+    };
+  }
+
+  if (prevCounterWidth !== null && prevCounterWidth !== counterWidth) {
+    return {
+      kind: 'width_changed',
+      inBps: null,
+      outBps: null,
+      inBytes: null,
+      outBytes: null,
+      inErrors: null,
+      outErrors: null,
+      intervalSec: roundedIntervalSec,
+      counterWidth,
+      shouldInsertSample: true,
+      shouldResetBaselineOnly: false,
+      skipBaselineUpdate: false,
+    };
+  }
+
+  const uptimeDropped =
+    currSysUptimeSec !== null &&
+    prevSysUptimeSec !== null &&
+    currSysUptimeSec + 5 < prevSysUptimeSec;
+
+  const deltaIn = computeCounterDelta(
+    prevInOctets,
+    currInOctets,
+    used32BitIn,
+    uptimeDropped,
+  );
+  const deltaOut = computeCounterDelta(
+    prevOutOctets,
+    currOutOctets,
+    used32BitOut,
+    uptimeDropped,
+  );
+
+  if (uptimeDropped || (deltaIn === null && deltaOut === null)) {
+    return {
+      kind: 'restarted',
+      inBps: null,
+      outBps: null,
+      inBytes: null,
+      outBytes: null,
+      inErrors: null,
+      outErrors: null,
+      intervalSec: roundedIntervalSec,
+      counterWidth,
+      shouldInsertSample: true,
+      shouldResetBaselineOnly: false,
+      skipBaselineUpdate: false,
+    };
+  }
+
+  const speedCapBps =
+    speedMbps && speedMbps > 0
+      ? Math.max(10_000_000, speedMbps * 1_000_000 * 2)
+      : 100_000_000_000;
+
+  let computedInBps: number | null = null;
+  let computedOutBps: number | null = null;
+  let computedInBytes: number | null = null;
+  let computedOutBytes: number | null = null;
+
+  if (deltaIn !== null) {
+    const rawInBytes = Number(deltaIn);
+    const bps = (rawInBytes * 8) / dtSec;
+    if (Number.isFinite(bps) && bps >= 0 && bps <= speedCapBps) {
+      computedInBps = Math.round(bps * 100) / 100;
+      computedInBytes = rawInBytes;
+    }
+  }
+  if (deltaOut !== null) {
+    const rawOutBytes = Number(deltaOut);
+    const bps = (rawOutBytes * 8) / dtSec;
+    if (Number.isFinite(bps) && bps >= 0 && bps <= speedCapBps) {
+      computedOutBps = Math.round(bps * 100) / 100;
+      computedOutBytes = rawOutBytes;
+    }
+  }
+
+  if (computedInBps === null && computedOutBps === null) {
+    return {
+      kind: 'restarted',
+      inBps: null,
+      outBps: null,
+      inBytes: null,
+      outBytes: null,
+      inErrors: null,
+      outErrors: null,
+      intervalSec: roundedIntervalSec,
+      counterWidth,
+      shouldInsertSample: true,
+      shouldResetBaselineOnly: false,
+      skipBaselineUpdate: false,
+    };
+  }
+
+  let computedInErr = 0;
+  let computedOutErr = 0;
+  if (currInErrors !== null && prevInErrors !== null) {
+    const dErr = computeCounterDelta(prevInErrors, currInErrors, true, uptimeDropped);
+    if (dErr !== null) computedInErr = Number(dErr);
+  }
+  if (currOutErrors !== null && prevOutErrors !== null) {
+    const dErr = computeCounterDelta(prevOutErrors, currOutErrors, true, uptimeDropped);
+    if (dErr !== null) computedOutErr = Number(dErr);
+  }
+
+  return {
+    kind: 'valid',
+    inBps: computedInBps,
+    outBps: computedOutBps,
+    inBytes: computedInBytes,
+    outBytes: computedOutBytes,
+    inErrors: computedInErr,
+    outErrors: computedOutErr,
+    intervalSec: roundedIntervalSec,
+    counterWidth,
+    shouldInsertSample: true,
+    shouldResetBaselineOnly: false,
+    skipBaselineUpdate: false,
+  };
 }
 
 function isLikelyPhysicalInterface(
@@ -123,11 +406,11 @@ function isLikelyPhysicalInterface(
   ) {
     return false;
   }
-  // 6=ethernetCsmacd, 7=iso88023, 62=fastEther, 69=fastEtherFX, 117=gigabitEthernet, 161=ieee8023adLag
+  // 6=ethernetCsmacd, 7=iso8023, 62=fastEther, 69=fastEtherFX, 117=gigabitEthernet, 161=ieee8023adLag
   return [6, 7, 56, 62, 69, 117, 161].includes(ifType);
 }
 
-function toPublicRouterInterface(
+export function toPublicRouterInterface(
   row: typeof routerInterfaces.$inferSelect,
 ): RouterInterface {
   const operStatus =
@@ -146,7 +429,8 @@ function toPublicRouterInterface(
     lastInBps: row.lastInBps ?? null,
     lastOutBps: row.lastOutBps ?? null,
     lastSampledAt: row.lastSampledAt ? new Date(row.lastSampledAt).toISOString() : null,
-    lastSampleIntervalSec: row.lastSampleIntervalSec ?? null,
+    lastIntervalSec: row.lastIntervalSec ?? null,
+    lastCounterWidth: normalizeCounterWidth(row.lastCounterWidth),
     displayLabel: formatIfDisplayLabel(row),
   };
 }
@@ -221,10 +505,11 @@ async function subtreeMapByIndex(
 async function getOidsChunked(
   session: snmp.Session,
   oids: string[],
-): Promise<{ values: Map<string, unknown>; receivedAtByOid: Map<string, Date> }> {
+): Promise<{ values: Map<string, unknown>; readAt: Date }> {
   const out = new Map<string, unknown>();
-  const receivedAtByOid = new Map<string, Date>();
-  const chunkSize = 20;
+  const chunkSize = 32;
+  let capturedReadAt: Date | null = null;
+
   for (let i = 0; i < oids.length; i += chunkSize) {
     const chunk = oids.slice(i, i + chunkSize);
     await new Promise<void>((resolve) => {
@@ -239,10 +524,8 @@ async function getOidsChunked(
 
       try {
         session.get(chunk, (err, varbinds) => {
-          const receivedAt = new Date();
-          for (const oid of chunk) {
-            receivedAtByOid.set(oid, receivedAt);
-          }
+          // Capture timestamp right when SNMP counter response arrives
+          capturedReadAt = new Date();
           if (!err && varbinds) {
             for (const vb of varbinds) {
               if (!snmp.isVarbindError(vb)) {
@@ -257,7 +540,7 @@ async function getOidsChunked(
       }
     });
   }
-  return { values: out, receivedAtByOid };
+  return { values: out, readAt: capturedReadAt ?? new Date() };
 }
 
 function simWaveformBps(
@@ -276,7 +559,6 @@ function simWaveformBps(
   const minuteFrac = d.getUTCMinutes() / 60;
   const hourOfDay = wibHour + minuteFrac;
 
-  // Office / regional backbone traffic curve (quiet 00-05, active 08-17, moderate evening)
   let diurnal = 0.22;
   if (hourOfDay >= 7 && hourOfDay < 12) {
     diurnal = 0.45 + 0.35 * Math.sin(((hourOfDay - 7) / 5) * Math.PI);
@@ -307,7 +589,6 @@ function simWaveformBps(
     (baseMbps * 0.45 + (peakMbps - baseMbps) * diurnal * (0.45 + 0.55 * waveA)) *
       (burstWindow > 1 ? 1.35 : 1.0),
   );
-  // Mirror reference screenshot look: OUT (blue downward) often carries strong asymmetric flow too
   const outMbps = Math.min(
     peakMbps * 1.25,
     (baseMbps * 0.75 + (peakMbps - baseMbps) * diurnal * (0.5 + 0.75 * waveB)) *
@@ -431,7 +712,6 @@ export async function ensureSimulatedRouterTraffic(
       });
     }
 
-    // Backfill 24 hours of 60-second baseline samples if none exist yet for this simulated router
     const existingSamples = await db
       .select({ id: routerTrafficSamples.id })
       .from(routerTrafficSamples)
@@ -440,7 +720,7 @@ export async function ensureSimulatedRouterTraffic(
 
     if (existingSamples.length === 0) {
       const nowMs = Math.floor(Date.now() / 60_000) * 60_000;
-      const totalMinutes = 24 * 60; // 1440 points (60s interval for 24h)
+      const totalMinutes = 24 * 60;
       const rowsToInsert: Array<typeof routerTrafficSamples.$inferInsert> = [];
 
       for (const simIf of simInterfaces) {
@@ -448,7 +728,6 @@ export async function ensureSimulatedRouterTraffic(
           null;
         for (let m = totalMinutes - 1; m >= 0; m--) {
           const ts = nowMs - m * 60_000;
-          // Inject one brief 3-minute maintenance gap ~11 hours ago on WAN for realism if normal
           const inGap =
             device.simState === 'down' && m < 10
               ? true
@@ -468,13 +747,12 @@ export async function ensureSimulatedRouterTraffic(
             ifIndex: simIf.ifIndex,
             inBps: point.inBps,
             outBps: point.outBps,
-            inOctets: null,
-            outOctets: null,
-            inCounterBits: null,
-            outCounterBits: null,
-            sampleIntervalSec: m === totalMinutes - 1 ? null : 60,
             inErrors: point.inErrors,
             outErrors: point.outErrors,
+            intervalSec: 60,
+            inBytes: point.inBps !== null ? Math.round((point.inBps * 60) / 8) : null,
+            outBytes: point.outBps !== null ? Math.round((point.outBps * 60) / 8) : null,
+            counterWidth: '64bit',
             recordedAt: new Date(ts),
           });
           lastPoint = { inBps: point.inBps, outBps: point.outBps, ts };
@@ -486,8 +764,9 @@ export async function ensureSimulatedRouterTraffic(
             .set({
               lastInBps: lastPoint.inBps,
               lastOutBps: lastPoint.outBps,
+              lastIntervalSec: 60,
+              lastCounterWidth: '64bit',
               lastSampledAt: new Date(lastPoint.ts),
-              lastSampleIntervalSec: 60,
               updatedAt: new Date(),
             })
             .where(
@@ -499,7 +778,6 @@ export async function ensureSimulatedRouterTraffic(
         }
       }
 
-      // Batch insert in chunks so PostgreSQL param limits are respected cleanly
       const chunkSize = 400;
       for (let i = 0; i < rowsToInsert.length; i += chunkSize) {
         await db.insert(routerTrafficSamples).values(rowsToInsert.slice(i, i + chunkSize));
@@ -645,7 +923,6 @@ export async function discoverRouterInterfaces(
       };
     });
 
-    // Fallback: if router has physical interfaces but none are currently 'up', monitor first 2 physical
     if (!hadAnyExisting && autoSelectedCount === 0) {
       let countFallback = 0;
       for (const c of parsedCandidates) {
@@ -718,36 +995,40 @@ export async function collectSingleRouterTraffic(
           eq(routerInterfaces.monitored, true),
         ),
       );
-    const now = new Date();
+    const readAt = new Date();
     const isDown = device.simState === 'down' || options?.isReachable === false;
 
     for (const iface of ifaces) {
-      const point = isDown
-        ? { inBps: null, outBps: null, inErrors: 0, outErrors: 0 }
-        : simWaveformBps(
-            now.getTime(),
-            getSimInterfaceSeed(device.id, iface.ifIndex),
-            iface.ifIndex === 1 ? 12 : 8,
-            iface.ifIndex === 1 ? 95 : 68,
-            device.simState,
-          );
-      const sampleIntervalSec = iface.lastSampledAt
-        ? (now.getTime() - new Date(iface.lastSampledAt).getTime()) / 1000
-        : null;
+      const prevMs = iface.lastSampledAt ? new Date(iface.lastSampledAt).getTime() : null;
+      const dtSec =
+        prevMs !== null && Number.isFinite(prevMs)
+          ? Math.max(0, Math.round(((readAt.getTime() - prevMs) / 1000) * 100) / 100)
+          : 60;
+      const isGapByInterval = prevMs !== null && dtSec > TRAFFIC_MAX_INTERVAL_SEC;
+
+      const point =
+        isDown || isGapByInterval
+          ? { inBps: null, outBps: null, inErrors: null, outErrors: null }
+          : simWaveformBps(
+              readAt.getTime(),
+              getSimInterfaceSeed(device.id, iface.ifIndex),
+              iface.ifIndex === 1 ? 12 : 8,
+              iface.ifIndex === 1 ? 95 : 68,
+              device.simState,
+            );
 
       await db.insert(routerTrafficSamples).values({
         deviceId: device.id,
         ifIndex: iface.ifIndex,
         inBps: point.inBps,
         outBps: point.outBps,
-        inOctets: null,
-        outOctets: null,
-        inCounterBits: null,
-        outCounterBits: null,
-        sampleIntervalSec,
         inErrors: point.inErrors,
         outErrors: point.outErrors,
-        recordedAt: now,
+        intervalSec: dtSec,
+        inBytes: point.inBps !== null ? Math.round((point.inBps * dtSec) / 8) : null,
+        outBytes: point.outBps !== null ? Math.round((point.outBps * dtSec) / 8) : null,
+        counterWidth: '64bit',
+        recordedAt: readAt,
       });
 
       await db
@@ -756,9 +1037,10 @@ export async function collectSingleRouterTraffic(
           operStatus: isDown ? 'down' : 'up',
           lastInBps: point.inBps,
           lastOutBps: point.outBps,
-          lastSampledAt: now,
-          lastSampleIntervalSec: sampleIntervalSec,
-          updatedAt: now,
+          lastIntervalSec: dtSec,
+          lastCounterWidth: '64bit',
+          lastSampledAt: readAt,
+          updatedAt: readAt,
         })
         .where(eq(routerInterfaces.id, iface.id));
     }
@@ -786,29 +1068,38 @@ export async function collectSingleRouterTraffic(
   const monitoredIfaces = ifaces.filter((i) => i.monitored);
   if (monitoredIfaces.length === 0) return;
 
-  const now = new Date();
   if (options?.isReachable === false) {
+    const gapAt = new Date();
     for (const iface of monitoredIfaces) {
+      const prevMs = iface.lastSampledAt ? new Date(iface.lastSampledAt).getTime() : null;
+      const dtSec =
+        prevMs !== null && Number.isFinite(prevMs)
+          ? Math.round(((gapAt.getTime() - prevMs) / 1000) * 100) / 100
+          : null;
       await db.insert(routerTrafficSamples).values({
         deviceId: device.id,
         ifIndex: iface.ifIndex,
         inBps: null,
         outBps: null,
-        inOctets: null,
-        outOctets: null,
-        inCounterBits: null,
-        outCounterBits: null,
-        sampleIntervalSec: null,
         inErrors: null,
         outErrors: null,
-        recordedAt: now,
+        intervalSec: dtSec,
+        inBytes: null,
+        outBytes: null,
+        counterWidth: normalizeCounterWidth(iface.lastCounterWidth),
+        recordedAt: gapAt,
       });
+      // Clear stale counter baseline so post-recovery read does not compute a false spike
       await db
         .update(routerInterfaces)
         .set({
+          lastInOctets: null,
+          lastOutOctets: null,
           lastInBps: null,
           lastOutBps: null,
-          updatedAt: now,
+          lastIntervalSec: null,
+          lastSampledAt: gapAt,
+          updatedAt: gapAt,
         })
         .where(eq(routerInterfaces.id, iface.id));
     }
@@ -841,8 +1132,7 @@ export async function collectSingleRouterTraffic(
       device.snmpVersion,
       device.snmpPort,
     );
-    const { values, receivedAtByOid } = await getOidsChunked(session, oids);
-    const completedAt = new Date();
+    const { values, readAt } = await getOidsChunked(session, oids);
     const rawSysUptime = parseSnmpNumber(values.get(OID_SYS_UPTIME));
     const currentUptimeSec =
       rawSysUptime !== null && rawSysUptime >= 0
@@ -863,64 +1153,76 @@ export async function collectSingleRouterTraffic(
       const c32In = parseSnmpCounterBigInt(values.get(`${OID_IF_IN_OCTETS}.${idx}`));
       const c32Out = parseSnmpCounterBigInt(values.get(`${OID_IF_OUT_OCTETS}.${idx}`));
 
+      // Prefer 64-bit; fall back to 32-bit ONLY when 64-bit is unavailable
       const currIn = hcIn ?? c32In;
       const currOut = hcOut ?? c32Out;
       const used32BitIn = hcIn === null && c32In !== null;
       const used32BitOut = hcOut === null && c32Out !== null;
+      const counterWidth: CounterWidth =
+        !used32BitIn && !used32BitOut && hcIn !== null && hcOut !== null
+          ? '64bit'
+          : '32bit';
 
       const currInErr = parseSnmpCounterBigInt(values.get(`${OID_IF_IN_ERRORS}.${idx}`));
       const currOutErr = parseSnmpCounterBigInt(values.get(`${OID_IF_OUT_ERRORS}.${idx}`));
-      const inCounterOid =
-        hcIn !== null
-          ? `${OID_IF_HC_IN_OCTETS}.${idx}`
-          : `${OID_IF_IN_OCTETS}.${idx}`;
-      const outCounterOid =
-        hcOut !== null
-          ? `${OID_IF_HC_OUT_OCTETS}.${idx}`
-          : `${OID_IF_OUT_OCTETS}.${idx}`;
-      const selectedReadTimes = [
-        receivedAtByOid.get(inCounterOid),
-        receivedAtByOid.get(outCounterOid),
-      ].filter((value): value is Date => value !== undefined);
-      const attemptedReadTimes =
-        selectedReadTimes.length > 0
-          ? selectedReadTimes
-          : [
-              receivedAtByOid.get(`${OID_IF_HC_IN_OCTETS}.${idx}`),
-              receivedAtByOid.get(`${OID_IF_HC_OUT_OCTETS}.${idx}`),
-              receivedAtByOid.get(`${OID_IF_IN_OCTETS}.${idx}`),
-              receivedAtByOid.get(`${OID_IF_OUT_OCTETS}.${idx}`),
-            ].filter((value): value is Date => value !== undefined);
-      const readAt =
-        attemptedReadTimes.length > 0
-          ? new Date(Math.max(...attemptedReadTimes.map((value) => value.getTime())))
-          : completedAt;
-      const prevSampledAt = iface.lastSampledAt ? new Date(iface.lastSampledAt) : null;
-      const dtSec = prevSampledAt
-        ? (readAt.getTime() - prevSampledAt.getTime()) / 1000
-        : 0;
-      const sampleIntervalSec = prevSampledAt ? dtSec : null;
-      const restarted =
-        currentUptimeSec !== null &&
-        iface.lastSysUptime !== null &&
-        currentUptimeSec + 5 < iface.lastSysUptime;
 
-      if (currIn === null || currOut === null) {
-        // SNMP traffic counters unavailable on this cycle -> record honest gap & clear stale counter baseline
+      const prevSampledAtMs = iface.lastSampledAt
+        ? new Date(iface.lastSampledAt).getTime()
+        : null;
+      const prevInOctets = iface.lastInOctets
+        ? parseSnmpCounterBigInt(iface.lastInOctets)
+        : null;
+      const prevOutOctets = iface.lastOutOctets
+        ? parseSnmpCounterBigInt(iface.lastOutOctets)
+        : null;
+      const prevInErrors = iface.lastInErrors
+        ? parseSnmpCounterBigInt(iface.lastInErrors)
+        : null;
+      const prevOutErrors = iface.lastOutErrors
+        ? parseSnmpCounterBigInt(iface.lastOutErrors)
+        : null;
+
+      const calc = calculateInterfaceTrafficSample({
+        prevSampledAtMs,
+        readAtMs: readAt.getTime(),
+        prevInOctets,
+        prevOutOctets,
+        currInOctets: currIn,
+        currOutOctets: currOut,
+        used32BitIn,
+        used32BitOut,
+        prevCounterWidth: normalizeCounterWidth(iface.lastCounterWidth),
+        counterWidth,
+        prevSysUptimeSec: iface.lastSysUptime,
+        currSysUptimeSec: currentUptimeSec,
+        speedMbps: iface.speedMbps,
+        prevInErrors,
+        currInErrors: currInErr,
+        prevOutErrors,
+        currOutErrors: currOutErr,
+      });
+
+      if (calc.skipBaselineUpdate) {
+        continue;
+      }
+
+      if (calc.shouldInsertSample) {
         await db.insert(routerTrafficSamples).values({
           deviceId: device.id,
           ifIndex: idx,
-          inBps: null,
-          outBps: null,
-          inOctets: currIn?.toString() ?? null,
-          outOctets: currOut?.toString() ?? null,
-          inCounterBits: currIn === null ? null : hcIn !== null ? 64 : 32,
-          outCounterBits: currOut === null ? null : hcOut !== null ? 64 : 32,
-          sampleIntervalSec,
-          inErrors: null,
-          outErrors: null,
+          inBps: calc.inBps,
+          outBps: calc.outBps,
+          inErrors: calc.inErrors,
+          outErrors: calc.outErrors,
+          intervalSec: calc.intervalSec,
+          inBytes: calc.inBytes,
+          outBytes: calc.outBytes,
+          counterWidth: calc.kind === 'missing_counters' ? null : calc.counterWidth,
           recordedAt: readAt,
         });
+      }
+
+      if (calc.shouldResetBaselineOnly || currIn === null || currOut === null) {
         await db
           .update(routerInterfaces)
           .set({
@@ -929,101 +1231,31 @@ export async function collectSingleRouterTraffic(
             lastOutOctets: null,
             lastInBps: null,
             lastOutBps: null,
+            lastIntervalSec: null,
+            lastCounterWidth: null,
             lastSampledAt: readAt,
-            lastSampleIntervalSec: sampleIntervalSec,
-            updatedAt: now,
+            updatedAt: readAt,
           })
           .where(eq(routerInterfaces.id, iface.id));
-        continue;
+      } else {
+        await db
+          .update(routerInterfaces)
+          .set({
+            operStatus,
+            lastInOctets: currIn.toString(),
+            lastOutOctets: currOut.toString(),
+            lastInErrors: currInErr !== null ? currInErr.toString() : iface.lastInErrors,
+            lastOutErrors: currOutErr !== null ? currOutErr.toString() : iface.lastOutErrors,
+            lastSampledAt: readAt,
+            lastInBps: calc.inBps,
+            lastOutBps: calc.outBps,
+            lastIntervalSec: calc.intervalSec,
+            lastCounterWidth: calc.counterWidth,
+            lastSysUptime: currentUptimeSec ?? iface.lastSysUptime,
+            updatedAt: readAt,
+          })
+          .where(eq(routerInterfaces.id, iface.id));
       }
-
-      let computedInBps: number | null = null;
-      let computedOutBps: number | null = null;
-      let computedInErr = 0;
-      let computedOutErr = 0;
-
-      if (
-        prevSampledAt &&
-        dtSec >= 5 &&
-        dtSec <= 600 &&
-        iface.lastInOctets &&
-        iface.lastOutOctets
-      ) {
-        const prevIn = BigInt(iface.lastInOctets);
-        const prevOut = BigInt(iface.lastOutOctets);
-
-        const deltaIn = computeCounterDelta(prevIn, currIn, used32BitIn, restarted);
-        const deltaOut = computeCounterDelta(prevOut, currOut, used32BitOut, restarted);
-
-        const speedCapBps =
-          iface.speedMbps && iface.speedMbps > 0
-            ? Math.max(10_000_000, iface.speedMbps * 1_000_000 * 2)
-            : 100_000_000_000;
-
-        if (deltaIn !== null) {
-          const bps = (Number(deltaIn) * 8) / dtSec;
-          if (Number.isFinite(bps) && bps >= 0 && bps <= speedCapBps) {
-            computedInBps = Math.round(bps * 100) / 100;
-          }
-        }
-        if (deltaOut !== null) {
-          const bps = (Number(deltaOut) * 8) / dtSec;
-          if (Number.isFinite(bps) && bps >= 0 && bps <= speedCapBps) {
-            computedOutBps = Math.round(bps * 100) / 100;
-          }
-        }
-
-        if (currInErr !== null && iface.lastInErrors) {
-          const dErr = computeCounterDelta(
-            BigInt(iface.lastInErrors),
-            currInErr,
-            true,
-            restarted,
-          );
-          if (dErr !== null) computedInErr = Number(dErr);
-        }
-        if (currOutErr !== null && iface.lastOutErrors) {
-          const dErr = computeCounterDelta(
-            BigInt(iface.lastOutErrors),
-            currOutErr,
-            true,
-            restarted,
-          );
-          if (dErr !== null) computedOutErr = Number(dErr);
-        }
-      }
-
-      await db.insert(routerTrafficSamples).values({
-        deviceId: device.id,
-        ifIndex: idx,
-        inBps: computedInBps,
-        outBps: computedOutBps,
-        inOctets: currIn.toString(),
-        outOctets: currOut.toString(),
-        inCounterBits: hcIn !== null ? 64 : 32,
-        outCounterBits: hcOut !== null ? 64 : 32,
-        sampleIntervalSec,
-        inErrors: computedInErr,
-        outErrors: computedOutErr,
-        recordedAt: readAt,
-      });
-
-      await db
-        .update(routerInterfaces)
-        .set({
-          operStatus,
-          lastInOctets: currIn.toString(),
-          lastOutOctets: currOut.toString(),
-          lastInErrors: currInErr !== null ? currInErr.toString() : iface.lastInErrors,
-          lastOutErrors: currOutErr !== null ? currOutErr.toString() : iface.lastOutErrors,
-          lastSampledAt: readAt,
-          lastSampleIntervalSec: sampleIntervalSec,
-          lastInBps: computedInBps,
-          lastOutBps: computedOutBps,
-          lastSysUptime: currentUptimeSec ?? iface.lastSysUptime,
-          updatedAt: now,
-        })
-        .where(eq(routerInterfaces.id, iface.id));
     }
   } catch (err) {
     console.error(`Traffic sample collection failed for router ${device.id}:`, err);
@@ -1036,6 +1268,73 @@ export async function collectSingleRouterTraffic(
   }
 }
 
+export async function runRouterTrafficPollCycle(): Promise<void> {
+  if (isRouterTrafficPolling) return;
+  isRouterTrafficPolling = true;
+  try {
+    const routers = await db
+      .select()
+      .from(devices)
+      .where(eq(devices.category, 'router'));
+
+    if (routers.length === 0) return;
+
+    const concurrency = 10;
+    let index = 0;
+    const workers = Array.from(
+      { length: Math.min(concurrency, routers.length) },
+      async () => {
+        while (index < routers.length) {
+          const dev = routers[index++];
+          const isReachable =
+            dev.lastStatus === 'unknown'
+              ? undefined
+              : isReachableStatus(dev.lastStatus);
+          await collectSingleRouterTraffic(dev, { isReachable }).catch((err) => {
+            console.error(`Router traffic poll warning for router ${dev.id}:`, err);
+          });
+        }
+      },
+    );
+    await Promise.all(workers);
+    await pruneOldTrafficSamples().catch((err) => {
+      console.error('Traffic sample pruning warning:', err);
+    });
+  } finally {
+    isRouterTrafficPolling = false;
+  }
+}
+
+export function startRouterTrafficScheduler(): void {
+  if (routerTrafficTimer) return;
+
+  const scheduleTick = (targetMs: number) => {
+    const delayMs = Math.max(0, targetMs - Date.now());
+    routerTrafficTimer = setTimeout(() => {
+      void (async () => {
+        const earlyDiffMs = targetMs - Date.now();
+        if (earlyDiffMs > 0 && earlyDiffMs <= 2000) {
+          await new Promise((resolve) => setTimeout(resolve, earlyDiffMs));
+        }
+
+        // Schedule next exact :00 minute boundary immediately so clock drift never accumulates
+        const nextTargetMs = getNextMinuteBoundaryMs(
+          Math.max(Date.now(), targetMs + 1000),
+          1000,
+        );
+        scheduleTick(nextTargetMs);
+
+        await runRouterTrafficPollCycle().catch((err) => {
+          console.error('Scheduled :00 router traffic poll failed:', err);
+        });
+      })();
+    }, delayMs);
+  };
+
+  const initialTargetMs = getNextMinuteBoundaryMs(Date.now(), 500);
+  scheduleTick(initialTargetMs);
+}
+
 export async function pruneOldTrafficSamples(): Promise<void> {
   const now = Date.now();
   if (now - lastPrunedAt < 60 * 60 * 1000) return;
@@ -1046,67 +1345,95 @@ export async function pruneOldTrafficSamples(): Promise<void> {
     .where(lt(routerTrafficSamples.recordedAt, cutoff));
 }
 
-function insertGapMarkersAndComputeStats(
+export function insertGapMarkersAndComputeStats(
   rawRows: Array<typeof routerTrafficSamples.$inferSelect>,
-  speedMbps: number | null,
+  iface: Pick<RouterInterface, 'speedMbps' | 'lastIntervalSec' | 'lastCounterWidth'>,
 ): {
   pointsWithGaps: TrafficSamplePoint[];
   stats: TrafficInterfaceStats;
 } {
   const pointsWithGaps: TrafficSamplePoint[] = [];
+  const inValues: number[] = [];
+  const outValues: number[] = [];
   let sumIn = 0;
-  let countIn = 0;
   let sumOut = 0;
-  let countOut = 0;
   let maxIn: number | null = null;
   let maxOut: number | null = null;
   let currentIn: number | null = null;
   let currentOut: number | null = null;
+  let totalInBytes = 0;
+  let totalOutBytes = 0;
   let totalInErrors = 0;
   let totalOutErrors = 0;
   let gapCount = 0;
-  let sampleCount = 0;
+  let validSampleCount = 0;
   let prevTimeMs: number | null = null;
+  let latestIntervalSec: number | null = iface.lastIntervalSec;
+  let latestCounterWidth: CounterWidth | null = iface.lastCounterWidth;
 
   for (const row of rawRows) {
     const tMs = new Date(row.recordedAt).getTime();
+    const inBps = row.inBps ?? null;
+    const outBps = row.outBps ?? null;
+    const isRowGap = inBps === null && outBps === null;
+
     if (prevTimeMs !== null && tMs - prevTimeMs > GAP_THRESHOLD_MS) {
-      gapCount++;
+      // Only increment gapCount for missing interval if current row itself isn't already recording the gap
+      if (!isRowGap) {
+        gapCount++;
+      }
       pointsWithGaps.push({
         recordedAt: new Date(prevTimeMs + 60_000).toISOString(),
         inBps: null,
         outBps: null,
         inErrors: null,
         outErrors: null,
+        intervalSec: null,
+        inBytes: null,
+        outBytes: null,
+        counterWidth: null,
       });
     }
     prevTimeMs = tMs;
 
-    const isBaselineOnly =
-      row.inBps === null &&
-      row.outBps === null &&
-      (row.sampleIntervalSec === null || row.sampleIntervalSec === undefined) &&
-      ((row.inOctets !== null && row.inOctets !== undefined) ||
-        (row.outOctets !== null && row.outOctets !== undefined));
-    if (isBaselineOnly) continue;
-
-    sampleCount++;
-    const inBps = row.inBps ?? null;
-    const outBps = row.outBps ?? null;
-    if (inBps === null && outBps === null) {
-      gapCount++;
+    const rowWidth = normalizeCounterWidth(row.counterWidth);
+    if (rowWidth) latestCounterWidth = rowWidth;
+    if (row.intervalSec !== null && row.intervalSec !== undefined && Number.isFinite(row.intervalSec)) {
+      latestIntervalSec = row.intervalSec;
     }
+
+    if (isRowGap) {
+      gapCount++;
+    } else {
+      validSampleCount++;
+    }
+
+    const effectiveInterval =
+      row.intervalSec !== null && row.intervalSec !== undefined && row.intervalSec > 0
+        ? row.intervalSec
+        : 60;
+
     if (inBps !== null) {
       sumIn += inBps;
-      countIn++;
+      inValues.push(inBps);
       if (maxIn === null || inBps > maxIn) maxIn = inBps;
       currentIn = inBps;
+      if (row.inBytes !== null && row.inBytes !== undefined && Number.isFinite(row.inBytes)) {
+        totalInBytes += Math.max(0, row.inBytes);
+      } else {
+        totalInBytes += Math.max(0, Math.round((inBps * effectiveInterval) / 8));
+      }
     }
     if (outBps !== null) {
       sumOut += outBps;
-      countOut++;
+      outValues.push(outBps);
       if (maxOut === null || outBps > maxOut) maxOut = outBps;
       currentOut = outBps;
+      if (row.outBytes !== null && row.outBytes !== undefined && Number.isFinite(row.outBytes)) {
+        totalOutBytes += Math.max(0, row.outBytes);
+      } else {
+        totalOutBytes += Math.max(0, Math.round((outBps * effectiveInterval) / 8));
+      }
     }
     if (row.inErrors && row.inErrors > 0) totalInErrors += row.inErrors;
     if (row.outErrors && row.outErrors > 0) totalOutErrors += row.outErrors;
@@ -1117,12 +1444,19 @@ function insertGapMarkersAndComputeStats(
       outBps,
       inErrors: row.inErrors ?? null,
       outErrors: row.outErrors ?? null,
+      intervalSec: row.intervalSec ?? null,
+      inBytes: row.inBytes ?? null,
+      outBytes: row.outBytes ?? null,
+      counterWidth: rowWidth,
     });
   }
 
-  const avgIn = countIn > 0 ? Math.round((sumIn / countIn) * 100) / 100 : null;
-  const avgOut = countOut > 0 ? Math.round((sumOut / countOut) * 100) / 100 : null;
-  const capacityBps = speedMbps && speedMbps > 0 ? speedMbps * 1_000_000 : null;
+  const avgIn =
+    inValues.length > 0 ? Math.round((sumIn / inValues.length) * 100) / 100 : null;
+  const avgOut =
+    outValues.length > 0 ? Math.round((sumOut / outValues.length) * 100) / 100 : null;
+  const capacityBps =
+    iface.speedMbps && iface.speedMbps > 0 ? iface.speedMbps * 1_000_000 : null;
   const pct = (bps: number | null) =>
     bps !== null && capacityBps
       ? Math.round((bps / capacityBps) * 10_000) / 100
@@ -1137,14 +1471,20 @@ function insertGapMarkersAndComputeStats(
       avgOutBps: avgOut,
       maxInBps: maxIn,
       maxOutBps: maxOut,
+      p95InBps: computePercentile95(inValues),
+      p95OutBps: computePercentile95(outValues),
+      totalInBytes: Math.round(totalInBytes),
+      totalOutBytes: Math.round(totalOutBytes),
       avgUtilInPct: pct(avgIn),
       avgUtilOutPct: pct(avgOut),
       peakUtilInPct: pct(maxIn),
       peakUtilOutPct: pct(maxOut),
       totalInErrors: Math.round(totalInErrors),
       totalOutErrors: Math.round(totalOutErrors),
-      sampleCount,
+      sampleCount: validSampleCount,
       gapCount,
+      lastIntervalSec: latestIntervalSec,
+      counterWidth: latestCounterWidth,
     },
   };
 }
@@ -1155,18 +1495,14 @@ function downsampleSeries(points: TrafficSamplePoint[]): TrafficSamplePoint[] {
   const out: TrafficSamplePoint[] = [];
   for (let i = 0; i < points.length; i += bucketSize) {
     const slice = points.slice(i, i + bucketSize);
-    const hasNull = slice.some((p) => p.inBps === null && p.outBps === null);
+    const firstNull = slice.find((p) => p.inBps === null && p.outBps === null);
     const validIn = slice.filter((p) => p.inBps !== null);
     const validOut = slice.filter((p) => p.outBps !== null);
     if (validIn.length === 0 && validOut.length === 0) {
       out.push(slice[0]);
       continue;
     }
-    // Preserve peak per bucket while keeping honest null markers if the bucket was mainly offline
-    if (hasNull && validIn.length === 0) {
-      out.push(slice[0]);
-      continue;
-    }
+
     const maxIn =
       validIn.length > 0
         ? Math.max(...validIn.map((p) => p.inBps as number))
@@ -1176,13 +1512,52 @@ function downsampleSeries(points: TrafficSamplePoint[]): TrafficSamplePoint[] {
         ? Math.max(...validOut.map((p) => p.outBps as number))
         : null;
     const mid = slice[Math.floor(slice.length / 2)];
-    out.push({
+    const sumInBytes = slice.reduce(
+      (acc, p) =>
+        acc +
+        (p.inBytes !== null && p.inBytes !== undefined
+          ? p.inBytes
+          : p.inBps !== null
+            ? Math.round((p.inBps * (p.intervalSec ?? 60)) / 8)
+            : 0),
+      0,
+    );
+    const sumOutBytes = slice.reduce(
+      (acc, p) =>
+        acc +
+        (p.outBytes !== null && p.outBytes !== undefined
+          ? p.outBytes
+          : p.outBps !== null
+            ? Math.round((p.outBps * (p.intervalSec ?? 60)) / 8)
+            : 0),
+      0,
+    );
+
+    const summaryPoint: TrafficSamplePoint = {
       recordedAt: mid.recordedAt,
       inBps: maxIn,
       outBps: maxOut,
       inErrors: slice.reduce((acc, p) => acc + (p.inErrors ?? 0), 0),
       outErrors: slice.reduce((acc, p) => acc + (p.outErrors ?? 0), 0),
-    });
+      intervalSec: mid.intervalSec ?? null,
+      inBytes: sumInBytes,
+      outBytes: sumOutBytes,
+      counterWidth: mid.counterWidth ?? null,
+    };
+
+    if (firstNull) {
+      const gapTs = new Date(firstNull.recordedAt).getTime();
+      const midTs = new Date(mid.recordedAt).getTime();
+      if (gapTs <= midTs) {
+        out.push(firstNull);
+        out.push(summaryPoint);
+      } else {
+        out.push(summaryPoint);
+        out.push(firstNull);
+      }
+    } else {
+      out.push(summaryPoint);
+    }
   }
   return out;
 }
@@ -1230,7 +1605,7 @@ export async function getRouterTrafficSeries(params: {
 
     const { pointsWithGaps, stats } = insertGapMarkersAndComputeStats(
       rawSamples,
-      iface.speedMbps,
+      iface,
     );
 
     series.push({

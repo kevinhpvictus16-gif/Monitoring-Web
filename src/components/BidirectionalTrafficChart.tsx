@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
 import * as echarts from 'echarts';
-import { formatTrafficBps, type TrafficSamplePoint } from '../types/monitoring';
+import {
+  formatTrafficBytes,
+  formatTrafficMbps,
+  type CounterWidth,
+  type TrafficSamplePoint,
+} from '../types/monitoring';
 
 export interface VisibleTimeRange {
   startMs: number;
@@ -299,7 +304,16 @@ export const BidirectionalTrafficChart = forwardRef<
     const parsedPoints: Array<{ ts: number; inVal: number | null; outVal: number | null }> = [];
     const metaByTs = new Map<
       number,
-      { inBps: number | null; outBps: number | null; inErrors: number | null; outErrors: number | null }
+      {
+        inBps: number | null;
+        outBps: number | null;
+        inErrors: number | null;
+        outErrors: number | null;
+        intervalSec: number | null;
+        inBytes: number | null;
+        outBytes: number | null;
+        counterWidth: CounterWidth | null;
+      }
     >();
 
     let minDataTs = Infinity;
@@ -321,6 +335,10 @@ export const BidirectionalTrafficChart = forwardRef<
         outBps: pt.outBps,
         inErrors: pt.inErrors,
         outErrors: pt.outErrors,
+        intervalSec: pt.intervalSec ?? null,
+        inBytes: pt.inBytes ?? null,
+        outBytes: pt.outBytes ?? null,
+        counterWidth: pt.counterWidth ?? null,
       });
     }
 
@@ -417,10 +435,14 @@ export const BidirectionalTrafficChart = forwardRef<
 
             const timeLabel = escapeHtml(formatTooltipTimestamp(ts));
             if (inBps === null && outBps === null) {
+              const gapReason =
+                meta?.intervalSec && meta.intervalSec > 120
+                  ? `Celah data (selang ${meta.intervalSec.toFixed(1)} detik &gt; 120 detik), kecepatan tidak dihitung`
+                  : 'Tidak ada data / celah sampel';
               return `
                 <div style="font-variant-numeric: tabular-nums;">
                   <div style="font-weight:600;margin-bottom:4px;">${timeLabel}</div>
-                  <div style="color:${axisLabelColor};">Tidak ada data / router tidak terjangkau</div>
+                  <div style="color:${axisLabelColor};">${gapReason}</div>
                 </div>
               `;
             }
@@ -430,18 +452,38 @@ export const BidirectionalTrafficChart = forwardRef<
                 ? `<div style="margin-top:4px;font-size:11px;color:#D97706;">Error paket: IN ${meta?.inErrors ?? 0} / OUT ${meta?.outErrors ?? 0}</div>`
                 : '';
 
+            const metaDetails: string[] = [];
+            if (meta?.intervalSec !== null && meta?.intervalSec !== undefined) {
+              metaDetails.push(`Interval ${meta.intervalSec.toFixed(1)} d`);
+            }
+            if (meta?.counterWidth) {
+              metaDetails.push(
+                meta.counterWidth === '32bit' ? 'Counter 32-bit (fallback)' : 'Counter 64-bit',
+              );
+            }
+            if (meta?.inBytes !== null && meta?.inBytes !== undefined && meta?.outBytes !== null && meta?.outBytes !== undefined) {
+              metaDetails.push(
+                `Byte IN ${escapeHtml(formatTrafficBytes(meta.inBytes))} / OUT ${escapeHtml(formatTrafficBytes(meta.outBytes))}`,
+              );
+            }
+            const metaLine =
+              metaDetails.length > 0
+                ? `<div style="margin-top:5px;padding-top:4px;border-top:1px solid ${tooltipBorder};font-size:11px;color:${axisLabelColor};">${escapeHtml(metaDetails.join(' · '))}</div>`
+                : '';
+
             return `
-              <div style="font-variant-numeric: tabular-nums;min-width:190px;">
+              <div style="font-variant-numeric: tabular-nums;min-width:215px;">
                 <div style="font-weight:600;margin-bottom:6px;font-size:11px;color:${axisLabelColor};">${timeLabel}</div>
                 <div style="display:flex;justify-content:space-between;gap:14px;margin-bottom:3px;">
                   <span><span style="display:inline-block;width:8px;height:8px;border-radius:99px;background:${inColor};margin-right:6px;"></span>IN (Download)</span>
-                  <strong>${escapeHtml(formatTrafficBps(inBps))}${escapeHtml(utilSuffix(inBps))}</strong>
+                  <strong>${escapeHtml(formatTrafficMbps(inBps))}${escapeHtml(utilSuffix(inBps))}</strong>
                 </div>
                 <div style="display:flex;justify-content:space-between;gap:14px;">
                   <span><span style="display:inline-block;width:8px;height:8px;border-radius:99px;background:${outColor};margin-right:6px;"></span>OUT (Upload)</span>
-                  <strong>${escapeHtml(formatTrafficBps(outBps))}${escapeHtml(utilSuffix(outBps))}</strong>
+                  <strong>${escapeHtml(formatTrafficMbps(outBps))}${escapeHtml(utilSuffix(outBps))}</strong>
                 </div>
                 ${errNote}
+                ${metaLine}
               </div>
             `;
           },
@@ -475,7 +517,7 @@ export const BidirectionalTrafficChart = forwardRef<
         },
         yAxis: {
           type: 'value',
-          name: 'bps',
+          name: 'Mbps',
           nameLocation: 'end',
           nameGap: 8,
           min: yBounds.min,
@@ -494,7 +536,7 @@ export const BidirectionalTrafficChart = forwardRef<
             color: axisLabelColor,
             fontSize: 11,
             fontFamily: 'JetBrains Mono, monospace',
-            formatter: (val: number) => formatTrafficBps(Math.abs(val), true),
+            formatter: (val: number) => formatTrafficMbps(Math.abs(val), true),
           },
           splitLine: {
             lineStyle: {

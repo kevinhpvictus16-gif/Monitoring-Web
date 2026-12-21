@@ -55,12 +55,13 @@ import {
   collectSingleRouterTraffic,
   discoverRouterInterfaces,
   getRouterTrafficSeries,
+  startRouterTrafficScheduler,
+  toPublicRouterInterface,
 } from './src/services/trafficEngine.ts';
 import {
   getUpsTelemetrySeries,
 } from './src/services/upsTelemetryEngine.ts';
 import {
-  formatIfDisplayLabel,
   isReachableStatus,
   isUnreachableStatus,
   normalizeDeviceCategory,
@@ -338,34 +339,32 @@ async function runStartupMigrations(sqlPool: ReturnType<typeof createPool>) {
         last_in_errors text,
         last_out_errors text,
         last_sampled_at timestamp,
-        last_sample_interval_sec double precision,
         last_in_bps double precision,
         last_out_bps double precision,
         last_sys_uptime integer,
         updated_at timestamp NOT NULL DEFAULT now()
       )`,
       'CREATE UNIQUE INDEX IF NOT EXISTS router_interfaces_device_if_unique ON router_interfaces (device_id, if_index)',
-      'ALTER TABLE router_interfaces ADD COLUMN IF NOT EXISTS last_sample_interval_sec double precision',
+      'ALTER TABLE router_interfaces ADD COLUMN IF NOT EXISTS last_interval_sec double precision',
+      'ALTER TABLE router_interfaces ADD COLUMN IF NOT EXISTS last_counter_width text',
       `CREATE TABLE IF NOT EXISTS router_traffic_samples (
         id serial PRIMARY KEY,
         device_id integer NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
         if_index integer NOT NULL,
         in_bps double precision,
         out_bps double precision,
-        in_octets text,
-        out_octets text,
-        in_counter_bits integer,
-        out_counter_bits integer,
-        sample_interval_sec double precision,
         in_errors double precision,
         out_errors double precision,
+        interval_sec double precision,
+        in_bytes double precision,
+        out_bytes double precision,
+        counter_width text,
         recorded_at timestamp NOT NULL DEFAULT now()
       )`,
-      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS in_octets text',
-      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS out_octets text',
-      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS in_counter_bits integer',
-      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS out_counter_bits integer',
-      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS sample_interval_sec double precision',
+      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS interval_sec double precision',
+      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS in_bytes double precision',
+      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS out_bytes double precision',
+      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS counter_width text',
       'CREATE INDEX IF NOT EXISTS router_traffic_samples_lookup_idx ON router_traffic_samples (device_id, if_index, recorded_at)',
       `CREATE TABLE IF NOT EXISTS ups_telemetry_samples (
         id serial PRIMARY KEY,
@@ -1801,22 +1800,7 @@ async function startServer() {
 
       res.json({
         router: toPublicDevice(dev),
-        interfaces: ifaces.map((row) => ({
-          id: row.id,
-          deviceId: row.deviceId,
-          ifIndex: row.ifIndex,
-          ifName: row.ifName ?? '',
-          ifDescr: row.ifDescr ?? '',
-          ifAlias: row.ifAlias ?? '',
-          ifType: row.ifType ?? 6,
-          operStatus: row.operStatus === 'up' || row.operStatus === 'down' ? row.operStatus : 'unknown',
-          speedMbps: row.speedMbps ?? null,
-          monitored: Boolean(row.monitored),
-          lastInBps: row.lastInBps ?? null,
-          lastOutBps: row.lastOutBps ?? null,
-          lastSampledAt: row.lastSampledAt ? new Date(row.lastSampledAt).toISOString() : null,
-          displayLabel: formatIfDisplayLabel(row),
-        })),
+        interfaces: ifaces.map(toPublicRouterInterface),
       });
     } catch (error) {
       console.error('Failed to fetch router interfaces:', error);
@@ -1910,22 +1894,7 @@ async function startServer() {
         .orderBy(asc(routerInterfaces.ifIndex));
 
       res.json({
-        interfaces: updated.map((row) => ({
-          id: row.id,
-          deviceId: row.deviceId,
-          ifIndex: row.ifIndex,
-          ifName: row.ifName ?? '',
-          ifDescr: row.ifDescr ?? '',
-          ifAlias: row.ifAlias ?? '',
-          ifType: row.ifType ?? 6,
-          operStatus: row.operStatus === 'up' || row.operStatus === 'down' ? row.operStatus : 'unknown',
-          speedMbps: row.speedMbps ?? null,
-          monitored: Boolean(row.monitored),
-          lastInBps: row.lastInBps ?? null,
-          lastOutBps: row.lastOutBps ?? null,
-          lastSampledAt: row.lastSampledAt ? new Date(row.lastSampledAt).toISOString() : null,
-          displayLabel: formatIfDisplayLabel(row),
-        })),
+        interfaces: updated.map(toPublicRouterInterface),
       });
     } catch (error) {
       console.error('Failed to update monitored router interfaces:', error);
@@ -2735,6 +2704,7 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`NetGov Monitor server listening on http://0.0.0.0:${PORT}`);
     startMonitorScheduler();
+    startRouterTrafficScheduler();
   });
 }
 

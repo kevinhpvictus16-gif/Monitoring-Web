@@ -11,9 +11,12 @@ import {
 } from 'lucide-react';
 import { authFetch } from '../lib/api';
 import {
+  computePercentile95,
   formatDateTime,
-  formatTrafficBps,
+  formatTrafficBytes,
+  formatTrafficMbps,
   normalizeDeviceCategory,
+  type CounterWidth,
   type Device,
   type RouterInterface,
   type RouterTrafficResponse,
@@ -95,48 +98,76 @@ function formatZoomWindowLabel(startMs: number, endMs: number): string {
 function computeVisibleTrafficStats(
   samples: TrafficSamplePoint[],
   range: VisibleTimeRange,
-  speedMbps: number | null,
+  iface: Pick<RouterInterface, 'speedMbps' | 'lastIntervalSec' | 'lastCounterWidth'>,
 ): TrafficInterfaceStats {
+  const inValues: number[] = [];
+  const outValues: number[] = [];
   let sumIn = 0;
-  let countIn = 0;
   let sumOut = 0;
-  let countOut = 0;
   let maxIn: number | null = null;
   let maxOut: number | null = null;
   let currentIn: number | null = null;
   let currentOut: number | null = null;
+  let totalInBytes = 0;
+  let totalOutBytes = 0;
   let totalInErrors = 0;
   let totalOutErrors = 0;
   let gapCount = 0;
   let sampleCount = 0;
+  let latestIntervalSec: number | null = iface.lastIntervalSec;
+  let latestCounterWidth: CounterWidth | null = iface.lastCounterWidth;
 
   for (const pt of samples) {
     const ts = new Date(pt.recordedAt).getTime();
     if (!Number.isFinite(ts) || ts < range.startMs || ts > range.endMs) continue;
-    sampleCount++;
+    if (pt.counterWidth) latestCounterWidth = pt.counterWidth;
+    if (pt.intervalSec !== null && pt.intervalSec !== undefined && Number.isFinite(pt.intervalSec)) {
+      latestIntervalSec = pt.intervalSec;
+    }
+
     if (pt.inBps === null && pt.outBps === null) {
       gapCount++;
       continue;
     }
+
+    sampleCount++;
+    const effectiveInterval =
+      pt.intervalSec !== null && pt.intervalSec !== undefined && pt.intervalSec > 0
+        ? pt.intervalSec
+        : 60;
+
     if (pt.inBps !== null) {
       sumIn += pt.inBps;
-      countIn++;
+      inValues.push(pt.inBps);
       if (maxIn === null || pt.inBps > maxIn) maxIn = pt.inBps;
       currentIn = pt.inBps;
+      if (pt.inBytes !== null && pt.inBytes !== undefined && Number.isFinite(pt.inBytes)) {
+        totalInBytes += Math.max(0, pt.inBytes);
+      } else {
+        totalInBytes += Math.max(0, Math.round((pt.inBps * effectiveInterval) / 8));
+      }
     }
     if (pt.outBps !== null) {
       sumOut += pt.outBps;
-      countOut++;
+      outValues.push(pt.outBps);
       if (maxOut === null || pt.outBps > maxOut) maxOut = pt.outBps;
       currentOut = pt.outBps;
+      if (pt.outBytes !== null && pt.outBytes !== undefined && Number.isFinite(pt.outBytes)) {
+        totalOutBytes += Math.max(0, pt.outBytes);
+      } else {
+        totalOutBytes += Math.max(0, Math.round((pt.outBps * effectiveInterval) / 8));
+      }
     }
     if (pt.inErrors && pt.inErrors > 0) totalInErrors += pt.inErrors;
     if (pt.outErrors && pt.outErrors > 0) totalOutErrors += pt.outErrors;
   }
 
-  const avgIn = countIn > 0 ? Math.round((sumIn / countIn) * 100) / 100 : null;
-  const avgOut = countOut > 0 ? Math.round((sumOut / countOut) * 100) / 100 : null;
-  const capacityBps = speedMbps && speedMbps > 0 ? speedMbps * 1_000_000 : null;
+  const avgIn =
+    inValues.length > 0 ? Math.round((sumIn / inValues.length) * 100) / 100 : null;
+  const avgOut =
+    outValues.length > 0 ? Math.round((sumOut / outValues.length) * 100) / 100 : null;
+  const capacityBps =
+    iface.speedMbps && iface.speedMbps > 0 ? iface.speedMbps * 1_000_000 : null;
   const pct = (bps: number | null) =>
     bps !== null && capacityBps
       ? Math.round((bps / capacityBps) * 10_000) / 100
@@ -149,6 +180,10 @@ function computeVisibleTrafficStats(
     avgOutBps: avgOut,
     maxInBps: maxIn,
     maxOutBps: maxOut,
+    p95InBps: computePercentile95(inValues),
+    p95OutBps: computePercentile95(outValues),
+    totalInBytes: Math.round(totalInBytes),
+    totalOutBytes: Math.round(totalOutBytes),
     avgUtilInPct: pct(avgIn),
     avgUtilOutPct: pct(avgOut),
     peakUtilInPct: pct(maxIn),
@@ -157,6 +192,8 @@ function computeVisibleTrafficStats(
     totalOutErrors: Math.round(totalOutErrors),
     sampleCount,
     gapCount,
+    lastIntervalSec: latestIntervalSec,
+    counterWidth: latestCounterWidth,
   };
 }
 
@@ -297,7 +334,7 @@ export function TrafficView({
           setError('Gagal menghubungi server untuk membaca traffic router.');
         }
       } finally {
-        if (reqSeq === requestSeqRef.current && !controller.signal.aborted) {
+        if (!silent && reqSeq === requestSeqRef.current && !controller.signal.aborted) {
           setLoading(false);
         }
       }
@@ -473,7 +510,7 @@ export function TrafficView({
                 aria-expanded={showCustomPicker}
                 className="px-3 py-2 text-xs font-medium text-[#1E293B] bg-white border border-[#E2E8F0] rounded-lg hover:bg-slate-50 dark:bg-[#182840] dark:hover:bg-[#1E314D] transition-colors cursor-pointer shrink-0 min-h-[36px]"
               >
-                Pilih Tanggal
+                Rentang Bebas
               </button>
             </div>
           </div>
@@ -560,6 +597,18 @@ export function TrafficView({
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => setShowCustomPicker((v) => !v)}
+              aria-expanded={showCustomPicker}
+              className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                preset === 'custom'
+                  ? 'bg-[#0A589C] text-white border-[#0A589C] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border-[#E5980A]/60 font-semibold'
+                  : 'bg-white text-slate-700 border-[#E2E8F0] hover:bg-slate-50 dark:bg-[#182840] dark:text-slate-300 dark:hover:bg-[#1E314D]'
+              }`}
+            >
+              Rentang Bebas
+            </button>
           </div>
 
           {activeRouter && (
@@ -577,7 +626,7 @@ export function TrafficView({
                 |
               </span>
               <span className="hidden sm:inline font-mono tabular-nums text-slate-500">
-                Interval 60d · Retensi 30 hari
+                Detik :00 tiap menit · Batas celah 120d
               </span>
             </div>
           )}
@@ -585,47 +634,52 @@ export function TrafficView({
 
         {/* Custom Date & Time Picker Drawer */}
         {showCustomPicker && (
-          <div className="pt-3 border-t border-[#E2E8F0] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <div className="space-y-1">
-              <label htmlFor="traffic-from-dt" className="block text-xs font-medium text-slate-600">
-                Dari Tanggal &amp; Jam
-              </label>
-              <input
-                id="traffic-from-dt"
-                type="datetime-local"
-                value={customFrom}
-                onChange={(e) => setCustomFrom(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono border border-[#E2E8F0] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B]"
-              />
+          <div className="pt-3 border-t border-[#E2E8F0] space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div className="space-y-1">
+                <label htmlFor="traffic-from-dt" className="block text-xs font-medium text-slate-600">
+                  Dari Tanggal &amp; Jam
+                </label>
+                <input
+                  id="traffic-from-dt"
+                  type="datetime-local"
+                  value={customFrom}
+                  onChange={(e) => setCustomFrom(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono border border-[#E2E8F0] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="traffic-to-dt" className="block text-xs font-medium text-slate-600">
+                  Sampai Tanggal &amp; Jam
+                </label>
+                <input
+                  id="traffic-to-dt"
+                  type="datetime-local"
+                  value={customTo}
+                  onChange={(e) => setCustomTo(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono border border-[#E2E8F0] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B]"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={applyCustomRange}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#1B6B3A] hover:bg-[#15542E] rounded-lg cursor-pointer"
+                >
+                  Terapkan Rentang
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomPicker(false)}
+                  className="px-3 py-2 text-xs font-medium text-slate-600 bg-white border border-[#E2E8F0] rounded-lg hover:bg-slate-50 dark:bg-[#182840] cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
             </div>
-            <div className="space-y-1">
-              <label htmlFor="traffic-to-dt" className="block text-xs font-medium text-slate-600">
-                Sampai Tanggal &amp; Jam
-              </label>
-              <input
-                id="traffic-to-dt"
-                type="datetime-local"
-                value={customTo}
-                onChange={(e) => setCustomTo(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono border border-[#E2E8F0] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B]"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={applyCustomRange}
-                className="px-4 py-2 text-xs font-semibold text-white bg-[#1B6B3A] hover:bg-[#15542E] rounded-lg cursor-pointer"
-              >
-                Terapkan Rentang
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCustomPicker(false)}
-                className="px-3 py-2 text-xs font-medium text-slate-600 bg-white border border-[#E2E8F0] rounded-lg hover:bg-slate-50 dark:bg-[#182840] cursor-pointer"
-              >
-                Batal
-              </button>
-            </div>
+            <p className="text-[11px] text-slate-500">
+              Pilih rentang waktu bebas untuk perbandingan (contoh: 13:00 sampai 14:00 pada tanggal yang sama). Metrik rata-rata, maksimum, 95th percentile, dan total byte akan dihitung untuk rentang tersebut.
+            </p>
           </div>
         )}
       </section>
@@ -720,8 +774,11 @@ export function TrafficView({
         const isChartZoomed = Boolean(zoomState?.isZoomed);
         const displayedStats =
           isChartZoomed && syncMetricsToZoom && zoomState
-            ? computeVisibleTrafficStats(samples, zoomState, iface.speedMbps)
+            ? computeVisibleTrafficStats(samples, zoomState, iface)
             : stats;
+        const effectiveCounterWidth = displayedStats.counterWidth ?? iface.lastCounterWidth;
+        const effectiveIntervalSec =
+          displayedStats.lastIntervalSec ?? iface.lastIntervalSec;
 
         return (
           <article
@@ -753,6 +810,22 @@ export function TrafficView({
                 <span className="text-[11px] font-mono text-slate-400 tabular-nums">
                   · ifIndex {iface.ifIndex}
                 </span>
+                {effectiveCounterWidth && (
+                  <span
+                    className={`text-[11px] font-mono tabular-nums ${
+                      effectiveCounterWidth === '32bit'
+                        ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                        : 'text-slate-500'
+                    }`}
+                    title={
+                      effectiveCounterWidth === '32bit'
+                        ? 'Fallback ke counter 32-bit (ifInOctets/ifOutOctets) karena counter 64-bit tidak tersedia'
+                        : 'Menggunakan counter 64-bit (ifHCInOctets/ifHCOutOctets)'
+                    }
+                  >
+                    · {effectiveCounterWidth === '32bit' ? '32-bit (fallback)' : '64-bit'}
+                  </span>
+                )}
               </div>
 
               <p className="text-xs font-mono font-semibold text-[#1E293B] tabular-nums">
@@ -848,11 +921,13 @@ export function TrafficView({
                 <thead>
                   <tr className="border-b border-[#E2E8F0] bg-slate-50/70 dark:bg-[#0D1A2B]/60 text-[11px] font-semibold text-slate-500">
                     <th className="px-5 py-2">Arah</th>
-                    <th className="px-4 py-2 text-right">Saat Ini</th>
-                    <th className="px-4 py-2 text-right">Rata-rata</th>
-                    <th className="px-4 py-2 text-right">Puncak (Max)</th>
-                    <th className="px-4 py-2 text-right">Utilisasi Puncak</th>
-                    <th className="px-5 py-2 text-right">Error Paket</th>
+                    <th className="px-3.5 py-2 text-right">Saat Ini</th>
+                    <th className="px-3.5 py-2 text-right">Rata-rata</th>
+                    <th className="px-3.5 py-2 text-right">Maksimum</th>
+                    <th className="px-3.5 py-2 text-right">95th Percentile</th>
+                    <th className="px-3.5 py-2 text-right">Total Byte</th>
+                    <th className="px-3.5 py-2 text-right">Utilisasi</th>
+                    <th className="px-5 py-2 text-right">Error</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0] font-mono tabular-nums">
@@ -860,16 +935,25 @@ export function TrafficView({
                     <td className="px-5 py-2 font-sans font-semibold text-[#16A34A] dark:text-[#4ADE80]">
                       IN (Masuk)
                     </td>
-                    <td className="px-4 py-2 text-right font-semibold text-[#1E293B]">
-                      {formatTrafficBps(displayedStats.currentInBps)}
+                    <td className="px-3.5 py-2 text-right font-semibold text-[#1E293B]">
+                      {formatTrafficMbps(displayedStats.currentInBps)}
                     </td>
-                    <td className="px-4 py-2 text-right text-slate-600">
-                      {formatTrafficBps(displayedStats.avgInBps)}
+                    <td className="px-3.5 py-2 text-right text-slate-600">
+                      {formatTrafficMbps(displayedStats.avgInBps)}
                     </td>
-                    <td className="px-4 py-2 text-right font-semibold text-[#1E293B]">
-                      {formatTrafficBps(displayedStats.maxInBps)}
+                    <td className="px-3.5 py-2 text-right font-semibold text-[#1E293B]">
+                      {formatTrafficMbps(displayedStats.maxInBps)}
                     </td>
-                    <td className="px-4 py-2 text-right text-slate-600">
+                    <td className="px-3.5 py-2 text-right text-slate-600">
+                      {formatTrafficMbps(displayedStats.p95InBps)}
+                    </td>
+                    <td
+                      className="px-3.5 py-2 text-right text-slate-600"
+                      title={`${displayedStats.totalInBytes.toLocaleString('id-ID')} byte`}
+                    >
+                      {formatTrafficBytes(displayedStats.totalInBytes)}
+                    </td>
+                    <td className="px-3.5 py-2 text-right text-slate-600">
                       {displayedStats.peakUtilInPct !== null
                         ? `${displayedStats.peakUtilInPct.toFixed(1)}%`
                         : '-'}
@@ -882,16 +966,25 @@ export function TrafficView({
                     <td className="px-5 py-2 font-sans font-semibold text-[#0A589C] dark:text-[#60A5FA]">
                       OUT (Keluar)
                     </td>
-                    <td className="px-4 py-2 text-right font-semibold text-[#1E293B]">
-                      {formatTrafficBps(displayedStats.currentOutBps)}
+                    <td className="px-3.5 py-2 text-right font-semibold text-[#1E293B]">
+                      {formatTrafficMbps(displayedStats.currentOutBps)}
                     </td>
-                    <td className="px-4 py-2 text-right text-slate-600">
-                      {formatTrafficBps(displayedStats.avgOutBps)}
+                    <td className="px-3.5 py-2 text-right text-slate-600">
+                      {formatTrafficMbps(displayedStats.avgOutBps)}
                     </td>
-                    <td className="px-4 py-2 text-right font-semibold text-[#1E293B]">
-                      {formatTrafficBps(displayedStats.maxOutBps)}
+                    <td className="px-3.5 py-2 text-right font-semibold text-[#1E293B]">
+                      {formatTrafficMbps(displayedStats.maxOutBps)}
                     </td>
-                    <td className="px-4 py-2 text-right text-slate-600">
+                    <td className="px-3.5 py-2 text-right text-slate-600">
+                      {formatTrafficMbps(displayedStats.p95OutBps)}
+                    </td>
+                    <td
+                      className="px-3.5 py-2 text-right text-slate-600"
+                      title={`${displayedStats.totalOutBytes.toLocaleString('id-ID')} byte`}
+                    >
+                      {formatTrafficBytes(displayedStats.totalOutBytes)}
+                    </td>
+                    <td className="px-3.5 py-2 text-right text-slate-600">
                       {displayedStats.peakUtilOutPct !== null
                         ? `${displayedStats.peakUtilOutPct.toFixed(1)}%`
                         : '-'}
@@ -904,19 +997,19 @@ export function TrafficView({
               </table>
               <div className="px-5 py-2 border-t border-[#E2E8F0] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                 <span className="font-mono tabular-nums">
-                  {displayedStats.sampleCount} sampel{' '}
+                  {displayedStats.sampleCount} sampel valid{' '}
                   {isChartZoomed && syncMetricsToZoom ? 'pada rentang zoom' : 'tercatat'}
                   {displayedStats.gapCount > 0
-                    ? ` · ${displayedStats.gapCount} interval terputus/gap`
+                    ? ` · ${displayedStats.gapCount} celah data`
+                    : ''}
+                  {effectiveCounterWidth
+                    ? ` · Counter ${effectiveCounterWidth === '32bit' ? '32-bit (fallback)' : '64-bit'}`
                     : ''}
                 </span>
-                <span className="tabular-nums">
-                  Pembacaan counter terakhir: {formatDateTime(iface.lastSampledAt)}
-                </span>
-                <span className="tabular-nums">
-                  Interval antar pembacaan:{' '}
-                  {iface.lastSampleIntervalSec !== null
-                    ? `${iface.lastSampleIntervalSec.toFixed(2)} detik`
+                <span className="font-mono tabular-nums">
+                  Pembacaan terakhir: {formatDateTime(iface.lastSampledAt)} · Interval:{' '}
+                  {effectiveIntervalSec !== null
+                    ? `${effectiveIntervalSec.toFixed(1)} detik`
                     : '-'}
                 </span>
               </div>

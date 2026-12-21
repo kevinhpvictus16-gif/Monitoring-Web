@@ -391,6 +391,8 @@ export function getSnmpDisplayInfo(device: Device): {
   };
 }
 
+export type CounterWidth = '64bit' | '32bit';
+
 export interface RouterInterface {
   id: number;
   deviceId: number;
@@ -405,7 +407,8 @@ export interface RouterInterface {
   lastInBps: number | null;
   lastOutBps: number | null;
   lastSampledAt: string | null;
-  lastSampleIntervalSec: number | null;
+  lastIntervalSec: number | null;
+  lastCounterWidth: CounterWidth | null;
   displayLabel: string;
 }
 
@@ -415,6 +418,10 @@ export interface TrafficSamplePoint {
   outBps: number | null;
   inErrors: number | null;
   outErrors: number | null;
+  intervalSec?: number | null;
+  inBytes?: number | null;
+  outBytes?: number | null;
+  counterWidth?: CounterWidth | null;
 }
 
 export interface TrafficInterfaceStats {
@@ -424,6 +431,10 @@ export interface TrafficInterfaceStats {
   avgOutBps: number | null;
   maxInBps: number | null;
   maxOutBps: number | null;
+  p95InBps: number | null;
+  p95OutBps: number | null;
+  totalInBytes: number;
+  totalOutBytes: number;
   avgUtilInPct: number | null;
   avgUtilOutPct: number | null;
   peakUtilInPct: number | null;
@@ -432,6 +443,8 @@ export interface TrafficInterfaceStats {
   totalOutErrors: number;
   sampleCount: number;
   gapCount: number;
+  lastIntervalSec: number | null;
+  counterWidth: CounterWidth | null;
 }
 
 export interface TrafficInterfaceSeries {
@@ -482,6 +495,47 @@ export function formatTrafficBps(bps: number | null | undefined, compact = false
     return `${(abs / 1_000).toFixed(1)}${compact ? 'K' : ' Kbps'}`;
   }
   return `${Math.round(abs)}${compact ? '' : ' bps'}`;
+}
+
+export function formatTrafficMbps(bps: number | null | undefined, compact = false): string {
+  if (bps === null || bps === undefined || !Number.isFinite(bps)) return '-';
+  const abs = Math.abs(bps);
+  if (abs === 0) return compact ? '0' : '0.00 Mbps';
+  const mbps = abs / 1_000_000;
+  if (compact) {
+    if (mbps >= 100) return `${mbps.toFixed(0)}`;
+    if (mbps >= 10) return `${mbps.toFixed(1)}`;
+    if (mbps >= 0.1) return `${mbps.toFixed(2)}`;
+    return `${mbps.toFixed(3)}`;
+  }
+  const decimals = mbps < 0.01 ? 4 : 2;
+  return `${mbps.toFixed(decimals)} Mbps`;
+}
+
+export function formatTrafficBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return '-';
+  const abs = Math.max(0, Math.round(bytes));
+  if (abs === 0) return '0 B';
+  if (abs >= 1_000_000_000_000) {
+    return `${(abs / 1_000_000_000_000).toFixed(2)} TB`;
+  }
+  if (abs >= 1_000_000_000) {
+    return `${(abs / 1_000_000_000).toFixed(2)} GB`;
+  }
+  if (abs >= 1_000_000) {
+    return `${(abs / 1_000_000).toFixed(2)} MB`;
+  }
+  if (abs >= 1_000) {
+    return `${(abs / 1_000).toFixed(1)} KB`;
+  }
+  return `${abs.toLocaleString('id-ID')} B`;
+}
+
+export function computePercentile95(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const rankIdx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+  return Math.round(sorted[rankIdx] * 100) / 100;
 }
 
 export interface UpsTelemetrySamplePoint {

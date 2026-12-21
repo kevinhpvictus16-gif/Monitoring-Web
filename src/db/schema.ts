@@ -202,9 +202,10 @@ export const routerInterfaces = pgTable(
     lastInErrors: text('last_in_errors'),
     lastOutErrors: text('last_out_errors'),
     lastSampledAt: timestamp('last_sampled_at'),
-    lastSampleIntervalSec: doublePrecision('last_sample_interval_sec'),
     lastInBps: doublePrecision('last_in_bps'),
     lastOutBps: doublePrecision('last_out_bps'),
+    lastIntervalSec: doublePrecision('last_interval_sec'),
+    lastCounterWidth: text('last_counter_width'), // '64bit' | '32bit'
     lastSysUptime: integer('last_sys_uptime'),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
@@ -221,13 +222,12 @@ export const routerTrafficSamples = pgTable('router_traffic_samples', {
   ifIndex: integer('if_index').notNull(),
   inBps: doublePrecision('in_bps'),
   outBps: doublePrecision('out_bps'),
-  inOctets: text('in_octets'),
-  outOctets: text('out_octets'),
-  inCounterBits: integer('in_counter_bits'),
-  outCounterBits: integer('out_counter_bits'),
-  sampleIntervalSec: doublePrecision('sample_interval_sec'),
   inErrors: doublePrecision('in_errors'),
   outErrors: doublePrecision('out_errors'),
+  intervalSec: doublePrecision('interval_sec'),
+  inBytes: doublePrecision('in_bytes'),
+  outBytes: doublePrecision('out_bytes'),
+  counterWidth: text('counter_width'), // '64bit' | '32bit'
   recordedAt: timestamp('recorded_at').defaultNow().notNull(),
 });
 
