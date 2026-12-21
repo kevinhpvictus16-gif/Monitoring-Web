@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, forwardRef } from 'react';
 import * as echarts from 'echarts';
 import {
-  formatTrafficBytes,
   formatTrafficMbps,
   type CounterWidth,
   type TrafficSamplePoint,
@@ -22,7 +21,7 @@ interface BidirectionalTrafficChartProps {
   samples: TrafficSamplePoint[];
   fromIso: string;
   toIso: string;
-  speedMbps: number | null;
+  speedMbps?: number | null;
   height?: number;
   onVisibleRangeChange?: (range: VisibleTimeRange) => void;
 }
@@ -112,7 +111,7 @@ export const BidirectionalTrafficChart = forwardRef<
   BidirectionalTrafficChartHandle,
   BidirectionalTrafficChartProps
 >(function BidirectionalTrafficChart(
-  { samples, fromIso, toIso, speedMbps, height = 290, onVisibleRangeChange },
+  { samples, fromIso, toIso, height = 290, onVisibleRangeChange },
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -386,7 +385,6 @@ export const BidirectionalTrafficChart = forwardRef<
     const tooltipBg = isDark ? '#0D1A2B' : '#F8FAFC';
     const tooltipBorder = isDark ? '#2C4364' : '#CBD5E1';
     const tooltipText = isDark ? '#F1F5F9' : '#0F172A';
-    const capacityBps = speedMbps && speedMbps > 0 ? speedMbps * 1_000_000 : null;
 
     chart.setOption(
       {
@@ -427,12 +425,6 @@ export const BidirectionalTrafficChart = forwardRef<
             const inBps = meta?.inBps ?? null;
             const outBps = meta?.outBps ?? null;
 
-            const utilSuffix = (val: number | null) => {
-              if (val === null || !capacityBps) return '';
-              const pct = ((val / capacityBps) * 100).toFixed(1);
-              return ` (${pct}%)`;
-            };
-
             const timeLabel = escapeHtml(formatTooltipTimestamp(ts));
             if (inBps === null && outBps === null) {
               const gapReason =
@@ -452,38 +444,18 @@ export const BidirectionalTrafficChart = forwardRef<
                 ? `<div style="margin-top:4px;font-size:11px;color:#D97706;">Error paket: IN ${meta?.inErrors ?? 0} / OUT ${meta?.outErrors ?? 0}</div>`
                 : '';
 
-            const metaDetails: string[] = [];
-            if (meta?.intervalSec !== null && meta?.intervalSec !== undefined) {
-              metaDetails.push(`Interval ${meta.intervalSec.toFixed(1)} d`);
-            }
-            if (meta?.counterWidth) {
-              metaDetails.push(
-                meta.counterWidth === '32bit' ? 'Counter 32-bit (fallback)' : 'Counter 64-bit',
-              );
-            }
-            if (meta?.inBytes !== null && meta?.inBytes !== undefined && meta?.outBytes !== null && meta?.outBytes !== undefined) {
-              metaDetails.push(
-                `Byte IN ${escapeHtml(formatTrafficBytes(meta.inBytes))} / OUT ${escapeHtml(formatTrafficBytes(meta.outBytes))}`,
-              );
-            }
-            const metaLine =
-              metaDetails.length > 0
-                ? `<div style="margin-top:5px;padding-top:4px;border-top:1px solid ${tooltipBorder};font-size:11px;color:${axisLabelColor};">${escapeHtml(metaDetails.join(' · '))}</div>`
-                : '';
-
             return `
-              <div style="font-variant-numeric: tabular-nums;min-width:215px;">
+              <div style="font-variant-numeric: tabular-nums;min-width:190px;">
                 <div style="font-weight:600;margin-bottom:6px;font-size:11px;color:${axisLabelColor};">${timeLabel}</div>
                 <div style="display:flex;justify-content:space-between;gap:14px;margin-bottom:3px;">
                   <span><span style="display:inline-block;width:8px;height:8px;border-radius:99px;background:${inColor};margin-right:6px;"></span>IN (Download)</span>
-                  <strong>${escapeHtml(formatTrafficMbps(inBps))}${escapeHtml(utilSuffix(inBps))}</strong>
+                  <strong>${escapeHtml(formatTrafficMbps(inBps))}</strong>
                 </div>
                 <div style="display:flex;justify-content:space-between;gap:14px;">
                   <span><span style="display:inline-block;width:8px;height:8px;border-radius:99px;background:${outColor};margin-right:6px;"></span>OUT (Upload)</span>
-                  <strong>${escapeHtml(formatTrafficMbps(outBps))}${escapeHtml(utilSuffix(outBps))}</strong>
+                  <strong>${escapeHtml(formatTrafficMbps(outBps))}</strong>
                 </div>
                 ${errNote}
-                ${metaLine}
               </div>
             `;
           },
@@ -607,7 +579,7 @@ export const BidirectionalTrafficChart = forwardRef<
     );
 
     emitVisibleRange(initStart, initEnd, true);
-  }, [samples, fromIso, toIso, speedMbps, isDark, cancelAnimation, emitVisibleRange]);
+  }, [samples, fromIso, toIso, isDark, cancelAnimation, emitVisibleRange]);
 
   // Cursor-anchored Ctrl/Cmd + Wheel zoom & drag-to-pan listeners
   useEffect(() => {

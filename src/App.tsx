@@ -20,6 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { BrandMark } from './components/BrandMark';
 import { DashboardView } from './components/DashboardView';
 import { AddDeviceModal, DeviceDetailDrawer } from './components/DeviceModals';
 import { DevicesView } from './components/DevicesView';
@@ -567,7 +568,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-[#F4F6F9] dark:bg-[#0B1320] flex items-center justify-center">
         <div className="text-xs font-medium text-slate-600 dark:text-slate-400">
-          Memuat NetGov Monitor...
+          Memuat SixtysNet...
         </div>
       </div>
     );
@@ -749,9 +750,7 @@ export default function App() {
             }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-white text-[#1B6B3A] ring-2 ring-[#F2B705] dark:bg-[#1B6B3A] dark:text-[#F2B705] dark:ring-[#E5980A]/70 flex items-center justify-center shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
-                <Activity className="w-4 h-4" />
-              </div>
+              <BrandMark surface="sidebar" size="md" showText={false} />
               <AnimatePresence initial={false}>
                 {sidebarExpanded && (
                   <motion.div
@@ -762,11 +761,16 @@ export default function App() {
                     transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                     className="min-w-0 overflow-hidden whitespace-nowrap"
                   >
-                    <p className="font-display font-bold text-[15px] tracking-tight text-white dark:text-slate-50 leading-none truncate">
-                      NetGov Monitor
+                    <p className="font-display text-[15.5px] tracking-[-0.025em] leading-none truncate">
+                      <span className="font-extrabold text-white dark:text-slate-50">
+                        Sixtys
+                      </span>
+                      <span className="font-semibold tracking-[-0.015em] text-[#F2B705] dark:text-[#60A5FA]">
+                        Net
+                      </span>
                     </p>
-                    <p className="text-[11px] text-[#BFDBFE] dark:text-slate-400 mt-1 truncate">
-                      Tim Penyediaan Jaringan
+                    <p className="text-[11px] font-medium text-[#BFDBFE] dark:text-slate-400 mt-1 truncate">
+                      60s Network Monitoring
                     </p>
                   </motion.div>
                 )}
@@ -1176,14 +1180,7 @@ export default function App() {
                 className="w-64 bg-[#0A589C] dark:bg-[#0D1A2B] h-full border-r border-[#08467C] dark:border-[#1E2F47] flex flex-col shadow-xl"
               >
                 <div className="px-5 py-4 border-b border-white/15 dark:border-[#1E2F47] flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-7 h-7 rounded-lg bg-white text-[#1B6B3A] ring-2 ring-[#F2B705] dark:bg-[#1B6B3A] dark:text-[#F2B705] dark:ring-[#E5980A]/70 flex items-center justify-center">
-                      <Activity className="w-3.5 h-3.5" />
-                    </div>
-                    <span className="font-display font-bold text-white dark:text-slate-50 text-sm">
-                      NetGov Monitor
-                    </span>
-                  </div>
+                  <BrandMark surface="sidebar" size="sm" subtitle="60s Network Monitoring" />
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
@@ -1561,18 +1558,37 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={darkMode}
                   onClick={() => setDarkMode((current) => !current)}
-                  aria-label={darkMode ? 'Aktifkan mode terang' : 'Aktifkan mode malam'}
-                  aria-pressed={darkMode}
-                  title={darkMode ? 'Mode terang' : 'Mode malam'}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1E293B] bg-white border border-[#E2E8F0] rounded-lg hover:bg-slate-50 dark:text-slate-200 dark:bg-[#182840] dark:border-[#1E2F47] dark:hover:bg-[#1E314D] active:scale-[0.98] transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
+                  aria-label={darkMode ? 'Beralih ke mode terang' : 'Beralih ke mode gelap'}
+                  title={darkMode ? 'Mode Gelap aktif (klik untuk Mode Terang)' : 'Mode Terang aktif (klik untuk Mode Gelap)'}
+                  className="group relative inline-flex items-center w-[64px] h-[34px] p-[3px] rounded-[10px] bg-slate-100 border border-[#E2E8F0] hover:border-slate-300 dark:bg-[#0D1A2B] dark:border-[#1E2F47] dark:hover:border-[#2C4364] transition-colors duration-200 cursor-pointer shrink-0 select-none"
                 >
-                  {darkMode ? (
-                    <Sun className="w-3.5 h-3.5 text-[#F2B705]" />
-                  ) : (
-                    <Moon className="w-3.5 h-3.5 text-[#0A589C]" />
-                  )}
-                  <span className="hidden sm:inline">{darkMode ? 'Mode Terang' : 'Mode Malam'}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-[3px] left-[3px] w-[28px] h-[26px] rounded-[7px] bg-white border border-slate-200/90 shadow-xs dark:bg-[#1B2D47] dark:border-[#2C4364] dark:shadow-none transition-transform duration-200 ease-out motion-reduce:transition-none ${
+                      darkMode ? 'translate-x-[28px]' : 'translate-x-0'
+                    }`}
+                  />
+                  <span className="relative z-10 flex items-center justify-center w-[28px] h-[26px]">
+                    <Sun
+                      className={`w-3.5 h-3.5 transition-all duration-200 motion-reduce:transition-none ${
+                        !darkMode
+                          ? 'text-[#E5980A] scale-105 rotate-0'
+                          : 'text-slate-500 scale-90 -rotate-45 group-hover:text-slate-300'
+                      }`}
+                    />
+                  </span>
+                  <span className="relative z-10 flex items-center justify-center w-[28px] h-[26px]">
+                    <Moon
+                      className={`w-3.5 h-3.5 transition-all duration-200 motion-reduce:transition-none ${
+                        darkMode
+                          ? 'text-[#60A5FA] scale-105 rotate-0'
+                          : 'text-slate-400 scale-90 rotate-12 group-hover:text-slate-600'
+                      }`}
+                    />
+                  </span>
                 </button>
               </div>
             </div>

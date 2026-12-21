@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { motion } from 'motion/react';
-import { Activity, Eye, EyeOff, Lock, User } from 'lucide-react';
+import { Eye, EyeOff, Lock, User } from 'lucide-react';
 import type { AppUser } from '../types/monitoring';
+import { BrandMark } from './BrandMark';
 
 interface LoginViewProps {
   needsBootstrap: boolean;
@@ -66,12 +67,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
         <div className="h-[3px] w-full bg-[#E5980A]" aria-hidden="true" />
         <div className="p-8">
           <div className="flex items-center gap-2.5 mb-7">
-            <div className="w-8 h-8 rounded-lg bg-[#1B6B3A] text-white ring-2 ring-[#F2B705]/85 dark:bg-[#1B6B3A] dark:text-[#F2B705] dark:ring-[#E5980A]/70 flex items-center justify-center shrink-0">
-              <Activity className="w-4 h-4" />
-            </div>
-            <span className="font-display font-bold text-base tracking-tight text-[#1E293B]">
-              NetGov Monitor
-            </span>
+            <BrandMark surface="card" size="md" subtitle="60s Network Monitoring" />
           </div>
 
         <div>

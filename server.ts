@@ -68,7 +68,7 @@ import {
   type LocationSummary,
 } from './src/types/monitoring.ts';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const VALID_CATEGORIES = ['router', 'switch', 'ap', 'ups'] as const;
 const VALID_SWITCH_TYPES = ['access', 'distri', 'core'] as const;
 const VALID_TICKET_STATUSES = ['open', 'in_progress', 'resolved'] as const;
@@ -468,7 +468,7 @@ async function startServer() {
   await runStartupMigrations(sqlPool);
 
   // Serve uploaded documentation files safely with strict path confinement
-  app.get('/api/uploads/:filename', (req, res) => {
+  app.get('/api/uploads/:filename', requireAuth, (req, res) => {
     const safePath = resolveSafeUploadPath(req.params.filename);
     if (!safePath || !fs.existsSync(safePath)) {
       res.status(404).json({ error: 'File dokumentasi tidak ditemukan.' });
