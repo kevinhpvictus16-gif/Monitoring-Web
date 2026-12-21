@@ -35,6 +35,24 @@ const MAX_IF_WALK = 256;
 const MAX_SERIES_POINTS = 1200;
 
 let lastPrunedAt = 0;
+const simRouterSeedLocks = new Map<number, Promise<RouterInterface[]>>();
+
+function getSimInterfaceSeed(deviceId: number, ifIndex: number): number {
+  return ifIndex === 1 ? deviceId * 17 + 3 : deviceId * 29 + (ifIndex - 1) * 11;
+}
+
+function mapIfOperStatus(
+  operRaw: number | null,
+  fallback: string | null | undefined,
+  allowFallbackWhenNull: boolean,
+): 'up' | 'down' | 'unknown' {
+  if (operRaw === 1) return 'up';
+  if (operRaw === 2 || operRaw === 5 || operRaw === 6 || operRaw === 7) return 'down';
+  if (operRaw === null && allowFallbackWhenNull) {
+    return fallback === 'up' || fallback === 'down' ? fallback : 'unknown';
+  }
+  return 'unknown';
+}
 
 function parseSnmpString(val: unknown): string {
   if (val === undefined || val === null) return '';
@@ -128,6 +146,7 @@ function toPublicRouterInterface(
     lastInBps: row.lastInBps ?? null,
     lastOutBps: row.lastOutBps ?? null,
     lastSampledAt: row.lastSampledAt ? new Date(row.lastSampledAt).toISOString() : null,
+    lastSampleIntervalSec: row.lastSampleIntervalSec ?? null,
     displayLabel: formatIfDisplayLabel(row),
   };
 }
@@ -202,8 +221,9 @@ async function subtreeMapByIndex(
 async function getOidsChunked(
   session: snmp.Session,
   oids: string[],
-): Promise<Map<string, unknown>> {
+): Promise<{ values: Map<string, unknown>; receivedAtByOid: Map<string, Date> }> {
   const out = new Map<string, unknown>();
+  const receivedAtByOid = new Map<string, Date>();
   const chunkSize = 20;
   for (let i = 0; i < oids.length; i += chunkSize) {
     const chunk = oids.slice(i, i + chunkSize);
@@ -219,6 +239,10 @@ async function getOidsChunked(
 
       try {
         session.get(chunk, (err, varbinds) => {
+          const receivedAt = new Date();
+          for (const oid of chunk) {
+            receivedAtByOid.set(oid, receivedAt);
+          }
           if (!err && varbinds) {
             for (const vb of varbinds) {
               if (!snmp.isVarbindError(vb)) {
@@ -233,7 +257,7 @@ async function getOidsChunked(
       }
     });
   }
-  return out;
+  return { values: out, receivedAtByOid };
 }
 
 function simWaveformBps(
@@ -364,122 +388,136 @@ export async function ensureSimulatedRouterTraffic(
     return [];
   }
 
-  const simInterfaces = [
-    {
-      ifIndex: 1,
-      ifName: 'ether1-WAN',
-      ifDescr: 'ether1-WAN',
-      ifAlias: 'Uplink ISP Utama',
-      ifType: 6,
-      operStatus: (device.simState === 'down' ? 'down' : 'up') as 'up' | 'down',
-      speedMbps: 1000,
-      baseMbps: 12,
-      peakMbps: 95,
-      seedOffset: device.id * 17 + 3,
-    },
-    {
-      ifIndex: 2,
-      ifName: 'ether2-LAN',
-      ifDescr: 'ether2-LAN',
-      ifAlias: 'Distribusi Gedung Utama',
-      ifType: 6,
-      operStatus: (device.simState === 'down' ? 'down' : 'up') as 'up' | 'down',
-      speedMbps: 1000,
-      baseMbps: 8,
-      peakMbps: 68,
-      seedOffset: device.id * 29 + 11,
-    },
-  ];
+  const inFlight = simRouterSeedLocks.get(device.id);
+  if (inFlight) return inFlight;
 
-  const upserted: Array<typeof routerInterfaces.$inferSelect> = [];
-  for (const simIf of simInterfaces) {
-    const row = await upsertRouterInterfaceRecord(device.id, simIf.ifIndex, {
-      ifName: simIf.ifName,
-      ifDescr: simIf.ifDescr,
-      ifAlias: simIf.ifAlias,
-      ifType: simIf.ifType,
-      operStatus: simIf.operStatus,
-      speedMbps: simIf.speedMbps,
-      defaultMonitored: true,
-    });
-    upserted.push(row);
-  }
-
-  // Backfill 24 hours of 60-second baseline samples if none exist yet for this simulated router
-  const existingSamples = await db
-    .select({ id: routerTrafficSamples.id })
-    .from(routerTrafficSamples)
-    .where(eq(routerTrafficSamples.deviceId, device.id))
-    .limit(1);
-
-  if (existingSamples.length === 0) {
-    const nowMs = Math.floor(Date.now() / 60_000) * 60_000;
-    const totalMinutes = 24 * 60; // 1440 points (60s interval for 24h)
-    const rowsToInsert: Array<typeof routerTrafficSamples.$inferInsert> = [];
+  const task = (async (): Promise<RouterInterface[]> => {
+    const simInterfaces = [
+      {
+        ifIndex: 1,
+        ifName: 'ether1-WAN',
+        ifDescr: 'ether1-WAN',
+        ifAlias: 'Uplink ISP Utama',
+        ifType: 6,
+        operStatus: (device.simState === 'down' ? 'down' : 'up') as 'up' | 'down',
+        speedMbps: 1000,
+        baseMbps: 12,
+        peakMbps: 95,
+        seedOffset: getSimInterfaceSeed(device.id, 1),
+      },
+      {
+        ifIndex: 2,
+        ifName: 'ether2-LAN',
+        ifDescr: 'ether2-LAN',
+        ifAlias: 'Distribusi Gedung Utama',
+        ifType: 6,
+        operStatus: (device.simState === 'down' ? 'down' : 'up') as 'up' | 'down',
+        speedMbps: 1000,
+        baseMbps: 8,
+        peakMbps: 68,
+        seedOffset: getSimInterfaceSeed(device.id, 2),
+      },
+    ];
 
     for (const simIf of simInterfaces) {
-      let lastPoint: { inBps: number | null; outBps: number | null; ts: number } | null =
-        null;
-      for (let m = totalMinutes - 1; m >= 0; m--) {
-        const ts = nowMs - m * 60_000;
-        // Inject one brief 3-minute maintenance gap ~11 hours ago on WAN for realism if normal
-        const inGap =
-          device.simState === 'down' && m < 10
-            ? true
-            : m >= 655 && m <= 657;
-        const point = inGap
-          ? { inBps: null, outBps: null, inErrors: 0, outErrors: 0 }
-          : simWaveformBps(
-              ts,
-              simIf.seedOffset,
-              simIf.baseMbps,
-              simIf.peakMbps,
-              'normal',
+      await upsertRouterInterfaceRecord(device.id, simIf.ifIndex, {
+        ifName: simIf.ifName,
+        ifDescr: simIf.ifDescr,
+        ifAlias: simIf.ifAlias,
+        ifType: simIf.ifType,
+        operStatus: simIf.operStatus,
+        speedMbps: simIf.speedMbps,
+        defaultMonitored: true,
+      });
+    }
+
+    // Backfill 24 hours of 60-second baseline samples if none exist yet for this simulated router
+    const existingSamples = await db
+      .select({ id: routerTrafficSamples.id })
+      .from(routerTrafficSamples)
+      .where(eq(routerTrafficSamples.deviceId, device.id))
+      .limit(1);
+
+    if (existingSamples.length === 0) {
+      const nowMs = Math.floor(Date.now() / 60_000) * 60_000;
+      const totalMinutes = 24 * 60; // 1440 points (60s interval for 24h)
+      const rowsToInsert: Array<typeof routerTrafficSamples.$inferInsert> = [];
+
+      for (const simIf of simInterfaces) {
+        let lastPoint: { inBps: number | null; outBps: number | null; ts: number } | null =
+          null;
+        for (let m = totalMinutes - 1; m >= 0; m--) {
+          const ts = nowMs - m * 60_000;
+          // Inject one brief 3-minute maintenance gap ~11 hours ago on WAN for realism if normal
+          const inGap =
+            device.simState === 'down' && m < 10
+              ? true
+              : m >= 655 && m <= 657;
+          const point = inGap
+            ? { inBps: null, outBps: null, inErrors: 0, outErrors: 0 }
+            : simWaveformBps(
+                ts,
+                simIf.seedOffset,
+                simIf.baseMbps,
+                simIf.peakMbps,
+                'normal',
+              );
+
+          rowsToInsert.push({
+            deviceId: device.id,
+            ifIndex: simIf.ifIndex,
+            inBps: point.inBps,
+            outBps: point.outBps,
+            inOctets: null,
+            outOctets: null,
+            inCounterBits: null,
+            outCounterBits: null,
+            sampleIntervalSec: m === totalMinutes - 1 ? null : 60,
+            inErrors: point.inErrors,
+            outErrors: point.outErrors,
+            recordedAt: new Date(ts),
+          });
+          lastPoint = { inBps: point.inBps, outBps: point.outBps, ts };
+        }
+
+        if (lastPoint) {
+          await db
+            .update(routerInterfaces)
+            .set({
+              lastInBps: lastPoint.inBps,
+              lastOutBps: lastPoint.outBps,
+              lastSampledAt: new Date(lastPoint.ts),
+              lastSampleIntervalSec: 60,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(routerInterfaces.deviceId, device.id),
+                eq(routerInterfaces.ifIndex, simIf.ifIndex),
+              ),
             );
-
-        rowsToInsert.push({
-          deviceId: device.id,
-          ifIndex: simIf.ifIndex,
-          inBps: point.inBps,
-          outBps: point.outBps,
-          inErrors: point.inErrors,
-          outErrors: point.outErrors,
-          recordedAt: new Date(ts),
-        });
-        lastPoint = { inBps: point.inBps, outBps: point.outBps, ts };
+        }
       }
 
-      if (lastPoint) {
-        await db
-          .update(routerInterfaces)
-          .set({
-            lastInBps: lastPoint.inBps,
-            lastOutBps: lastPoint.outBps,
-            lastSampledAt: new Date(lastPoint.ts),
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(routerInterfaces.deviceId, device.id),
-              eq(routerInterfaces.ifIndex, simIf.ifIndex),
-            ),
-          );
+      // Batch insert in chunks so PostgreSQL param limits are respected cleanly
+      const chunkSize = 400;
+      for (let i = 0; i < rowsToInsert.length; i += chunkSize) {
+        await db.insert(routerTrafficSamples).values(rowsToInsert.slice(i, i + chunkSize));
       }
     }
 
-    // Batch insert in chunks so PostgreSQL param limits are respected cleanly
-    const chunkSize = 400;
-    for (let i = 0; i < rowsToInsert.length; i += chunkSize) {
-      await db.insert(routerTrafficSamples).values(rowsToInsert.slice(i, i + chunkSize));
-    }
-  }
+    const freshRows = await db
+      .select()
+      .from(routerInterfaces)
+      .where(eq(routerInterfaces.deviceId, device.id))
+      .orderBy(asc(routerInterfaces.ifIndex));
+    return freshRows.map(toPublicRouterInterface);
+  })().finally(() => {
+    simRouterSeedLocks.delete(device.id);
+  });
 
-  const freshRows = await db
-    .select()
-    .from(routerInterfaces)
-    .where(eq(routerInterfaces.deviceId, device.id))
-    .orderBy(asc(routerInterfaces.ifIndex));
-  return freshRows.map(toPublicRouterInterface);
+  simRouterSeedLocks.set(device.id, task);
+  return task;
 }
 
 export async function discoverRouterInterfaces(
@@ -576,8 +614,7 @@ export async function discoverRouterInterfaces(
       const ifAlias = parseSnmpString(aliasMap.get(ifIndex));
       const ifType = parseSnmpNumber(typeMap.get(ifIndex)) ?? 6;
       const operRaw = parseSnmpNumber(operMap.get(ifIndex));
-      const operStatus: 'up' | 'down' | 'unknown' =
-        operRaw === 1 ? 'up' : operRaw === 2 ? 'down' : 'unknown';
+      const operStatus = mapIfOperStatus(operRaw, null, false);
 
       const highSpeed = parseSnmpNumber(highSpeedMap.get(ifIndex));
       const rawSpeed = parseSnmpNumber(speedMap.get(ifIndex));
@@ -689,17 +726,25 @@ export async function collectSingleRouterTraffic(
         ? { inBps: null, outBps: null, inErrors: 0, outErrors: 0 }
         : simWaveformBps(
             now.getTime(),
-            device.id * 17 + iface.ifIndex * 11,
+            getSimInterfaceSeed(device.id, iface.ifIndex),
             iface.ifIndex === 1 ? 12 : 8,
             iface.ifIndex === 1 ? 95 : 68,
             device.simState,
           );
+      const sampleIntervalSec = iface.lastSampledAt
+        ? (now.getTime() - new Date(iface.lastSampledAt).getTime()) / 1000
+        : null;
 
       await db.insert(routerTrafficSamples).values({
         deviceId: device.id,
         ifIndex: iface.ifIndex,
         inBps: point.inBps,
         outBps: point.outBps,
+        inOctets: null,
+        outOctets: null,
+        inCounterBits: null,
+        outCounterBits: null,
+        sampleIntervalSec,
         inErrors: point.inErrors,
         outErrors: point.outErrors,
         recordedAt: now,
@@ -712,6 +757,7 @@ export async function collectSingleRouterTraffic(
           lastInBps: point.inBps,
           lastOutBps: point.outBps,
           lastSampledAt: now,
+          lastSampleIntervalSec: sampleIntervalSec,
           updatedAt: now,
         })
         .where(eq(routerInterfaces.id, iface.id));
@@ -748,6 +794,11 @@ export async function collectSingleRouterTraffic(
         ifIndex: iface.ifIndex,
         inBps: null,
         outBps: null,
+        inOctets: null,
+        outOctets: null,
+        inCounterBits: null,
+        outCounterBits: null,
+        sampleIntervalSec: null,
         inErrors: null,
         outErrors: null,
         recordedAt: now,
@@ -757,7 +808,6 @@ export async function collectSingleRouterTraffic(
         .set({
           lastInBps: null,
           lastOutBps: null,
-          lastSampledAt: now,
           updatedAt: now,
         })
         .where(eq(routerInterfaces.id, iface.id));
@@ -791,7 +841,8 @@ export async function collectSingleRouterTraffic(
       device.snmpVersion,
       device.snmpPort,
     );
-    const values = await getOidsChunked(session, oids);
+    const { values, receivedAtByOid } = await getOidsChunked(session, oids);
+    const completedAt = new Date();
     const rawSysUptime = parseSnmpNumber(values.get(OID_SYS_UPTIME));
     const currentUptimeSec =
       rawSysUptime !== null && rawSysUptime >= 0
@@ -801,8 +852,7 @@ export async function collectSingleRouterTraffic(
     for (const iface of monitoredIfaces) {
       const idx = iface.ifIndex;
       const operRaw = parseSnmpNumber(values.get(`${OID_IF_OPER_STATUS}.${idx}`));
-      const operStatus: 'up' | 'down' | 'unknown' =
-        operRaw === 1 ? 'up' : operRaw === 2 ? 'down' : iface.operStatus === 'up' ? 'up' : 'unknown';
+      const operStatus = mapIfOperStatus(operRaw, iface.operStatus, true);
 
       const hcIn = !use32BitOnly
         ? parseSnmpCounterBigInt(values.get(`${OID_IF_HC_IN_OCTETS}.${idx}`))
@@ -820,37 +870,72 @@ export async function collectSingleRouterTraffic(
 
       const currInErr = parseSnmpCounterBigInt(values.get(`${OID_IF_IN_ERRORS}.${idx}`));
       const currOutErr = parseSnmpCounterBigInt(values.get(`${OID_IF_OUT_ERRORS}.${idx}`));
+      const inCounterOid =
+        hcIn !== null
+          ? `${OID_IF_HC_IN_OCTETS}.${idx}`
+          : `${OID_IF_IN_OCTETS}.${idx}`;
+      const outCounterOid =
+        hcOut !== null
+          ? `${OID_IF_HC_OUT_OCTETS}.${idx}`
+          : `${OID_IF_OUT_OCTETS}.${idx}`;
+      const selectedReadTimes = [
+        receivedAtByOid.get(inCounterOid),
+        receivedAtByOid.get(outCounterOid),
+      ].filter((value): value is Date => value !== undefined);
+      const attemptedReadTimes =
+        selectedReadTimes.length > 0
+          ? selectedReadTimes
+          : [
+              receivedAtByOid.get(`${OID_IF_HC_IN_OCTETS}.${idx}`),
+              receivedAtByOid.get(`${OID_IF_HC_OUT_OCTETS}.${idx}`),
+              receivedAtByOid.get(`${OID_IF_IN_OCTETS}.${idx}`),
+              receivedAtByOid.get(`${OID_IF_OUT_OCTETS}.${idx}`),
+            ].filter((value): value is Date => value !== undefined);
+      const readAt =
+        attemptedReadTimes.length > 0
+          ? new Date(Math.max(...attemptedReadTimes.map((value) => value.getTime())))
+          : completedAt;
+      const prevSampledAt = iface.lastSampledAt ? new Date(iface.lastSampledAt) : null;
+      const dtSec = prevSampledAt
+        ? (readAt.getTime() - prevSampledAt.getTime()) / 1000
+        : 0;
+      const sampleIntervalSec = prevSampledAt ? dtSec : null;
+      const restarted =
+        currentUptimeSec !== null &&
+        iface.lastSysUptime !== null &&
+        currentUptimeSec + 5 < iface.lastSysUptime;
 
       if (currIn === null || currOut === null) {
-        // SNMP traffic counters unavailable on this cycle -> record honest gap
+        // SNMP traffic counters unavailable on this cycle -> record honest gap & clear stale counter baseline
         await db.insert(routerTrafficSamples).values({
           deviceId: device.id,
           ifIndex: idx,
           inBps: null,
           outBps: null,
+          inOctets: currIn?.toString() ?? null,
+          outOctets: currOut?.toString() ?? null,
+          inCounterBits: currIn === null ? null : hcIn !== null ? 64 : 32,
+          outCounterBits: currOut === null ? null : hcOut !== null ? 64 : 32,
+          sampleIntervalSec,
           inErrors: null,
           outErrors: null,
-          recordedAt: now,
+          recordedAt: readAt,
         });
         await db
           .update(routerInterfaces)
           .set({
             operStatus,
-            lastSampledAt: now,
+            lastInOctets: null,
+            lastOutOctets: null,
+            lastInBps: null,
+            lastOutBps: null,
+            lastSampledAt: readAt,
+            lastSampleIntervalSec: sampleIntervalSec,
             updatedAt: now,
           })
           .where(eq(routerInterfaces.id, iface.id));
         continue;
       }
-
-      const prevSampledAt = iface.lastSampledAt ? new Date(iface.lastSampledAt) : null;
-      const dtSec = prevSampledAt
-        ? (now.getTime() - prevSampledAt.getTime()) / 1000
-        : 0;
-      const restarted =
-        currentUptimeSec !== null &&
-        iface.lastSysUptime !== null &&
-        currentUptimeSec + 5 < iface.lastSysUptime;
 
       let computedInBps: number | null = null;
       let computedOutBps: number | null = null;
@@ -872,7 +957,7 @@ export async function collectSingleRouterTraffic(
 
         const speedCapBps =
           iface.speedMbps && iface.speedMbps > 0
-            ? iface.speedMbps * 1_000_000 * 1.25
+            ? Math.max(10_000_000, iface.speedMbps * 1_000_000 * 2)
             : 100_000_000_000;
 
         if (deltaIn !== null) {
@@ -908,17 +993,20 @@ export async function collectSingleRouterTraffic(
         }
       }
 
-      if (computedInBps !== null || computedOutBps !== null) {
-        await db.insert(routerTrafficSamples).values({
-          deviceId: device.id,
-          ifIndex: idx,
-          inBps: computedInBps,
-          outBps: computedOutBps,
-          inErrors: computedInErr,
-          outErrors: computedOutErr,
-          recordedAt: now,
-        });
-      }
+      await db.insert(routerTrafficSamples).values({
+        deviceId: device.id,
+        ifIndex: idx,
+        inBps: computedInBps,
+        outBps: computedOutBps,
+        inOctets: currIn.toString(),
+        outOctets: currOut.toString(),
+        inCounterBits: hcIn !== null ? 64 : 32,
+        outCounterBits: hcOut !== null ? 64 : 32,
+        sampleIntervalSec,
+        inErrors: computedInErr,
+        outErrors: computedOutErr,
+        recordedAt: readAt,
+      });
 
       await db
         .update(routerInterfaces)
@@ -928,9 +1016,10 @@ export async function collectSingleRouterTraffic(
           lastOutOctets: currOut.toString(),
           lastInErrors: currInErr !== null ? currInErr.toString() : iface.lastInErrors,
           lastOutErrors: currOutErr !== null ? currOutErr.toString() : iface.lastOutErrors,
-          lastSampledAt: now,
-          lastInBps: computedInBps ?? iface.lastInBps,
-          lastOutBps: computedOutBps ?? iface.lastOutBps,
+          lastSampledAt: readAt,
+          lastSampleIntervalSec: sampleIntervalSec,
+          lastInBps: computedInBps,
+          lastOutBps: computedOutBps,
           lastSysUptime: currentUptimeSec ?? iface.lastSysUptime,
           updatedAt: now,
         })
@@ -976,6 +1065,7 @@ function insertGapMarkersAndComputeStats(
   let totalInErrors = 0;
   let totalOutErrors = 0;
   let gapCount = 0;
+  let sampleCount = 0;
   let prevTimeMs: number | null = null;
 
   for (const row of rawRows) {
@@ -992,6 +1082,15 @@ function insertGapMarkersAndComputeStats(
     }
     prevTimeMs = tMs;
 
+    const isBaselineOnly =
+      row.inBps === null &&
+      row.outBps === null &&
+      (row.sampleIntervalSec === null || row.sampleIntervalSec === undefined) &&
+      ((row.inOctets !== null && row.inOctets !== undefined) ||
+        (row.outOctets !== null && row.outOctets !== undefined));
+    if (isBaselineOnly) continue;
+
+    sampleCount++;
     const inBps = row.inBps ?? null;
     const outBps = row.outBps ?? null;
     if (inBps === null && outBps === null) {
@@ -1044,7 +1143,7 @@ function insertGapMarkersAndComputeStats(
       peakUtilOutPct: pct(maxOut),
       totalInErrors: Math.round(totalInErrors),
       totalOutErrors: Math.round(totalOutErrors),
-      sampleCount: rawRows.length,
+      sampleCount,
       gapCount,
     },
   };

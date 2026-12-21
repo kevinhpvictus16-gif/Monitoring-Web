@@ -405,6 +405,7 @@ export interface RouterInterface {
   lastInBps: number | null;
   lastOutBps: number | null;
   lastSampledAt: string | null;
+  lastSampleIntervalSec: number | null;
   displayLabel: string;
 }
 

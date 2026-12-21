@@ -242,10 +242,11 @@ export function AddDeviceModal({
     }
     if (
       isUps &&
+      probeMode === 'live' &&
       !snmpCommunity.trim() &&
       !(editingDevice?.category === 'ups' && editingDevice.hasSnmpCommunity)
     ) {
-      setError('Community SNMP wajib diisi untuk perangkat UPS.');
+      setError('Community SNMP wajib diisi untuk perangkat UPS mode Live.');
       return;
     }
 
@@ -628,15 +629,18 @@ export function AddDeviceModal({
                               value={snmpCommunity}
                               onChange={(e) => setSnmpCommunity(e.target.value)}
                               placeholder={
-                                editingDevice?.category === 'ups' &&
-                                !editingDevice.hasSnmpCommunity
-                                  ? 'Community SNMP wajib diisi'
-                                  : editingDevice
-                                    ? 'Kosongkan untuk mempertahankan'
-                                    : 'Masukkan community SNMP'
+                                probeMode === 'simulation'
+                                  ? 'Opsional untuk mode Simulasi Lab'
+                                  : editingDevice?.category === 'ups' &&
+                                      !editingDevice.hasSnmpCommunity
+                                    ? 'Community SNMP wajib diisi'
+                                    : editingDevice
+                                      ? 'Kosongkan untuk mempertahankan'
+                                      : 'Masukkan community SNMP'
                               }
                               required={
                                 isUps &&
+                                probeMode === 'live' &&
                                 !(
                                   editingDevice?.category === 'ups' &&
                                   editingDevice.hasSnmpCommunity

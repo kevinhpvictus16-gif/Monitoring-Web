@@ -13,6 +13,7 @@ const GAP_THRESHOLD_MS = 150_000; // 2.5x 60s polling interval
 const MAX_SERIES_POINTS = 1200;
 
 let lastUpsPrunedAt = 0;
+const simUpsSeedLocks = new Map<number, Promise<boolean>>();
 
 export function parseVoltageNumber(raw: string | number | null | undefined): number | null {
   if (raw === null || raw === undefined) return null;
@@ -97,59 +98,84 @@ function simUpsWaveform(
   };
 }
 
+export function getSimUpsSnapshot(
+  deviceId: number,
+  simState: string,
+  timestampMs = Date.now(),
+): {
+  batteryVoltageV: number | null;
+  inputVoltageV: number | null;
+  outputVoltageV: number | null;
+  backupMinutes: number | null;
+  outputSource: string | null;
+} {
+  return simUpsWaveform(timestampMs, deviceId * 13 + 5, simState, -1, -1);
+}
+
 export async function ensureSimulatedUpsTelemetry(
   device: typeof devices.$inferSelect,
-): Promise<void> {
-  if (device.category !== 'ups' || device.probeMode !== 'simulation') return;
+): Promise<boolean> {
+  if (device.category !== 'ups' || device.probeMode !== 'simulation') return false;
 
-  const existing = await db
-    .select({ id: upsTelemetrySamples.id })
-    .from(upsTelemetrySamples)
-    .where(eq(upsTelemetrySamples.deviceId, device.id))
-    .limit(1);
+  const inFlight = simUpsSeedLocks.get(device.id);
+  if (inFlight) return inFlight;
 
-  if (existing.length > 0) return;
+  const task = (async (): Promise<boolean> => {
+    const existing = await db
+      .select({ id: upsTelemetrySamples.id })
+      .from(upsTelemetrySamples)
+      .where(eq(upsTelemetrySamples.deviceId, device.id))
+      .limit(1);
 
-  const nowMs = Math.floor(Date.now() / 60_000) * 60_000;
-  const totalMinutes = 24 * 60;
-  const outageEndMs = nowMs - 300 * 60_000; // ~5 hours ago
-  const outageStartMs = outageEndMs - 10 * 60_000; // 10-minute PLN transfer event
-  const rows: Array<typeof upsTelemetrySamples.$inferInsert> = [];
+    if (existing.length > 0) return false;
 
-  for (let m = totalMinutes - 1; m >= 0; m--) {
-    const ts = nowMs - m * 60_000;
-    const sample =
-      device.simState === 'down' && m < 10
-        ? {
-            batteryVoltageV: null,
-            inputVoltageV: null,
-            outputVoltageV: null,
-            backupMinutes: null,
-            outputSource: null,
-          }
-        : simUpsWaveform(
-            ts,
-            device.id * 13 + 5,
-            m < 10 ? device.simState : 'normal',
-            outageStartMs,
-            outageEndMs,
-          );
+    const nowMs = Math.floor(Date.now() / 60_000) * 60_000;
+    const totalMinutes = 24 * 60;
+    const outageEndMs = nowMs - 300 * 60_000; // ~5 hours ago
+    const outageStartMs = outageEndMs - 10 * 60_000; // 10-minute PLN transfer event
+    const rows: Array<typeof upsTelemetrySamples.$inferInsert> = [];
 
-    rows.push({
-      deviceId: device.id,
-      batteryVoltageV: sample.batteryVoltageV,
-      inputVoltageV: sample.inputVoltageV,
-      outputVoltageV: sample.outputVoltageV,
-      backupMinutes: sample.backupMinutes,
-      outputSource: sample.outputSource,
-      recordedAt: new Date(ts),
-    });
-  }
+    for (let m = totalMinutes - 1; m >= 0; m--) {
+      const ts = nowMs - m * 60_000;
+      const sample =
+        device.simState === 'down' && m < 10
+          ? {
+              batteryVoltageV: null,
+              inputVoltageV: null,
+              outputVoltageV: null,
+              backupMinutes: null,
+              outputSource: null,
+            }
+          : simUpsWaveform(
+              ts,
+              device.id * 13 + 5,
+              m < 10 ? device.simState : 'normal',
+              outageStartMs,
+              outageEndMs,
+            );
 
-  const chunkSize = 400;
-  for (let i = 0; i < rows.length; i += chunkSize) {
-    await db.insert(upsTelemetrySamples).values(rows.slice(i, i + chunkSize));
-  }
+      rows.push({
+        deviceId: device.id,
+        batteryVoltageV: sample.batteryVoltageV,
+        inputVoltageV: sample.inputVoltageV,
+        outputVoltageV: sample.outputVoltageV,
+        backupMinutes: sample.backupMinutes,
+        outputSource: sample.outputSource,
+        recordedAt: new Date(ts),
+      });
+    }
+
+    const chunkSize = 400;
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      await db.insert(upsTelemetrySamples).values(rows.slice(i, i + chunkSize));
+    }
+    return true;
+  })().finally(() => {
+    simUpsSeedLocks.delete(device.id);
+  });
+
+  simUpsSeedLocks.set(device.id, task);
+  return task;
 }
 
 export async function collectSingleUpsTelemetry(
@@ -169,14 +195,9 @@ export async function collectSingleUpsTelemetry(
   const now = new Date();
 
   if (device.probeMode === 'simulation') {
-    await ensureSimulatedUpsTelemetry(device);
-    const point = simUpsWaveform(
-      now.getTime(),
-      device.id * 13 + 5,
-      device.simState,
-      -1,
-      -1,
-    );
+    const justSeeded = await ensureSimulatedUpsTelemetry(device);
+    if (justSeeded) return;
+    const point = getSimUpsSnapshot(device.id, device.simState, now.getTime());
     await db.insert(upsTelemetrySamples).values({
       deviceId: device.id,
       batteryVoltageV: point.batteryVoltageV,

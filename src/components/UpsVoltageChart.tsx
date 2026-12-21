@@ -62,11 +62,25 @@ function buildBatteryMarkAreas(
   for (const pt of samples) {
     const ts = new Date(pt.recordedAt).getTime();
     if (!Number.isFinite(ts)) continue;
-    if (pt.outputSource === 'Baterai') {
-      if (startTs === null) startTs = ts;
+    const hasVoltage =
+      pt.batteryVoltageV !== null ||
+      pt.inputVoltageV !== null ||
+      pt.outputVoltageV !== null;
+
+    if (pt.outputSource === 'Baterai' && hasVoltage) {
+      if (startTs === null) {
+        startTs = ts;
+      } else if (lastBattTs !== null && ts - lastBattTs > 150_000) {
+        areas.push([{ xAxis: startTs }, { xAxis: lastBattTs + 60_000 }]);
+        startTs = ts;
+      }
       lastBattTs = ts;
     } else if (startTs !== null && lastBattTs !== null) {
-      areas.push([{ xAxis: startTs }, { xAxis: Math.max(lastBattTs + 60_000, ts) }]);
+      const endTs =
+        hasVoltage && ts - lastBattTs <= 150_000
+          ? Math.max(lastBattTs + 60_000, ts)
+          : lastBattTs + 60_000;
+      areas.push([{ xAxis: startTs }, { xAxis: endTs }]);
       startTs = null;
       lastBattTs = null;
     }

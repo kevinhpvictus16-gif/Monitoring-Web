@@ -185,15 +185,15 @@ export function TrafficView({
     return routers[0];
   }, [routers, selectedRouterId]);
 
+  const activeRouterId = activeRouter?.id ?? null;
+  const activeRouterMode = activeRouter?.probeMode ?? null;
+  const activeRouterProfile = activeRouter?.monitorProfile ?? null;
+
   useEffect(() => {
     if (activeRouter && activeRouter.id !== selectedRouterId) {
       onSelectRouterId(activeRouter.id);
     }
   }, [activeRouter, selectedRouterId, onSelectRouterId]);
-
-  useEffect(() => {
-    setZoomByIf({});
-  }, [activeRouter?.id]);
 
   const [preset, setPreset] = useState<RangePreset>('24h');
   const [customFrom, setCustomFrom] = useState(() => {
@@ -204,6 +204,10 @@ export function TrafficView({
     const { to } = getRangeFromPreset('24h');
     return toLocalDateTimeInput(to);
   });
+  const [appliedCustomRange, setAppliedCustomRange] = useState<{
+    from: Date;
+    to: Date;
+  } | null>(null);
   const [showCustomPicker, setShowCustomPicker] = useState(false);
 
   const [trafficData, setTrafficData] = useState<RouterTrafficResponse | null>(null);
@@ -212,6 +216,8 @@ export function TrafficView({
   const [zoomByIf, setZoomByIf] = useState<Record<number, VisibleTimeRange>>({});
   const [syncMetricsToZoom, setSyncMetricsToZoom] = useState(true);
   const chartRefs = useRef<Record<number, BidirectionalTrafficChartHandle | null>>({});
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Interface selector drawer/panel state
   const [interfaceModalOpen, setInterfaceModalOpen] = useState(false);
@@ -219,66 +225,106 @@ export function TrafficView({
   const [discovering, setDiscovering] = useState(false);
   const [savingInterfaces, setSavingInterfaces] = useState(false);
 
+  useEffect(() => {
+    setZoomByIf({});
+    setError(null);
+    setInterfaceModalOpen(false);
+    setTrafficData((prev) => (prev && prev.router.id === activeRouterId ? prev : null));
+  }, [activeRouterId]);
+
+  useEffect(() => {
+    if (!interfaceModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInterfaceModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [interfaceModalOpen]);
+
   const activeWindow = useMemo(() => {
-    if (preset !== 'custom') {
-      return getRangeFromPreset(preset);
+    if (preset === 'custom' && appliedCustomRange) {
+      return appliedCustomRange;
     }
-    const f = new Date(customFrom);
-    const t = new Date(customTo);
-    if (Number.isNaN(f.getTime()) || Number.isNaN(t.getTime()) || f >= t) {
-      return getRangeFromPreset('24h');
-    }
-    return { from: f, to: t };
-  }, [preset, customFrom, customTo]);
+    return getRangeFromPreset(preset === 'custom' ? '24h' : preset);
+  }, [preset, appliedCustomRange]);
 
   const loadTraffic = useCallback(
     async (silent = false) => {
-      if (!activeRouter) {
+      if (!activeRouterId) {
+        abortControllerRef.current?.abort();
         setTrafficData(null);
+        setLoading(false);
         return;
       }
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const reqSeq = ++requestSeqRef.current;
+
       if (!silent) setLoading(true);
       setError(null);
       try {
         const { from, to } =
-          preset === 'custom' ? activeWindow : getRangeFromPreset(preset);
+          preset === 'custom' && appliedCustomRange
+            ? appliedCustomRange
+            : getRangeFromPreset(preset === 'custom' ? '24h' : preset);
         const params = new URLSearchParams({
           from: from.toISOString(),
           to: to.toISOString(),
         });
         const res = await authFetch(
-          `/api/traffic/router/${activeRouter.id}?${params.toString()}`,
+          `/api/traffic/router/${activeRouterId}?${params.toString()}`,
+          { signal: controller.signal },
         );
         const data = await res.json().catch(() => ({}));
+        if (controller.signal.aborted || reqSeq !== requestSeqRef.current) return;
         if (!res.ok) {
           setError(data.error ?? 'Gagal memuat data traffic router.');
           return;
         }
-        setTrafficData(data as RouterTrafficResponse);
-      } catch {
-        setError('Gagal menghubungi server untuk membaca traffic router.');
+        const payload = data as RouterTrafficResponse;
+        if (payload.router?.id !== activeRouterId) return;
+        setTrafficData(payload);
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          return;
+        }
+        if (reqSeq === requestSeqRef.current) {
+          setError('Gagal menghubungi server untuk membaca traffic router.');
+        }
       } finally {
-        if (!silent) setLoading(false);
+        if (reqSeq === requestSeqRef.current && !controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     },
-    [activeRouter, preset, activeWindow],
+    [activeRouterId, activeRouterMode, activeRouterProfile, preset, appliedCustomRange],
   );
 
   useEffect(() => {
     loadTraffic(false);
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [loadTraffic]);
 
   // Auto-refresh charts every 60s when watching live presets
   useEffect(() => {
-    if (!activeRouter || preset === 'custom') return;
+    if (!activeRouterId || preset === 'custom') return;
     const timer = setInterval(() => {
       loadTraffic(true);
     }, 60_000);
     return () => clearInterval(timer);
-  }, [activeRouter, preset, loadTraffic]);
+  }, [activeRouterId, preset, loadTraffic]);
 
   const openInterfaceManager = () => {
-    const currentIfs = trafficData?.interfaces ?? [];
+    const matched =
+      trafficData && trafficData.router.id === activeRouterId ? trafficData : null;
+    const currentIfs = matched?.interfaces ?? [];
     setDraftMonitored(
       new Set(currentIfs.filter((i) => i.monitored).map((i) => i.ifIndex)),
     );
@@ -356,6 +402,7 @@ export function TrafficView({
       onNotify?.('Waktu awal harus lebih awal dari waktu akhir.', 'error');
       return;
     }
+    setAppliedCustomRange({ from: f, to: t });
     setPreset('custom');
     setShowCustomPicker(false);
   };
@@ -386,10 +433,14 @@ export function TrafficView({
     );
   }
 
-  const allInterfaces = trafficData?.interfaces ?? [];
-  const monitoredSeries = trafficData?.series ?? [];
-  const displayedRangeText = trafficData
-    ? formatRangeSummary(trafficData.from, trafficData.to)
+  const matchedTrafficData =
+    trafficData && activeRouter && trafficData.router.id === activeRouter.id
+      ? trafficData
+      : null;
+  const allInterfaces = matchedTrafficData?.interfaces ?? [];
+  const monitoredSeries = matchedTrafficData?.series ?? [];
+  const displayedRangeText = matchedTrafficData
+    ? formatRangeSummary(matchedTrafficData.from, matchedTrafficData.to)
     : formatRangeSummary(
         activeWindow.from.toISOString(),
         activeWindow.to.toISOString(),
@@ -597,7 +648,7 @@ export function TrafficView({
       )}
 
       {/* Loading Skeleton */}
-      {loading && !trafficData && (
+      {loading && !matchedTrafficData && (
         <div className="space-y-4" aria-label="Memuat grafik traffic router">
           {[1, 2].map((idx) => (
             <div
@@ -615,7 +666,7 @@ export function TrafficView({
       )}
 
       {/* Empty Interface State */}
-      {!loading && activeRouter && monitoredSeries.length === 0 && (
+      {!loading && activeRouter && matchedTrafficData && monitoredSeries.length === 0 && (
         <div className="bg-white border border-[#E2E8F0] rounded-xl p-8 text-center space-y-3">
           <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-[#182840] text-[#0A589C] dark:text-[#60A5FA] flex items-center justify-center mx-auto">
             <Network className="w-5 h-5" />
@@ -759,8 +810,8 @@ export function TrafficView({
                     chartRefs.current[iface.ifIndex] = instance;
                   }}
                   samples={samples}
-                  fromIso={trafficData?.from ?? activeWindow.from.toISOString()}
-                  toIso={trafficData?.to ?? activeWindow.to.toISOString()}
+                  fromIso={matchedTrafficData?.from ?? activeWindow.from.toISOString()}
+                  toIso={matchedTrafficData?.to ?? activeWindow.to.toISOString()}
                   speedMbps={iface.speedMbps}
                   height={290}
                   onVisibleRangeChange={(range) => {
@@ -860,7 +911,13 @@ export function TrafficView({
                     : ''}
                 </span>
                 <span className="tabular-nums">
-                  Sampel terakhir: {formatDateTime(iface.lastSampledAt)}
+                  Pembacaan counter terakhir: {formatDateTime(iface.lastSampledAt)}
+                </span>
+                <span className="tabular-nums">
+                  Interval antar pembacaan:{' '}
+                  {iface.lastSampleIntervalSec !== null
+                    ? `${iface.lastSampleIntervalSec.toFixed(2)} detik`
+                    : '-'}
                 </span>
               </div>
             </div>

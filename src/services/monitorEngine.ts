@@ -28,6 +28,7 @@ import {
 } from './trafficEngine.ts';
 import {
   collectSingleUpsTelemetry,
+  getSimUpsSnapshot,
   parseVoltageNumber,
   pruneOldUpsTelemetrySamples,
 } from './upsTelemetryEngine.ts';
@@ -663,11 +664,20 @@ const UPS_OID_PROFILES: UpsOidProfile[] = [
   {
     enterpriseIds: ['318'],
     backupOids: ['1.3.6.1.4.1.318.1.1.1.2.2.3'],
-    voltageOids: ['1.3.6.1.4.1.318.1.1.1.2.2.8'],
+    voltageOids: [
+      '1.3.6.1.4.1.318.1.1.1.2.2.8',
+      '1.3.6.1.4.1.318.1.1.1.2.3.4',
+    ],
     sourceOids: ['1.3.6.1.4.1.318.1.1.1.4.1.1'],
     onBatteryOids: ['1.3.6.1.4.1.318.1.1.1.2.1.2'],
-    inputVoltageOids: ['1.3.6.1.4.1.318.1.1.1.3.2.1'],
-    outputVoltageOids: ['1.3.6.1.4.1.318.1.1.1.4.2.1'],
+    inputVoltageOids: [
+      '1.3.6.1.4.1.318.1.1.1.3.2.1',
+      '1.3.6.1.4.1.318.1.1.1.3.3.1',
+    ],
+    outputVoltageOids: [
+      '1.3.6.1.4.1.318.1.1.1.4.2.1',
+      '1.3.6.1.4.1.318.1.1.1.4.3.1',
+    ],
     runtimeFormat: 'hundredths',
     voltageFormat: 'whole',
     acVoltageFormat: 'mixed_vac',
@@ -822,10 +832,21 @@ async function readKnownUpsOidValues(
 }
 
 function parseUpsNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'bigint') {
+    const asNum = Number(value);
+    return Number.isFinite(asNum) ? asNum : null;
+  }
   const text = parseSnmpString(value);
   if (text === null) return null;
-  const parsed = Number(text);
-  return Number.isFinite(parsed) ? parsed : null;
+  const direct = Number(text);
+  if (Number.isFinite(direct)) return direct;
+  const match = /-?\d+(?:\.\d+)?/.exec(text);
+  if (!match) return null;
+  const extracted = Number(match[0]);
+  return Number.isFinite(extracted) ? extracted : null;
 }
 
 function convertUpsMinutes(value: number, format: UpsOidProfile['runtimeFormat']): number {
@@ -903,36 +924,44 @@ async function queryUpsProfile(
     ]),
   ];
   const values = await readKnownUpsOidValues(session, prefixes);
-  const firstValue = (oids: string[]) => {
+  const firstMatchedValue = (oids: string[]): { oid: string; value: number } | null => {
     for (const oid of oids) {
       const value = parseUpsNumber(values.get(oid));
-      if (value !== null && value >= 0) return value;
+      if (value !== null && value >= 0) return { oid, value };
     }
     return null;
   };
+  const firstValue = (oids: string[]) => firstMatchedValue(oids)?.value ?? null;
   const backup = firstValue(profile.backupOids);
-  const voltage = firstValue(profile.voltageOids);
+  const voltageMatch = firstMatchedValue(profile.voltageOids);
+  const voltage = voltageMatch?.value ?? null;
+  const effectiveVoltageFormat: UpsOidProfile['voltageFormat'] =
+    voltageMatch?.oid === '1.3.6.1.4.1.318.1.1.1.2.3.4'
+      ? 'tenths'
+      : profile.voltageFormat;
   const source = firstValue(profile.sourceOids);
   const onBattery = firstValue(profile.onBatteryOids ?? []);
   const inputVoltage = firstValue(profile.inputVoltageOids ?? []);
   const outputVoltage = firstValue(profile.outputVoltageOids ?? []);
-  const batteryDetected =
-    (onBattery !== null && onBattery > 0) ||
-    (inputVoltage !== null &&
-      profile.inputVoltageBatteryThreshold !== undefined &&
-      inputVoltage <= profile.inputVoltageBatteryThreshold);
   let upsOutputSource = source === null ? null : mapUpsSource(source, profile.sourceFormat);
+  const acInputDropped =
+    inputVoltage !== null &&
+    profile.inputVoltageBatteryThreshold !== undefined &&
+    inputVoltage <= profile.inputVoltageBatteryThreshold &&
+    upsOutputSource !== 'Bypass' &&
+    upsOutputSource !== 'Output nonaktif';
+  const batteryDetected = (onBattery !== null && onBattery > 0) || acInputDropped;
   if (batteryDetected && upsOutputSource !== 'Output nonaktif') {
     upsOutputSource = 'Baterai';
   }
   const upsBatteryVoltageV =
     voltage === null
       ? null
-      : Math.round((profile.voltageFormat === 'tenths' ? voltage / 10 : voltage) * 10) / 10;
+      : Math.round((effectiveVoltageFormat === 'tenths' ? voltage / 10 : voltage) * 10) / 10;
   return {
     upsBackupMinutes: backup === null ? null : convertUpsMinutes(backup, profile.runtimeFormat),
     upsBatteryVoltage:
-      voltage === null ? null : formatUpsVoltage(voltage, profile.voltageFormat),
+      voltage === null ? null : formatUpsVoltage(voltage, effectiveVoltageFormat),
     upsBatteryVoltageV,
     upsInputVoltageV:
       inputVoltage === null
@@ -1444,10 +1473,41 @@ export async function probeSingleDevice(
         (result) => result.probeType === 'icmp',
       );
       const simulatedSnmpOk = device.simState !== 'down';
+      const simSeed = device.id * 17 + Math.floor(Date.now() / 60000);
       simOutcome.snmpStatus = simulatedSnmpOk ? 'ok' : 'timeout';
       simOutcome.snmpError = simulatedSnmpOk
         ? null
         : 'Timeout — tidak ada respons SNMP (Simulasi)';
+      if (simulatedSnmpOk) {
+        const snap = getSimUpsSnapshot(device.id, device.simState, Date.now());
+        const upsSysName = `UPS-${device.ipAddress.replace(/\./g, '-')}`;
+        const uptimeSec = 18 * 86400 + 6 * 3600 + ((simSeed % 50) + 10) * 60;
+        simOutcome.sysUptimeSeconds = uptimeSec;
+        simOutcome.sysUptime = formatDurationId(uptimeSec);
+        simOutcome.sysName = upsSysName;
+        simOutcome.identityVerified = device.expectedIdentity?.trim()
+          ? matchesExpectedIdentity(upsSysName, device.expectedIdentity)
+          : true;
+        simOutcome.upsOutputSource = snap.outputSource;
+        simOutcome.upsBatteryVoltageV = snap.batteryVoltageV;
+        simOutcome.upsBatteryVoltage =
+          snap.batteryVoltageV !== null ? `${snap.batteryVoltageV.toFixed(1)} V` : null;
+        simOutcome.upsInputVoltageV = snap.inputVoltageV;
+        simOutcome.upsOutputVoltageV = snap.outputVoltageV;
+        simOutcome.upsBackupMinutes = snap.backupMinutes;
+        simOutcome.upsTelemetryMissing = [];
+      } else {
+        simOutcome.sysUptime = device.sysUptime;
+        simOutcome.sysUptimeSeconds = device.sysUptimeSeconds;
+        simOutcome.sysName = device.sysName;
+        simOutcome.upsOutputSource = null;
+        simOutcome.upsBatteryVoltage = null;
+        simOutcome.upsBatteryVoltageV = null;
+        simOutcome.upsInputVoltageV = null;
+        simOutcome.upsOutputVoltageV = null;
+        simOutcome.upsBackupMinutes = null;
+        simOutcome.upsTelemetryMissing = [];
+      }
       simOutcome.probeResults.push({
         probeType: 'snmp',
         status: simulatedSnmpOk ? 'ok' : 'failed',
@@ -2177,15 +2237,19 @@ export async function persistAndNotifySingleProbe(
   }
 
   if (updated.category === 'router') {
-    collectSingleRouterTraffic(updated, {
-      isReachable: isReachableStatus(updated.lastStatus),
-    }).catch((err) => {
+    try {
+      await collectSingleRouterTraffic(updated, {
+        isReachable: isReachableStatus(updated.lastStatus),
+      });
+    } catch (err) {
       console.error(`Traffic collection error for router ${updated.id}:`, err);
-    });
+    }
   } else if (updated.category === 'ups') {
-    collectSingleUpsTelemetry(updated, outcome).catch((err) => {
+    try {
+      await collectSingleUpsTelemetry(updated, outcome);
+    } catch (err) {
       console.error(`UPS telemetry collection error for UPS ${updated.id}:`, err);
-    });
+    }
   }
 
   return updated;

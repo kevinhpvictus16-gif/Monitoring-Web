@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BatteryCharging,
@@ -84,6 +84,10 @@ export function UpsTrafficView({
     return upsDevices[0];
   }, [upsDevices, selectedUpsId]);
 
+  const activeUpsId = activeUps?.id ?? null;
+  const activeUpsMode = activeUps?.probeMode ?? null;
+  const activeUpsPort = activeUps?.snmpPort ?? null;
+
   useEffect(() => {
     if (activeUps && activeUps.id !== selectedUpsId) {
       onSelectUpsId(activeUps.id);
@@ -99,6 +103,10 @@ export function UpsTrafficView({
     const { to } = getRangeFromPreset('24h');
     return toLocalDateTimeInput(to);
   });
+  const [appliedCustomRange, setAppliedCustomRange] = useState<{
+    from: Date;
+    to: Date;
+  } | null>(null);
   const [showCustomPicker, setShowCustomPicker] = useState(false);
 
   const [telemetryData, setTelemetryData] = useState<UpsTelemetryResponse | null>(
@@ -106,63 +114,92 @@ export function UpsTrafficView({
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setError(null);
+    setTelemetryData((prev) => (prev && prev.ups.id === activeUpsId ? prev : null));
+  }, [activeUpsId]);
 
   const activeWindow = useMemo(() => {
-    if (preset !== 'custom') {
-      return getRangeFromPreset(preset);
+    if (preset === 'custom' && appliedCustomRange) {
+      return appliedCustomRange;
     }
-    const f = new Date(customFrom);
-    const t = new Date(customTo);
-    if (Number.isNaN(f.getTime()) || Number.isNaN(t.getTime()) || f >= t) {
-      return getRangeFromPreset('24h');
-    }
-    return { from: f, to: t };
-  }, [preset, customFrom, customTo]);
+    return getRangeFromPreset(preset === 'custom' ? '24h' : preset);
+  }, [preset, appliedCustomRange]);
 
   const loadUpsTelemetry = useCallback(
     async (silent = false) => {
-      if (!activeUps) {
+      if (!activeUpsId) {
+        abortControllerRef.current?.abort();
         setTelemetryData(null);
+        setLoading(false);
         return;
       }
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const reqSeq = ++requestSeqRef.current;
+
       if (!silent) setLoading(true);
       setError(null);
       try {
         const { from, to } =
-          preset === 'custom' ? activeWindow : getRangeFromPreset(preset);
+          preset === 'custom' && appliedCustomRange
+            ? appliedCustomRange
+            : getRangeFromPreset(preset === 'custom' ? '24h' : preset);
         const params = new URLSearchParams({
           from: from.toISOString(),
           to: to.toISOString(),
         });
         const res = await authFetch(
-          `/api/traffic/ups/${activeUps.id}?${params.toString()}`,
+          `/api/traffic/ups/${activeUpsId}?${params.toString()}`,
+          { signal: controller.signal },
         );
         const data = await res.json().catch(() => ({}));
+        if (controller.signal.aborted || reqSeq !== requestSeqRef.current) return;
         if (!res.ok) {
           setError(data.error ?? 'Gagal memuat data voltase UPS.');
           return;
         }
-        setTelemetryData(data as UpsTelemetryResponse);
-      } catch {
-        setError('Gagal menghubungi server untuk membaca telemetri UPS.');
+        const payload = data as UpsTelemetryResponse;
+        if (payload.ups?.id !== activeUpsId) return;
+        setTelemetryData(payload);
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          return;
+        }
+        if (reqSeq === requestSeqRef.current) {
+          setError('Gagal menghubungi server untuk membaca telemetri UPS.');
+        }
       } finally {
-        if (!silent) setLoading(false);
+        if (reqSeq === requestSeqRef.current && !controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     },
-    [activeUps, preset, activeWindow],
+    [activeUpsId, activeUpsMode, activeUpsPort, preset, appliedCustomRange],
   );
 
   useEffect(() => {
     loadUpsTelemetry(false);
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, [loadUpsTelemetry]);
 
   useEffect(() => {
-    if (!activeUps || preset === 'custom') return;
+    if (!activeUpsId || preset === 'custom') return;
     const timer = setInterval(() => {
       loadUpsTelemetry(true);
     }, 60_000);
     return () => clearInterval(timer);
-  }, [activeUps, preset, loadUpsTelemetry]);
+  }, [activeUpsId, preset, loadUpsTelemetry]);
 
   const applyCustomRange = () => {
     const f = new Date(customFrom);
@@ -175,6 +212,7 @@ export function UpsTrafficView({
       onNotify?.('Waktu awal harus lebih awal dari waktu akhir.', 'error');
       return;
     }
+    setAppliedCustomRange({ from: f, to: t });
     setPreset('custom');
     setShowCustomPicker(false);
   };
@@ -204,15 +242,20 @@ export function UpsTrafficView({
     );
   }
 
-  const displayedRangeText = telemetryData
-    ? formatRangeSummary(telemetryData.from, telemetryData.to)
+  const matchedTelemetry =
+    telemetryData && activeUps && telemetryData.ups.id === activeUps.id
+      ? telemetryData
+      : null;
+
+  const displayedRangeText = matchedTelemetry
+    ? formatRangeSummary(matchedTelemetry.from, matchedTelemetry.to)
     : formatRangeSummary(
         activeWindow.from.toISOString(),
         activeWindow.to.toISOString(),
       );
 
-  const samples = telemetryData?.samples ?? [];
-  const stats = telemetryData?.stats;
+  const samples = matchedTelemetry?.samples ?? [];
+  const stats = matchedTelemetry?.stats;
   const upsTargetLabel = activeUps
     ? `${activeUps.name} @ ${activeUps.ipAddress}:${activeUps.snmpPort}`
     : '-';
@@ -407,7 +450,7 @@ export function UpsTrafficView({
       )}
 
       {/* Loading Skeleton */}
-      {loading && !telemetryData && (
+      {loading && !matchedTelemetry && (
         <div className="space-y-4" aria-label="Memuat grafik voltase UPS">
           {[1, 2].map((idx) => (
             <div
@@ -425,7 +468,7 @@ export function UpsTrafficView({
       )}
 
       {/* Synchronized Dual Cards: Card 1 = AC Voltage (PLN Input & UPS Output), Card 2 = Battery DC Voltage */}
-      {telemetryData && (
+      {matchedTelemetry && (
         <>
           {/* Card 1: Tegangan Listrik AC (Input PLN & Output) */}
           <article className="bg-white border border-[#E2E8F0] rounded-xl overflow-hidden">
@@ -473,10 +516,11 @@ export function UpsTrafficView({
               ) : (
                 <>
                   <UpsVoltageChart
+                    key={`ac-${matchedTelemetry.ups.id}`}
                     mode="ac"
                     samples={samples}
-                    fromIso={telemetryData.from}
-                    toIso={telemetryData.to}
+                    fromIso={matchedTelemetry.from}
+                    toIso={matchedTelemetry.to}
                     height={245}
                   />
                   <div className="flex flex-wrap items-center justify-center gap-6 py-2 text-xs font-semibold">
@@ -581,10 +625,11 @@ export function UpsTrafficView({
               ) : (
                 <>
                   <UpsVoltageChart
+                    key={`battery-${matchedTelemetry.ups.id}`}
                     mode="battery"
                     samples={samples}
-                    fromIso={telemetryData.from}
-                    toIso={telemetryData.to}
+                    fromIso={matchedTelemetry.from}
+                    toIso={matchedTelemetry.to}
                     height={245}
                   />
                   <div className="flex flex-wrap items-center justify-center gap-6 py-2 text-xs font-semibold">

@@ -13,10 +13,12 @@ import {
   devices,
   probeResults,
   routerInterfaces,
+  routerTrafficSamples,
   telegramSettings,
   ticketActions,
   ticketAttachments,
   tickets,
+  upsTelemetrySamples,
   users,
 } from './src/db/schema.ts';
 import {
@@ -55,7 +57,6 @@ import {
   getRouterTrafficSeries,
 } from './src/services/trafficEngine.ts';
 import {
-  ensureSimulatedUpsTelemetry,
   getUpsTelemetrySeries,
 } from './src/services/upsTelemetryEngine.ts';
 import {
@@ -337,22 +338,34 @@ async function runStartupMigrations(sqlPool: ReturnType<typeof createPool>) {
         last_in_errors text,
         last_out_errors text,
         last_sampled_at timestamp,
+        last_sample_interval_sec double precision,
         last_in_bps double precision,
         last_out_bps double precision,
         last_sys_uptime integer,
         updated_at timestamp NOT NULL DEFAULT now()
       )`,
       'CREATE UNIQUE INDEX IF NOT EXISTS router_interfaces_device_if_unique ON router_interfaces (device_id, if_index)',
+      'ALTER TABLE router_interfaces ADD COLUMN IF NOT EXISTS last_sample_interval_sec double precision',
       `CREATE TABLE IF NOT EXISTS router_traffic_samples (
         id serial PRIMARY KEY,
         device_id integer NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
         if_index integer NOT NULL,
         in_bps double precision,
         out_bps double precision,
+        in_octets text,
+        out_octets text,
+        in_counter_bits integer,
+        out_counter_bits integer,
+        sample_interval_sec double precision,
         in_errors double precision,
         out_errors double precision,
         recorded_at timestamp NOT NULL DEFAULT now()
       )`,
+      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS in_octets text',
+      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS out_octets text',
+      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS in_counter_bits integer',
+      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS out_counter_bits integer',
+      'ALTER TABLE router_traffic_samples ADD COLUMN IF NOT EXISTS sample_interval_sec double precision',
       'CREATE INDEX IF NOT EXISTS router_traffic_samples_lookup_idx ON router_traffic_samples (device_id, if_index, recorded_at)',
       `CREATE TABLE IF NOT EXISTS ups_telemetry_samples (
         id serial PRIMARY KEY,
@@ -1266,8 +1279,12 @@ async function startServer() {
 
       const rawCommunity =
         typeof req.body?.snmpCommunity === 'string' ? req.body.snmpCommunity.trim() : '';
-      const snmpCommunity = usesSnmp && rawCommunity
-        ? encryptSecret(rawCommunity.slice(0, 64))
+      const snmpCommunity = usesSnmp
+        ? rawCommunity
+          ? encryptSecret(rawCommunity.slice(0, 64))
+          : catResolved.category === 'ups' && probeMode === 'simulation'
+            ? encryptSecret('netgov-ups-sim')
+            : ''
         : '';
       const snmpVersion = req.body?.snmpVersion === '1' ? '1' : '2c';
       const snmpPort = Math.min(
@@ -1303,7 +1320,7 @@ async function startServer() {
         });
         return;
       }
-      if (catResolved.category === 'ups' && !rawCommunity) {
+      if (catResolved.category === 'ups' && probeMode === 'live' && !rawCommunity) {
         res.status(400).json({ error: 'Community SNMP wajib diisi untuk perangkat UPS.' });
         return;
       }
@@ -1353,19 +1370,6 @@ async function startServer() {
 
       const outcome = await probeSingleDevice(created);
       const updated = await persistAndNotifySingleProbe(created, outcome);
-
-      if (normalizeDeviceCategory(updated.category) === 'router') {
-        await discoverRouterInterfaces(updated).catch((err) => {
-          console.warn(`Initial router interface discovery skipped for ${updated.id}:`, err);
-        });
-      } else if (
-        normalizeDeviceCategory(updated.category) === 'ups' &&
-        updated.probeMode === 'simulation'
-      ) {
-        await ensureSimulatedUpsTelemetry(updated).catch((err) => {
-          console.warn(`Initial UPS simulation telemetry skipped for ${updated.id}:`, err);
-        });
-      }
 
       res.status(201).json({
         device: toPublicDevice(updated),
@@ -1454,11 +1458,14 @@ async function startServer() {
           ipAddress: '10.10.9.10',
           category: 'ups',
           location: 'Ruang NOC Lt. 1',
-          snmpCommunity: '',
-          monitorProfile: 'ip-only',
+          snmpCommunity: encryptSecret('netgov-ups-ro'),
+          snmpVersion: '2c',
+          snmpPort: 161,
+          monitorProfile: 'snmp',
           probeMode: 'simulation',
           simState: 'normal',
-          snmpStatus: 'disabled',
+          expectedIdentity: 'UPS-10-10-9-10',
+          snmpStatus: 'unknown',
           createdByUid: req.appUser?.uid ?? null,
         },
       ];
@@ -1466,7 +1473,9 @@ async function startServer() {
       const inserted = await db
         .insert(devices)
         .values(sampleDevices)
-        .onConflictDoNothing({ target: [devices.ipAddress] })
+        .onConflictDoNothing({
+          target: [devices.ipAddress, devices.snmpPort, devices.category],
+        })
         .returning();
 
       await runFullPollCycle();
@@ -1582,11 +1591,13 @@ async function startServer() {
         );
         updates.monitorProfile = effectiveProfile;
 
+        const effectiveProbeMode = updates.probeMode ?? existing[0].probeMode;
         if (effectiveCategory === 'router' || effectiveCategory === 'ups') {
           const rawComm =
             typeof req.body?.snmpCommunity === 'string' ? req.body.snmpCommunity.trim() : '';
           if (
             effectiveCategory === 'ups' &&
+            effectiveProbeMode === 'live' &&
             !rawComm &&
             (existing[0].category !== 'ups' || !existing[0].snmpCommunity)
           ) {
@@ -1597,7 +1608,20 @@ async function startServer() {
           }
           if (rawComm) {
             updates.snmpCommunity = encryptSecret(rawComm.slice(0, 64));
+          } else if (
+            effectiveCategory === 'ups' &&
+            effectiveProbeMode === 'simulation' &&
+            !existing[0].snmpCommunity
+          ) {
+            updates.snmpCommunity = encryptSecret('netgov-ups-sim');
           }
+        }
+        if (effectiveCategory !== 'ups') {
+          updates.upsOutputSource = null;
+          updates.upsBatteryVoltage = null;
+          updates.upsBackupMinutes = null;
+          updates.upsTelemetryMissing = '';
+          updates.upsBatterySince = null;
         }
         if (
           (effectiveCategory !== 'router' && effectiveCategory !== 'ups') ||
@@ -1614,6 +1638,7 @@ async function startServer() {
       const targetIp = updates.ipAddress ?? existing[0].ipAddress;
       const targetPort = updates.snmpPort ?? existing[0].snmpPort;
       const targetCategory = updates.category ?? existing[0].category;
+      const targetProbeMode = updates.probeMode ?? existing[0].probeMode;
       const conflict = await db
         .select({ id: devices.id, name: devices.name })
         .from(devices)
@@ -1631,6 +1656,20 @@ async function startServer() {
           error: `${targetIp}:${targetPort} untuk kategori ${targetCategory} sudah terdaftar pada perangkat "${conflict[0].name}".`,
         });
         return;
+      }
+
+      const modeOrCategoryChanged =
+        targetProbeMode !== existing[0].probeMode ||
+        targetCategory !== existing[0].category;
+      const hostAddressChanged =
+        targetIp !== existing[0].ipAddress || targetPort !== existing[0].snmpPort;
+
+      if (modeOrCategoryChanged || (targetCategory === 'router' && hostAddressChanged)) {
+        await db.delete(routerTrafficSamples).where(eq(routerTrafficSamples.deviceId, id));
+        await db.delete(routerInterfaces).where(eq(routerInterfaces.deviceId, id));
+      }
+      if (modeOrCategoryChanged || (targetCategory === 'ups' && hostAddressChanged)) {
+        await db.delete(upsTelemetrySamples).where(eq(upsTelemetrySamples.deviceId, id));
       }
 
       const [updated] = await db
