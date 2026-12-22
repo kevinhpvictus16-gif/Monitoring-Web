@@ -621,3 +621,65 @@ export interface DashboardChartsResponse {
   categoryDistribution: DashboardCategoryItem[];
   slowestDevices?: DashboardSlowestDevice[];
 }
+
+export type UpDownEventType = 'UP' | 'DOWN';
+
+export interface UpDownEventItem {
+  id: number;
+  deviceId: number | null;
+  host: string;
+  deviceName: string;
+  location: string;
+  eventType: UpDownEventType;
+  rawStatus: string;
+  durationSeconds: number | null;
+  message: string;
+  occurredAt: string;
+  isOngoingDown?: boolean;
+}
+
+export interface UpDownEventsResponse {
+  events: UpDownEventItem[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  };
+  summary: {
+    totalEvents: number;
+    upCount: number;
+    downCount: number;
+    activeDownCount: number;
+  };
+}
+
+export function formatIsoDateTimeWib(value: string | null | undefined): string {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '-';
+  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  const yyyy = wib.getUTCFullYear();
+  const mm = String(wib.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(wib.getUTCDate()).padStart(2, '0');
+  const hh = String(wib.getUTCHours()).padStart(2, '0');
+  const mi = String(wib.getUTCMinutes()).padStart(2, '0');
+  const ss = String(wib.getUTCSeconds()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+}
+
+export function formatDurationCompact(totalSeconds: number | null | undefined): string {
+  if (totalSeconds === null || totalSeconds === undefined || !Number.isFinite(totalSeconds)) {
+    return '-';
+  }
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const days = Math.floor(safe / 86400);
+  const hours = Math.floor((safe % 86400) / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (days > 0) return `${days}h ${hours}j ${mins}m`;
+  if (hours > 0) return `${hours}j ${mins}m`;
+  if (mins > 0) return `${mins}m ${secs}d`;
+  return `${secs}d`;
+}
+

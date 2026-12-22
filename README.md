@@ -20,7 +20,7 @@ Aplikasi pemantauan perangkat jaringan instansi (Router, Switch, Access Point, d
 ├── server.ts               # Server API Express, autentikasi, migrasi startup, & Vite (port 3000)
 ├── src/
 │   ├── App.tsx             # Shell utama aplikasi & navigasi sidebar (termasuk sub-menu Traffic Router & UPS)
-│   ├── components/         # Dashboard, Traffic Router, Telemetri UPS, Perangkat, Tiket, Pengaturan
+│   ├── components/         # Dashboard, Laporan Up/Down, Traffic Router, Telemetri UPS, Perangkat, Tiket, Pengaturan
 │   ├── db/                 # Skema Drizzle PostgreSQL, drizzle.config.ts, & fallback in-memory database
 │   ├── lib/                # Helper enkripsi AES-256-GCM, fetch API, & sesi login
 │   ├── middleware/         # Middleware autentikasi sesi & kontrol peran (Admin / Teknisi)

@@ -790,11 +790,13 @@ function createQueryRunner(): MockRunner {
                   );
                 }
               }
-              const ticketStore = getStore().get('tickets');
-              if (ticketStore) {
-                for (const ticketRow of ticketStore.rows) {
-                  if (typeof ticketRow.deviceId === 'number' && deletedIds.has(ticketRow.deviceId)) {
-                    ticketRow.deviceId = null;
+              for (const nullableTable of ['tickets', 'updown_events']) {
+                const refStore = getStore().get(nullableTable);
+                if (refStore) {
+                  for (const refRow of refStore.rows) {
+                    if (typeof refRow.deviceId === 'number' && deletedIds.has(refRow.deviceId)) {
+                      refRow.deviceId = null;
+                    }
                   }
                 }
               }

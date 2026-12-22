@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { promisify } from 'node:util';
-import { eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import snmp from 'net-snmp';
 import { db } from '../db/index.ts';
 import {
@@ -13,6 +13,7 @@ import {
   devices,
   probeResults,
   telegramSettings,
+  updownEvents,
 } from '../db/schema.ts';
 import { decryptSecret } from '../lib/crypto.ts';
 import {
@@ -2121,17 +2122,26 @@ export async function persistAndNotifySingleProbe(
   const isTransition =
     prevDevice.lastStatus !== 'unknown' && prevDevice.lastStatus !== updated.lastStatus;
 
+  const statusMessage =
+    outcome.error ??
+    `Status: ${updated.lastStatus}${updated.lastLatencyMs !== null ? ` (${updated.lastLatencyMs} ms)` : ''}`;
+
   if (isTransition || prevDevice.lastStatus === 'unknown') {
     await db.insert(deviceLogs).values({
       deviceId: updated.id,
       status: updated.lastStatus,
       latencyMs: updated.lastLatencyMs,
-      message:
-        outcome.error ??
-        `Status: ${updated.lastStatus}${updated.lastLatencyMs !== null ? ` (${updated.lastLatencyMs} ms)` : ''}`,
+      message: statusMessage,
       isTransition,
     });
   }
+
+  await recordUpDownTransitionIfNeeded(
+    prevDevice,
+    updated,
+    statusMessage,
+    updated.lastCheckedAt ?? new Date(),
+  );
 
   if (prevDevice.category === 'router' && outcome.snmpError && prevDevice.snmpError !== outcome.snmpError) {
     await db.insert(deviceLogs).values({
@@ -2358,17 +2368,26 @@ export async function runFullPollCycle(): Promise<{
 
       const isTransition = prev.lastStatus !== 'unknown' && prev.lastStatus !== updated.lastStatus;
 
+      const cycleStatusMessage =
+        outcome.error ??
+        `Status: ${updated.lastStatus}${updated.lastLatencyMs !== null ? ` (${updated.lastLatencyMs} ms)` : ''}`;
+
       if (isTransition || prev.lastStatus === 'unknown') {
         await db.insert(deviceLogs).values({
           deviceId: updated.id,
           status: updated.lastStatus,
           latencyMs: updated.lastLatencyMs,
-          message:
-            outcome.error ??
-            `Status: ${updated.lastStatus}${updated.lastLatencyMs !== null ? ` (${updated.lastLatencyMs} ms)` : ''}`,
+          message: cycleStatusMessage,
           isTransition,
         });
       }
+
+      await recordUpDownTransitionIfNeeded(
+        prev,
+        updated,
+        cycleStatusMessage,
+        updated.lastCheckedAt ?? new Date(),
+      );
 
       if (
         prev.category === 'router' &&
@@ -2577,3 +2596,141 @@ export function startMonitorScheduler() {
     });
   }, 60_000);
 }
+
+export function classifyUpDownEvent(status: string): 'UP' | 'DOWN' | null {
+  if (isUnreachableStatus(status)) return 'DOWN';
+  if (isReachableStatus(status)) return 'UP';
+  return null;
+}
+
+export async function recordUpDownTransitionIfNeeded(
+  prevDevice: typeof devices.$inferSelect,
+  updatedDevice: typeof devices.$inferSelect,
+  message: string,
+  occurredAt: Date = new Date(),
+): Promise<void> {
+  const nextKind = classifyUpDownEvent(updatedDevice.lastStatus);
+  if (!nextKind) return;
+
+  const prevKind = classifyUpDownEvent(prevDevice.lastStatus);
+  if (prevKind === nextKind) return;
+
+  try {
+    const latestRows = await db
+      .select()
+      .from(updownEvents)
+      .where(eq(updownEvents.deviceId, updatedDevice.id))
+      .orderBy(desc(updownEvents.occurredAt), desc(updownEvents.id))
+      .limit(1);
+
+    const latest = latestRows[0];
+    if (latest && latest.eventType === nextKind) {
+      return;
+    }
+
+    let durationSeconds: number | null = null;
+    if (nextKind === 'UP' && latest?.eventType === 'DOWN') {
+      const downStartMs = prevDevice.downSince
+        ? Math.min(new Date(prevDevice.downSince).getTime(), new Date(latest.occurredAt).getTime())
+        : new Date(latest.occurredAt).getTime();
+      durationSeconds = Math.max(0, Math.floor((occurredAt.getTime() - downStartMs) / 1000));
+    } else if (nextKind === 'DOWN' && latest?.eventType === 'UP') {
+      durationSeconds = Math.max(
+        0,
+        Math.floor((occurredAt.getTime() - new Date(latest.occurredAt).getTime()) / 1000),
+      );
+    }
+
+    await db.insert(updownEvents).values({
+      deviceId: updatedDevice.id,
+      host: updatedDevice.ipAddress,
+      deviceName: updatedDevice.name,
+      location: updatedDevice.location ?? '',
+      eventType: nextKind,
+      rawStatus: updatedDevice.lastStatus,
+      durationSeconds,
+      message: message.slice(0, 500),
+      occurredAt,
+    });
+  } catch (err) {
+    console.error(`Failed to record UP/DOWN event for device ${updatedDevice.id}:`, err);
+  }
+}
+
+export async function backfillUpDownEventsIfEmpty(): Promise<void> {
+  const existing = await db.select({ id: updownEvents.id }).from(updownEvents).limit(1);
+  if (existing.length > 0) return;
+
+  const allDevs = await db.select().from(devices);
+  if (allDevs.length === 0) return;
+  const devMap = new Map(allDevs.map((d) => [d.id, d]));
+
+  const logs = await db
+    .select()
+    .from(deviceLogs)
+    .orderBy(asc(deviceLogs.checkedAt), asc(deviceLogs.id));
+
+  const lastByDevice = new Map<
+    number,
+    { eventType: 'UP' | 'DOWN'; occurredAt: Date }
+  >();
+  const rowsToInsert: Array<typeof updownEvents.$inferInsert> = [];
+
+  for (const log of logs) {
+    const dev = devMap.get(log.deviceId);
+    if (!dev) continue;
+    const kind = classifyUpDownEvent(log.status);
+    if (!kind) continue;
+
+    const prev = lastByDevice.get(log.deviceId);
+    if (prev && prev.eventType === kind) continue;
+
+    const occurredAt = new Date(log.checkedAt);
+    const durationSeconds = prev
+      ? Math.max(0, Math.floor((occurredAt.getTime() - prev.occurredAt.getTime()) / 1000))
+      : null;
+
+    rowsToInsert.push({
+      deviceId: dev.id,
+      host: dev.ipAddress,
+      deviceName: dev.name,
+      location: dev.location ?? '',
+      eventType: kind,
+      rawStatus: log.status,
+      durationSeconds,
+      message: log.message ?? '',
+      occurredAt,
+    });
+
+    lastByDevice.set(log.deviceId, { eventType: kind, occurredAt });
+  }
+
+  for (const dev of allDevs) {
+    const currentKind = classifyUpDownEvent(dev.lastStatus);
+    if (!currentKind) continue;
+    const prev = lastByDevice.get(dev.id);
+    if (prev && prev.eventType === currentKind) continue;
+    const occurredAt = dev.lastCheckedAt ? new Date(dev.lastCheckedAt) : new Date();
+    const durationSeconds = prev
+      ? Math.max(0, Math.floor((occurredAt.getTime() - prev.occurredAt.getTime()) / 1000))
+      : null;
+    rowsToInsert.push({
+      deviceId: dev.id,
+      host: dev.ipAddress,
+      deviceName: dev.name,
+      location: dev.location ?? '',
+      eventType: currentKind,
+      rawStatus: dev.lastStatus,
+      durationSeconds,
+      message: dev.lastError ?? `Status: ${dev.lastStatus}`,
+      occurredAt,
+    });
+  }
+
+  if (rowsToInsert.length > 0) {
+    for (let i = 0; i < rowsToInsert.length; i += 200) {
+      await db.insert(updownEvents).values(rowsToInsert.slice(i, i + 200));
+    }
+  }
+}
+

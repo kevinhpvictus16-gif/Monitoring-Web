@@ -160,7 +160,7 @@ export function CreateTicketModal({
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error ?? 'Gagal membuat tiket.');
         return;
@@ -406,10 +406,14 @@ export function TicketsView({
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (search.trim()) params.set('search', search.trim());
       const res = await authFetch(`/api/tickets?${params.toString()}`);
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && Array.isArray(data.tickets)) {
         setTickets(data.tickets);
+      } else if (!res.ok) {
+        onNotify?.(data.error ?? 'Gagal memuat daftar tiket.', 'error');
       }
+    } catch {
+      onNotify?.('Gagal terhubung ke server saat memuat tiket.', 'error');
     } finally {
       setLoading(false);
     }
@@ -551,7 +555,7 @@ export function TicketsView({
         method: 'POST',
         body: formData,
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const msg = data.error ?? 'Gagal mengunggah file dokumentasi.';
         setUploadError(msg);

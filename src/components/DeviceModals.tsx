@@ -282,7 +282,7 @@ export function AddDeviceModal({
           latencyThresholdMs: Number(latencyThresholdMs) || 100,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error ?? 'Gagal menyimpan perangkat.');
         return;
@@ -292,8 +292,8 @@ export function AddDeviceModal({
         device: data.device,
         probes: Array.isArray(data.probes) ? data.probes : [],
       });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Terjadi kesalahan jaringan.');
+    } catch {
+      setError('Gagal terhubung ke server. Periksa koneksi lalu coba lagi.');
     } finally {
       setSubmitting(false);
     }

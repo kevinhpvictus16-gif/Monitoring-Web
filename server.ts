@@ -2,7 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import express from 'express';
 import multer from 'multer';
 import { createServer as createViteServer } from 'vite';
@@ -18,6 +18,7 @@ import {
   ticketActions,
   ticketAttachments,
   tickets,
+  updownEvents,
   upsTelemetrySamples,
   users,
 } from './src/db/schema.ts';
@@ -40,6 +41,7 @@ import {
   type AuthRequest,
 } from './src/middleware/auth.ts';
 import {
+  backfillUpDownEventsIfEmpty,
   formatWibTime,
   getEffectiveTelegramChatId,
   getMonitorRuntimeState,
@@ -377,6 +379,21 @@ async function runStartupMigrations(sqlPool: ReturnType<typeof createPool>) {
         recorded_at timestamp NOT NULL DEFAULT now()
       )`,
       'CREATE INDEX IF NOT EXISTS ups_telemetry_samples_lookup_idx ON ups_telemetry_samples (device_id, recorded_at)',
+      `CREATE TABLE IF NOT EXISTS updown_events (
+        id serial PRIMARY KEY,
+        device_id integer REFERENCES devices(id) ON DELETE SET NULL,
+        host text NOT NULL,
+        device_name text NOT NULL,
+        location text NOT NULL DEFAULT '',
+        event_type text NOT NULL,
+        raw_status text NOT NULL,
+        duration_seconds integer,
+        message text NOT NULL DEFAULT '',
+        occurred_at timestamp NOT NULL DEFAULT now()
+      )`,
+      'CREATE INDEX IF NOT EXISTS updown_events_occurred_idx ON updown_events (occurred_at DESC)',
+      'CREATE INDEX IF NOT EXISTS updown_events_type_idx ON updown_events (event_type, occurred_at DESC)',
+      'CREATE INDEX IF NOT EXISTS updown_events_device_idx ON updown_events (device_id, occurred_at DESC)',
     ];
     for (const stmt of ddlStatements) {
       await sqlPool.query(stmt).catch((err) => {
@@ -456,6 +473,10 @@ async function runStartupMigrations(sqlPool: ReturnType<typeof createPool>) {
       .set({ chatId: encryptSecret(tgRows[0].chatId) })
       .where(eq(telegramSettings.id, tgRows[0].id));
   }
+
+  await backfillUpDownEventsIfEmpty().catch((err) => {
+    console.warn('Up/Down backfill warning:', err);
+  });
 }
 
 async function startServer() {
@@ -1248,6 +1269,171 @@ async function startServer() {
     } catch (error) {
       console.error('Failed to load dashboard charts:', error);
       res.status(500).json({ error: 'Gagal memuat grafik dashboard.' });
+    }
+  });
+
+  // UP/Down Transition Report API
+  app.get('/api/updown-events', requireAuth, async (req, res) => {
+    try {
+      const fromDateRaw =
+        typeof req.query.fromDate === 'string' ? req.query.fromDate.trim() : '';
+      const toDateRaw =
+        typeof req.query.toDate === 'string' ? req.query.toDate.trim() : '';
+      const statusRaw =
+        typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : 'ALL';
+      const searchRaw =
+        typeof req.query.search === 'string' ? req.query.search.trim() : '';
+      const sortByRaw =
+        typeof req.query.sortBy === 'string' ? req.query.sortBy.trim() : 'occurredAt';
+      const sortDirRaw =
+        typeof req.query.sortDir === 'string' ? req.query.sortDir.trim().toLowerCase() : 'desc';
+      const exportAll =
+        req.query.exportAll === '1' || req.query.exportAll === 'true';
+
+      const requestedPageSize = Number(req.query.pageSize) || 10;
+      const pageSize = exportAll
+        ? 5000
+        : [10, 25, 50, 100].includes(requestedPageSize)
+          ? requestedPageSize
+          : 10;
+      const requestedPage = Math.max(1, Number(req.query.page) || 1);
+
+      const conditions = [];
+
+      if (/^\d{4}-\d{2}-\d{2}$/.test(fromDateRaw)) {
+        const fromDt = new Date(`${fromDateRaw}T00:00:00.000+07:00`);
+        if (!Number.isNaN(fromDt.getTime())) {
+          conditions.push(gte(updownEvents.occurredAt, fromDt));
+        }
+      }
+
+      if (/^\d{4}-\d{2}-\d{2}$/.test(toDateRaw)) {
+        const toDt = new Date(`${toDateRaw}T23:59:59.999+07:00`);
+        if (!Number.isNaN(toDt.getTime())) {
+          conditions.push(lte(updownEvents.occurredAt, toDt));
+        }
+      }
+
+      if (statusRaw === 'UP' || statusRaw === 'DOWN') {
+        conditions.push(eq(updownEvents.eventType, statusRaw));
+      }
+
+      if (searchRaw) {
+        const term = `%${searchRaw}%`;
+        conditions.push(
+          or(
+            ilike(updownEvents.host, term),
+            ilike(updownEvents.deviceName, term),
+            ilike(updownEvents.location, term),
+          ),
+        );
+      }
+
+      const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+      const [{ value: totalRaw }] = await db
+        .select({ value: count() })
+        .from(updownEvents)
+        .where(whereClause);
+      const total = Number(totalRaw);
+      const totalPages = exportAll ? 1 : Math.max(1, Math.ceil(total / pageSize));
+      const page = exportAll ? 1 : Math.min(requestedPage, totalPages);
+      const offset = exportAll ? 0 : (page - 1) * pageSize;
+
+      const dirFn = sortDirRaw === 'asc' ? asc : desc;
+      const orderExpr =
+        sortByRaw === 'host'
+          ? [dirFn(updownEvents.host), desc(updownEvents.occurredAt), desc(updownEvents.id)]
+          : sortByRaw === 'deviceName'
+            ? [dirFn(updownEvents.deviceName), desc(updownEvents.occurredAt), desc(updownEvents.id)]
+            : sortByRaw === 'eventType'
+              ? [dirFn(updownEvents.eventType), desc(updownEvents.occurredAt), desc(updownEvents.id)]
+              : [dirFn(updownEvents.occurredAt), dirFn(updownEvents.id)];
+
+      const rows = await db
+        .select()
+        .from(updownEvents)
+        .where(whereClause)
+        .orderBy(...orderExpr)
+        .limit(pageSize)
+        .offset(offset);
+
+      const [{ value: upCountRaw }] = await db
+        .select({ value: count() })
+        .from(updownEvents)
+        .where(
+          whereClause
+            ? and(whereClause, eq(updownEvents.eventType, 'UP'))
+            : eq(updownEvents.eventType, 'UP'),
+        );
+
+      const [{ value: downCountRaw }] = await db
+        .select({ value: count() })
+        .from(updownEvents)
+        .where(
+          whereClause
+            ? and(whereClause, eq(updownEvents.eventType, 'DOWN'))
+            : eq(updownEvents.eventType, 'DOWN'),
+        );
+
+      const downDevices = await db
+        .select({ id: devices.id })
+        .from(devices)
+        .where(inArray(devices.lastStatus, ['unreachable', 'location_down']));
+      const downDeviceIds = downDevices.map((d) => d.id);
+
+      const latestDownEventIds = new Set<number>();
+      if (downDeviceIds.length > 0) {
+        const latestEvents = await db
+          .select({
+            id: updownEvents.id,
+            deviceId: updownEvents.deviceId,
+            eventType: updownEvents.eventType,
+          })
+          .from(updownEvents)
+          .where(inArray(updownEvents.deviceId, downDeviceIds))
+          .orderBy(desc(updownEvents.occurredAt), desc(updownEvents.id));
+
+        const seenDevices = new Set<number>();
+        for (const ev of latestEvents) {
+          if (!ev.deviceId || seenDevices.has(ev.deviceId)) continue;
+          seenDevices.add(ev.deviceId);
+          if (ev.eventType === 'DOWN') {
+            latestDownEventIds.add(ev.id);
+          }
+        }
+      }
+
+      res.json({
+        events: rows.map((row) => ({
+          id: row.id,
+          deviceId: row.deviceId,
+          host: row.host,
+          deviceName: row.deviceName,
+          location: row.location,
+          eventType: row.eventType === 'DOWN' ? 'DOWN' : 'UP',
+          rawStatus: row.rawStatus,
+          durationSeconds: row.durationSeconds ?? null,
+          message: sanitizeSnmpLogMessage(row.message),
+          occurredAt: new Date(row.occurredAt).toISOString(),
+          isOngoingDown: latestDownEventIds.has(row.id),
+        })),
+        pagination: {
+          page,
+          pageSize,
+          total,
+          totalPages,
+        },
+        summary: {
+          totalEvents: total,
+          upCount: Number(upCountRaw),
+          downCount: Number(downCountRaw),
+          activeDownCount: downDeviceIds.length,
+        },
+      });
+    } catch (error) {
+      console.error('Failed to load UP/DOWN events:', error);
+      res.status(500).json({ error: 'Gagal memuat riwayat event UP/Down.' });
     }
   });
 

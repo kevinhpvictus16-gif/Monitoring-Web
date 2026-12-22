@@ -244,6 +244,21 @@ export const upsTelemetrySamples = pgTable('ups_telemetry_samples', {
   recordedAt: timestamp('recorded_at').defaultNow().notNull(),
 });
 
+export const updownEvents = pgTable('updown_events', {
+  id: serial('id').primaryKey(),
+  deviceId: integer('device_id').references(() => devices.id, {
+    onDelete: 'set null',
+  }),
+  host: text('host').notNull(),
+  deviceName: text('device_name').notNull(),
+  location: text('location').notNull().default(''),
+  eventType: text('event_type').notNull(), // 'UP' | 'DOWN'
+  rawStatus: text('raw_status').notNull(),
+  durationSeconds: integer('duration_seconds'),
+  message: text('message').notNull().default(''),
+  occurredAt: timestamp('occurred_at').defaultNow().notNull(),
+});
+
 export const devicesRelations = relations(devices, ({ many }) => ({
   logs: many(deviceLogs),
   probeResults: many(probeResults),
@@ -251,6 +266,14 @@ export const devicesRelations = relations(devices, ({ many }) => ({
   routerInterfaces: many(routerInterfaces),
   routerTrafficSamples: many(routerTrafficSamples),
   upsTelemetrySamples: many(upsTelemetrySamples),
+  updownEvents: many(updownEvents),
+}));
+
+export const updownEventsRelations = relations(updownEvents, ({ one }) => ({
+  device: one(devices, {
+    fields: [updownEvents.deviceId],
+    references: [devices.id],
+  }),
 }));
 
 export const upsTelemetrySamplesRelations = relations(

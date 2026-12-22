@@ -75,10 +75,14 @@ export function SettingsView({
 
   const loadUsers = async () => {
     if (!isAdmin) return;
-    const usrRes = await authFetch('/api/users');
-    const usrData = await usrRes.json();
-    if (usrRes.ok && Array.isArray(usrData.users)) {
-      setUsersList(usrData.users);
+    try {
+      const usrRes = await authFetch('/api/users');
+      const usrData = await usrRes.json().catch(() => ({}));
+      if (usrRes.ok && Array.isArray(usrData.users)) {
+        setUsersList(usrData.users);
+      }
+    } catch {
+      // handled gracefully by caller or state
     }
   };
 
@@ -88,7 +92,7 @@ export function SettingsView({
       setLoading(true);
       try {
         const tgRes = await authFetch('/api/settings/telegram');
-        const tgData = await tgRes.json();
+        const tgData = await tgRes.json().catch(() => ({}));
         if (active && tgRes.ok && tgData.settings) {
           setSettings(tgData.settings);
           setHasBotToken(Boolean(tgData.hasBotToken));
@@ -104,6 +108,10 @@ export function SettingsView({
         }
         if (isAdmin && active) {
           await loadUsers();
+        }
+      } catch {
+        if (active) {
+          setError('Gagal terhubung ke server saat memuat pengaturan.');
         }
       } finally {
         if (active) setLoading(false);
@@ -154,7 +162,7 @@ export function SettingsView({
         method: 'PUT',
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const msg = data.error ?? 'Gagal menyimpan pengaturan Telegram & monitor.';
         setError(msg);
@@ -169,6 +177,10 @@ export function SettingsView({
       const msg = 'Pengaturan alert Telegram & IP referensi berhasil disimpan.';
       setFeedback(msg);
       onNotify?.(msg, 'success');
+    } catch {
+      const msg = 'Gagal terhubung ke server saat menyimpan pengaturan.';
+      setError(msg);
+      onNotify?.(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -182,7 +194,7 @@ export function SettingsView({
       const res = await authFetch('/api/settings/telegram/test', {
         method: 'POST',
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (Array.isArray(data.logs)) {
         setLogs(data.logs);
       }
@@ -193,10 +205,15 @@ export function SettingsView({
       } else {
         const msg =
           data.result?.errorDetail ??
+          data.error ??
           'Pesan tercatat di log tetapi belum terkirim ke Telegram.';
         setError(msg);
         onNotify?.(msg, 'error');
       }
+    } catch {
+      const msg = 'Gagal terhubung ke server saat menguji Telegram.';
+      setError(msg);
+      onNotify?.(msg, 'error');
     } finally {
       setTesting(false);
     }
@@ -217,7 +234,7 @@ export function SettingsView({
           role: newUserRole,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const msg = data.error ?? 'Gagal membuat akun pengguna.';
         setError(msg);
@@ -233,6 +250,10 @@ export function SettingsView({
       const msg = `Akun "${data.user.username}" berhasil dibuat.`;
       setFeedback(msg);
       onNotify?.(msg, 'success');
+    } catch {
+      const msg = 'Gagal terhubung ke server saat membuat akun pengguna.';
+      setError(msg);
+      onNotify?.(msg, 'error');
     } finally {
       setCreatingUser(false);
     }
@@ -244,41 +265,54 @@ export function SettingsView({
   ) => {
     setError(null);
     setFeedback(null);
-    const res = await authFetch(`/api/users/${userId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      const msg = data.error ?? 'Gagal memperbarui akun pengguna.';
+    try {
+      const res = await authFetch(`/api/users/${userId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.error ?? 'Gagal memperbarui akun pengguna.';
+        setError(msg);
+        onNotify?.(msg, 'error');
+        return false;
+      }
+      setUsersList((prev) => prev.map((u) => (u.id === userId ? data.user : u)));
+      const msg = `Akun ${data.user.displayName} berhasil diperbarui.`;
+      setFeedback(msg);
+      onNotify?.(msg, 'success');
+      return true;
+    } catch {
+      const msg = 'Gagal terhubung ke server saat memperbarui akun pengguna.';
       setError(msg);
       onNotify?.(msg, 'error');
       return false;
     }
-    setUsersList((prev) => prev.map((u) => (u.id === userId ? data.user : u)));
-    const msg = `Akun ${data.user.displayName} berhasil diperbarui.`;
-    setFeedback(msg);
-    onNotify?.(msg, 'success');
-    return true;
   };
 
   const handleDeleteUser = async (user: AppUser) => {
     setError(null);
     setFeedback(null);
-    const res = await authFetch(`/api/users/${user.id}`, {
-      method: 'DELETE',
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      const msg = data.error ?? 'Gagal menghapus pengguna.';
+    try {
+      const res = await authFetch(`/api/users/${user.id}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.error ?? 'Gagal menghapus pengguna.';
+        setError(msg);
+        onNotify?.(msg, 'error');
+        return;
+      }
+      setUsersList((prev) => prev.filter((u) => u.id !== user.id));
+      const msg = `Akun ${user.username} berhasil dihapus.`;
+      setFeedback(msg);
+      onNotify?.(msg, 'info');
+    } catch {
+      const msg = 'Gagal terhubung ke server saat menghapus pengguna.';
       setError(msg);
       onNotify?.(msg, 'error');
-      return;
     }
-    setUsersList((prev) => prev.filter((u) => u.id !== user.id));
-    const msg = `Akun ${user.username} berhasil dihapus.`;
-    setFeedback(msg);
-    onNotify?.(msg, 'info');
   };
 
   const handleResetPassword = async (e: FormEvent) => {
@@ -311,7 +345,7 @@ export function SettingsView({
           newPassword: ownNewPassword,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const msg = data.error ?? 'Gagal mengubah password.';
         setError(msg);
@@ -323,6 +357,10 @@ export function SettingsView({
       const msg = 'Password akun Anda berhasil diperbarui.';
       setFeedback(msg);
       onNotify?.(msg, 'success');
+    } catch {
+      const msg = 'Gagal terhubung ke server saat mengubah password.';
+      setError(msg);
+      onNotify?.(msg, 'error');
     } finally {
       setChangingOwnPwd(false);
     }

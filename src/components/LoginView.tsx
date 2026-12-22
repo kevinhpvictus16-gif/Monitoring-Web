@@ -39,16 +39,14 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error ?? 'Gagal memproses autentikasi.');
         return;
       }
       onAuthenticated(data.token, data.user);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Gagal terhubung ke server.',
-      );
+    } catch {
+      setError('Gagal terhubung ke server. Periksa koneksi lalu coba lagi.');
     } finally {
       setLoading(false);
     }

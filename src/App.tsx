@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   Activity,
   ArrowUp,
+  ArrowUpDown,
   BatteryCharging,
   ChevronDown,
   ClipboardList,
@@ -30,6 +31,7 @@ import { SettingsView } from './components/SettingsView';
 import { CreateTicketModal, TicketsView } from './components/TicketsView';
 import { ToastContainer, type ToastMessage } from './components/Toast';
 import { TrafficView } from './components/TrafficView';
+import { UpDownView } from './components/UpDownView';
 import { UpsTrafficView } from './components/UpsTrafficView';
 import { authFetch, getSessionToken, setSessionToken } from './lib/api';
 import {
@@ -47,6 +49,7 @@ import {
 
 type ActiveTab =
   | 'dashboard'
+  | 'updown'
   | 'locations'
   | 'traffic-router'
   | 'traffic-ups'
@@ -57,6 +60,7 @@ type ActiveTab =
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
   const [appUser, setAppUser] = useState<AppUser | null>(null);
 
@@ -113,6 +117,7 @@ export default function App() {
   const [createTicketOpen, setCreateTicketOpen] = useState(false);
   const [ticketDeviceTarget, setTicketDeviceTarget] = useState<Device | null>(null);
   const [ticketRefreshKey, setTicketRefreshKey] = useState(0);
+  const [updownRefreshKey, setUpdownRefreshKey] = useState(0);
   const [selectedTrafficRouterId, setSelectedTrafficRouterId] = useState<number | null>(null);
   const [selectedUpsTelemetryId, setSelectedUpsTelemetryId] = useState<number | null>(null);
   const [trafficMenuOpen, setTrafficMenuOpen] = useState(true);
@@ -135,26 +140,42 @@ export default function App() {
   }, []);
 
   const refreshAuthStatus = useCallback(async () => {
-    try {
+    setAuthError(null);
+    const attempt = async () => {
       const token = getSessionToken();
       if (token) {
         const meRes = await authFetch('/api/auth/me');
         if (meRes.ok) {
-          const meData = await meRes.json();
+          const meData = await meRes.json().catch(() => ({}));
           if (meData?.user) {
             setAppUser(meData.user);
             setNeedsBootstrap(false);
             return;
           }
         }
-        setSessionToken(null);
+        if (meRes.status === 401) {
+          setSessionToken(null);
+        }
       }
 
       const res = await fetch('/api/auth/status');
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setNeedsBootstrap(Boolean(data.needsBootstrap));
+      } else {
+        throw new Error(data.error ?? 'Gagal memeriksa status server.');
       }
+    };
+
+    try {
+      try {
+        await attempt();
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        await attempt();
+      }
+    } catch {
+      setAuthError('Gagal terhubung ke server SixtysNet. Pastikan server berjalan lalu coba lagi.');
     } finally {
       setAuthReady(true);
     }
@@ -251,10 +272,12 @@ export default function App() {
         handleLogout();
         return;
       }
-      const data = await res.json();
-      if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data) {
         setDashboardData(data);
       }
+    } catch {
+      // ignore transient network errors during background polling
     } finally {
       setDashboardLoading(false);
     }
@@ -292,10 +315,12 @@ export default function App() {
         handleLogout();
         return;
       }
-      const data = await res.json();
-      if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data) {
         setInventoryData(data);
       }
+    } catch {
+      // ignore transient network errors during background polling
     } finally {
       setInventoryLoading(false);
     }
@@ -329,12 +354,16 @@ export default function App() {
           { length: Math.min(totalPages - 1, 9) },
           (_, i) => i + 2,
         );
+        // One failed page must not discard devices from the other pages.
         const restResponses = await Promise.all(
-          restPages.map((p) =>
-            authFetch(`/api/devices?page=${p}&pageSize=100`).then((r) =>
-              r.ok ? r.json() : null,
-            ),
-          ),
+          restPages.map(async (p) => {
+            try {
+              const r = await authFetch(`/api/devices?page=${p}&pageSize=100`);
+              return r.ok ? await r.json().catch(() => null) : null;
+            } catch {
+              return null;
+            }
+          }),
         );
         for (const pageData of restResponses) {
           if (pageData && Array.isArray(pageData.devices)) {
@@ -372,12 +401,13 @@ export default function App() {
   }, [appUser, chartRange, handleLogout]);
 
   const refreshAllDeviceViews = useCallback(async () => {
-    await Promise.all([
+    await Promise.allSettled([
       fetchDashboardDevices(),
       fetchDashboardCharts(),
       fetchInventoryDevices(),
       fetchAllDevices(),
     ]);
+    setUpdownRefreshKey((k) => k + 1);
   }, [fetchDashboardDevices, fetchDashboardCharts, fetchInventoryDevices, fetchAllDevices]);
 
   useEffect(() => {
@@ -440,6 +470,8 @@ export default function App() {
   const nextPollAt =
     dashboardData?.runtime?.nextPollAt ?? inventoryData?.runtime?.nextPollAt;
 
+  const lastAutoRefreshAtRef = useRef(0);
+
   useEffect(() => {
     if (!appUser) return;
     const timer = setInterval(() => {
@@ -449,7 +481,8 @@ export default function App() {
           Math.ceil((new Date(nextPollAt).getTime() - Date.now()) / 1000),
         );
         setSecondsLeft(diff);
-        if (diff === 0) {
+        if (diff === 0 && Date.now() - lastAutoRefreshAtRef.current >= 5000) {
+          lastAutoRefreshAtRef.current = Date.now();
           refreshAllDeviceViews();
         }
       } else {
@@ -471,7 +504,7 @@ export default function App() {
     setPollingNow(true);
     try {
       const res = await authFetch('/api/monitor/poll', { method: 'POST' });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       await refreshAllDeviceViews();
       if (res.ok && data.result) {
         if (data.result.monitorDisconnected) {
@@ -485,6 +518,8 @@ export default function App() {
             'success',
           );
         }
+      } else if (!res.ok) {
+        pushToast(data.error ?? 'Gagal memindai perangkat.', 'error');
       }
     } catch {
       pushToast('Gagal memindai perangkat.', 'error');
@@ -577,6 +612,20 @@ export default function App() {
   if (!appUser) {
     return (
       <MotionConfig reducedMotion="user">
+        {authError && (
+          <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md bg-red-50 dark:bg-red-950/90 border border-red-200 dark:border-red-800/80 rounded-xl px-4 py-3 shadow-lg flex items-center justify-between gap-3">
+            <p className="text-xs text-red-700 dark:text-red-200 leading-relaxed">
+              {authError}
+            </p>
+            <button
+              type="button"
+              onClick={() => refreshAuthStatus()}
+              className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
+              Coba Lagi
+            </button>
+          </div>
+        )}
         <LoginView
           needsBootstrap={needsBootstrap}
           onAuthenticated={handleAuthenticated}
@@ -598,7 +647,7 @@ export default function App() {
     activeTab === 'settings-users' || activeTab === 'settings-telegram';
 
   type FlatNavItem = {
-    id: Extract<ActiveTab, 'dashboard' | 'locations' | 'devices' | 'tickets'>;
+    id: Extract<ActiveTab, 'dashboard' | 'updown' | 'locations' | 'devices' | 'tickets'>;
     label: string;
     icon: typeof Activity;
     meta?: string;
@@ -620,6 +669,19 @@ export default function App() {
       metaTone: 'alert',
     },
     {
+      id: 'updown',
+      label: 'Up/Down',
+      icon: ArrowUpDown,
+      meta:
+        globalSummary && globalSummary.unreachable > 0
+          ? `${globalSummary.unreachable} down`
+          : undefined,
+      metaTone: 'alert',
+    },
+  ];
+
+  const bottomNavItems: FlatNavItem[] = [
+    {
       id: 'locations',
       label: 'Lokasi',
       icon: MapPin,
@@ -631,9 +693,6 @@ export default function App() {
             : undefined,
       metaTone: downLocationCount > 0 ? 'alert' : 'default',
     },
-  ];
-
-  const bottomNavItems: FlatNavItem[] = [
     {
       id: 'devices',
       label: 'Perangkat Jaringan',
@@ -685,6 +744,10 @@ export default function App() {
     dashboard: {
       section: 'Pemantauan',
       title: 'Dashboard',
+    },
+    updown: {
+      section: 'Pemantauan',
+      title: 'Up/Down',
     },
     locations: {
       section: 'Pemantauan',
@@ -980,9 +1043,13 @@ export default function App() {
                     {sidebarExpanded && item.meta && (
                       <span
                         className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
-                          active
-                            ? 'text-[#07264D]/80 dark:text-[#F2B705]'
-                            : 'text-[#BFDBFE] dark:text-slate-500'
+                          item.metaTone === 'alert'
+                            ? active
+                              ? 'text-[#7F1D1D] dark:text-red-300 font-semibold'
+                              : 'text-[#F2B705] dark:text-red-400 font-semibold'
+                            : active
+                              ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                              : 'text-[#BFDBFE] dark:text-slate-500'
                         }`}
                       >
                         {item.meta}
@@ -1344,9 +1411,13 @@ export default function App() {
                         {item.meta && (
                           <span
                             className={`font-mono text-[11px] tabular-nums ${
-                              active
-                                ? 'text-[#07264D]/80 dark:text-[#F2B705]'
-                                : 'text-[#BFDBFE] dark:text-slate-500'
+                              item.metaTone === 'alert'
+                                ? active
+                                  ? 'text-[#7F1D1D] dark:text-red-300 font-semibold'
+                                  : 'text-[#F2B705] dark:text-red-400 font-semibold'
+                                : active
+                                  ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                                  : 'text-[#BFDBFE] dark:text-slate-500'
                             }`}
                           >
                             {item.meta}
@@ -1647,6 +1718,15 @@ export default function App() {
                     }}
                     onSeedDemo={handleSeedDemo}
                     onSimStateChange={handleSimStateChange}
+                    onNotify={pushToast}
+                  />
+                )}
+
+                {activeTab === 'updown' && (
+                  <UpDownView
+                    devices={allDevices}
+                    refreshKey={updownRefreshKey}
+                    onInspectDevice={(d) => setInspectingDevice(d)}
                     onNotify={pushToast}
                   />
                 )}
