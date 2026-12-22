@@ -178,7 +178,7 @@ export function UpsTrafficView({
           setError('Gagal menghubungi server untuk membaca telemetri UPS.');
         }
       } finally {
-        if (reqSeq === requestSeqRef.current && !controller.signal.aborted) {
+        if (!silent && reqSeq === requestSeqRef.current && !controller.signal.aborted) {
           setLoading(false);
         }
       }

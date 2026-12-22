@@ -30,6 +30,27 @@ import {
   type UserRole,
 } from '../types/monitoring';
 import { TicketStatusIndicator } from './StatusIndicator';
+import { AuthedImage, useAuthedBlobUrl } from './AuthedImage';
+
+function AttachmentDownloadLink({ url, fileName }: { url: string; fileName: string }) {
+  const blobUrl = useAuthedBlobUrl(url);
+  const className =
+    'h-24 bg-slate-50 flex items-center justify-center gap-2 text-xs font-medium text-[#0A589C] dark:text-[#60A5FA] hover:bg-slate-100 transition-colors';
+  if (!blobUrl) {
+    return (
+      <span className={className}>
+        <FileText className="w-5 h-5" />
+        <span>Unduh Dokumen PDF</span>
+      </span>
+    );
+  }
+  return (
+    <a href={blobUrl} download={fileName} className={className}>
+      <FileText className="w-5 h-5" />
+      <span>Unduh Dokumen PDF</span>
+    </a>
+  );
+}
 
 interface CreateTicketModalProps {
   open: boolean;
@@ -1034,7 +1055,7 @@ export function TicketsView({
                                   onClick={() => setPreviewUrl(att.fileUrl)}
                                   className="block w-full h-40 bg-slate-100 overflow-hidden cursor-pointer"
                                 >
-                                  <img
+                                  <AuthedImage
                                     src={att.fileUrl}
                                     alt={att.caption || att.originalName}
                                     referrerPolicy="no-referrer"
@@ -1042,14 +1063,7 @@ export function TicketsView({
                                   />
                                 </button>
                               ) : (
-                                <a
-                                  href={att.fileUrl}
-                                  download={att.originalName}
-                                  className="h-24 bg-slate-50 flex items-center justify-center gap-2 text-xs font-medium text-[#0A589C] dark:text-[#60A5FA] hover:bg-slate-100 transition-colors"
-                                >
-                                  <FileText className="w-5 h-5" />
-                                  <span>Unduh Dokumen PDF</span>
-                                </a>
+                                <AttachmentDownloadLink url={att.fileUrl} fileName={att.originalName} />
                               )}
                               <div className="p-3 flex items-start justify-between gap-2">
                                 <div className="min-w-0">
@@ -1176,7 +1190,7 @@ export function TicketsView({
               >
                 <X className="w-4 h-4" />
               </button>
-              <img
+              <AuthedImage
                 src={previewUrl}
                 alt="Pratinjau Dokumentasi"
                 referrerPolicy="no-referrer"
