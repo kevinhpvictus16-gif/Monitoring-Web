@@ -104,7 +104,7 @@ export function CreateTicketModal({
       );
       setCause(preselectedDevice.lastError ?? '');
     } else {
-      setSelectedDeviceId(currentDevices[0] ? String(currentDevices[0].id) : 'manual');
+      setSelectedDeviceId(currentDevices[0] ? String(currentDevices[0].id) : '');
       setManualName('');
       setManualIp('');
       setTitle('');
@@ -399,7 +399,12 @@ export function TicketsView({
   const [dragActive, setDragActive] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
+  // Ignore out-of-order responses when the search/filter or drawer changes.
+  const ticketsFetchSeqRef = useRef(0);
+  const ticketDetailSeqRef = useRef(0);
+
   const loadTickets = async () => {
+    const seq = ++ticketsFetchSeqRef.current;
     setLoading(true);
     try {
       const params = new URLSearchParams();
@@ -407,21 +412,29 @@ export function TicketsView({
       if (search.trim()) params.set('search', search.trim());
       const res = await authFetch(`/api/tickets?${params.toString()}`);
       const data = await res.json().catch(() => ({}));
+      if (seq !== ticketsFetchSeqRef.current) return;
       if (res.ok && Array.isArray(data.tickets)) {
         setTickets(data.tickets);
       } else if (!res.ok) {
         onNotify?.(data.error ?? 'Gagal memuat daftar tiket.', 'error');
       }
     } catch {
-      onNotify?.('Gagal terhubung ke server saat memuat tiket.', 'error');
+      if (seq === ticketsFetchSeqRef.current) {
+        onNotify?.('Gagal terhubung ke server saat memuat tiket.', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (seq === ticketsFetchSeqRef.current) setLoading(false);
     }
   };
 
   useEffect(() => {
     loadTickets();
   }, [statusFilter, search, refreshKey]);
+
+  const closeTicketDetail = () => {
+    ticketDetailSeqRef.current++;
+    setActiveTicket(null);
+  };
 
   useEffect(() => {
     if (!activeTicket && !previewUrl && !deleteConfirmOpen) return;
@@ -432,7 +445,7 @@ export function TicketsView({
         } else if (deleteConfirmOpen) {
           setDeleteConfirmOpen(false);
         } else {
-          setActiveTicket(null);
+          closeTicketDetail();
         }
       }
     };
@@ -454,7 +467,7 @@ export function TicketsView({
         return;
       }
       setDeleteConfirmOpen(false);
-      setActiveTicket(null);
+      closeTicketDetail();
       setActions([]);
       setAttachments([]);
       await loadTickets();
@@ -467,11 +480,13 @@ export function TicketsView({
   };
 
   const openTicketDetail = async (ticketId: number) => {
+    const seq = ++ticketDetailSeqRef.current;
     setLoadingDetail(true);
     setUploadError(null);
     try {
       const res = await authFetch(`/api/tickets/${ticketId}`);
       const data = await res.json().catch(() => ({}));
+      if (seq !== ticketDetailSeqRef.current) return;
       if (!res.ok || !data.ticket) {
         onNotify?.(data.error ?? 'Gagal memuat detail tiket.', 'error');
         return;
@@ -482,9 +497,11 @@ export function TicketsView({
       setActions(data.actions ?? []);
       setAttachments(data.attachments ?? []);
     } catch {
-      onNotify?.('Gagal memuat detail tiket.', 'error');
+      if (seq === ticketDetailSeqRef.current) {
+        onNotify?.('Gagal memuat detail tiket.', 'error');
+      }
     } finally {
-      setLoadingDetail(false);
+      if (seq === ticketDetailSeqRef.current) setLoadingDetail(false);
     }
   };
 
@@ -803,7 +820,7 @@ export function TicketsView({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            onClick={() => setActiveTicket(null)}
+            onClick={() => closeTicketDetail()}
             className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex justify-end"
           >
             <motion.div
@@ -845,7 +862,7 @@ export function TicketsView({
                   )}
                   <button
                     type="button"
-                    onClick={() => setActiveTicket(null)}
+                    onClick={() => closeTicketDetail()}
                     className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
                     aria-label="Tutup drawer tiket"
                   >

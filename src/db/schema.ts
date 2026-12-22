@@ -166,6 +166,7 @@ export const telegramSettings = pgTable('telegram_settings', {
   alertOnDown: boolean('alert_on_down').notNull().default(true),
   alertOnRecovery: boolean('alert_on_recovery').notNull().default(true),
   alertOnRestart: boolean('alert_on_restart').notNull().default(true),
+  alertOnSnmp: boolean('alert_on_snmp').notNull().default(true),
   referenceIp1: text('reference_ip_1').notNull().default(''),
   referenceIp2: text('reference_ip_2').notNull().default(''),
   pollIntervalSec: integer('poll_interval_sec').notNull().default(60),

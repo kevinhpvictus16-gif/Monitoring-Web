@@ -313,7 +313,6 @@ export function DashboardCharts({
   const donutSlices = useMemo(() => {
     if (totalUnits <= 0) return [];
     const active = categories.filter((c) => c.count > 0);
-    const gapPx = active.length > 1 ? 2 : 0;
     let cumulativeFrac = 0;
 
     return active.map((item) => {
@@ -322,6 +321,8 @@ export function DashboardCharts({
       cumulativeFrac += frac;
       const offsetPx = startFrac * donutCircumference;
       const fullLen = frac * donutCircumference;
+      // Scale the separator down for tiny slices so they stay visible.
+      const gapPx = active.length > 1 ? Math.min(2, fullLen * 0.25) : 0;
       const visibleLen = Math.max(0, fullLen - gapPx);
       const meta = DONUT_CATEGORY_META[item.key];
 

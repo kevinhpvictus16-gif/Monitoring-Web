@@ -45,6 +45,7 @@ export function SettingsView({
   const [alertOnDown, setAlertOnDown] = useState(true);
   const [alertOnRecovery, setAlertOnRecovery] = useState(true);
   const [alertOnRestart, setAlertOnRestart] = useState(true);
+  const [alertOnSnmp, setAlertOnSnmp] = useState(true);
   const [referenceIp1, setReferenceIp1] = useState('');
   const [referenceIp2, setReferenceIp2] = useState('');
 
@@ -52,6 +53,7 @@ export function SettingsView({
   const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   // Create new User (Admin only)
   const [createUserOpen, setCreateUserOpen] = useState(false);
@@ -80,9 +82,11 @@ export function SettingsView({
       const usrData = await usrRes.json().catch(() => ({}));
       if (usrRes.ok && Array.isArray(usrData.users)) {
         setUsersList(usrData.users);
+      } else {
+        setError(usrData.error ?? 'Gagal memuat daftar pengguna.');
       }
     } catch {
-      // handled gracefully by caller or state
+      setError('Gagal terhubung ke server saat memuat daftar pengguna.');
     }
   };
 
@@ -103,8 +107,12 @@ export function SettingsView({
           setAlertOnDown(Boolean(tgData.settings.alertOnDown));
           setAlertOnRecovery(Boolean(tgData.settings.alertOnRecovery));
           setAlertOnRestart(Boolean(tgData.settings.alertOnRestart));
+          setAlertOnSnmp(Boolean(tgData.settings.alertOnSnmp ?? true));
           setReferenceIp1(tgData.settings.referenceIp1 ?? '');
           setReferenceIp2(tgData.settings.referenceIp2 ?? '');
+          setSettingsLoaded(true);
+        } else if (active) {
+          setError(tgData.error ?? 'Gagal memuat pengaturan Telegram.');
         }
         if (isAdmin && active) {
           await loadUsers();
@@ -149,6 +157,7 @@ export function SettingsView({
         alertOnDown,
         alertOnRecovery,
         alertOnRestart,
+        alertOnSnmp,
         referenceIp1: referenceIp1.trim(),
         referenceIp2: referenceIp2.trim(),
       };
@@ -613,7 +622,7 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <label className="flex items-center gap-2 p-3 rounded-lg border border-slate-200 hover:border-slate-300 transition-colors text-xs text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -643,6 +652,16 @@ export function SettingsView({
                 className="w-4 h-4 rounded border-slate-300 accent-[#1B6B3A] dark:accent-[#4ADE80]"
               />
               <span>Alert saat Router Restart (uptime turun)</span>
+            </label>
+            <label className="flex items-center gap-2 p-3 rounded-lg border border-slate-200 hover:border-slate-300 transition-colors text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={alertOnSnmp}
+                onChange={(e) => setAlertOnSnmp(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 accent-[#1B6B3A] dark:accent-[#4ADE80]"
+              />
+              <span>Alert SNMP Down/Timeout &amp; Pulih</span>
             </label>
           </div>
 
@@ -690,7 +709,7 @@ export function SettingsView({
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || !settingsLoaded}
                 className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer"
               >
                 {saving ? 'Menyimpan...' : 'Simpan Pengaturan Telegram'}

@@ -190,6 +190,7 @@ function toPublicTelegramSettings(row: typeof telegramSettings.$inferSelect) {
     alertOnDown: row.alertOnDown,
     alertOnRecovery: row.alertOnRecovery,
     alertOnRestart: row.alertOnRestart,
+    alertOnSnmp: row.alertOnSnmp ?? true,
     referenceIp1: row.referenceIp1 ?? '',
     referenceIp2: row.referenceIp2 ?? '',
     pollIntervalSec: row.pollIntervalSec,
@@ -323,6 +324,7 @@ async function runStartupMigrations(sqlPool: ReturnType<typeof createPool>) {
       'ALTER TABLE devices DROP CONSTRAINT IF EXISTS devices_ip_port_unique',
       'CREATE UNIQUE INDEX IF NOT EXISTS devices_ip_port_category_unique ON devices (ip_address, snmp_port, category)',
       'ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS alert_on_restart boolean NOT NULL DEFAULT true',
+      'ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS alert_on_snmp boolean NOT NULL DEFAULT true',
       'ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS reference_ip_1 text NOT NULL DEFAULT \'\'',
       'ALTER TABLE telegram_settings ADD COLUMN IF NOT EXISTS reference_ip_2 text NOT NULL DEFAULT \'\'',
       `CREATE TABLE IF NOT EXISTS router_interfaces (
@@ -786,6 +788,11 @@ async function startServer() {
         .where(eq(users.id, targetId))
         .returning();
 
+      if (!updated) {
+        res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+        return;
+      }
+
       res.json({ user: toPublicAppUser(updated) });
     } catch (error) {
       console.error('Failed to update user:', error);
@@ -915,6 +922,25 @@ async function startServer() {
           )
           .limit(pageSize)
           .offset((page - 1) * pageSize);
+      } else if (sortBy === 'name') {
+        // Name sorting stays in SQL: the generic branch below loads every
+        // matching row into memory, which is wasteful for paginated reads.
+        const [{ value: countVal }] = await db
+          .select({ value: count() })
+          .from(devices)
+          .where(whereClause);
+        filteredTotal = Number(countVal);
+
+        rows = await db
+          .select()
+          .from(devices)
+          .where(whereClause)
+          .orderBy(
+            sortDir === 'asc' ? asc(devices.name) : desc(devices.name),
+            asc(devices.id),
+          )
+          .limit(pageSize)
+          .offset((page - 1) * pageSize);
       } else {
         const matched = await db.select().from(devices).where(whereClause);
         const dir = sortDir === 'asc' ? 1 : -1;
@@ -935,9 +961,7 @@ async function startServer() {
 
         matched.sort((a, b) => {
           let cmp = 0;
-          if (sortBy === 'name') {
-            cmp = a.name.localeCompare(b.name, 'id') * dir;
-          } else if (sortBy === 'ip') {
+          if (sortBy === 'ip') {
             cmp = (ipToNum(a.ipAddress) - ipToNum(b.ipAddress)) * dir;
           } else if (sortBy === 'status') {
             cmp = ((STATUS_RANK[a.lastStatus] ?? 9) - (STATUS_RANK[b.lastStatus] ?? 9)) * dir;
@@ -1299,6 +1323,7 @@ async function startServer() {
       const requestedPage = Math.max(1, Number(req.query.page) || 1);
 
       const conditions = [];
+      let eventTypeCondition: ReturnType<typeof eq> | null = null;
 
       if (/^\d{4}-\d{2}-\d{2}$/.test(fromDateRaw)) {
         const fromDt = new Date(`${fromDateRaw}T00:00:00.000+07:00`);
@@ -1314,8 +1339,14 @@ async function startServer() {
         }
       }
 
-      if (statusRaw === 'UP' || statusRaw === 'DOWN') {
-        conditions.push(eq(updownEvents.eventType, statusRaw));
+      if (
+        statusRaw === 'UP' ||
+        statusRaw === 'DOWN' ||
+        statusRaw === 'SNMP_UP' ||
+        statusRaw === 'SNMP_DOWN'
+      ) {
+        eventTypeCondition = eq(updownEvents.eventType, statusRaw);
+        conditions.push(eventTypeCondition);
       }
 
       if (searchRaw) {
@@ -1330,12 +1361,25 @@ async function startServer() {
       }
 
       const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+      // Header summary describes the whole (date/search) selection, not the
+      // event-type tab the user picked, so drop only the status condition.
+      const summaryConditions = eventTypeCondition
+        ? conditions.filter((condition) => condition !== eventTypeCondition)
+        : conditions;
+      const summaryWhereClause =
+        summaryConditions.length > 0 ? and(...summaryConditions) : undefined;
 
       const [{ value: totalRaw }] = await db
         .select({ value: count() })
         .from(updownEvents)
         .where(whereClause);
       const total = Number(totalRaw);
+
+      const [{ value: summaryTotalRaw }] = await db
+        .select({ value: count() })
+        .from(updownEvents)
+        .where(summaryWhereClause);
+      const summaryTotal = Number(summaryTotalRaw);
       const totalPages = exportAll ? 1 : Math.max(1, Math.ceil(total / pageSize));
       const page = exportAll ? 1 : Math.min(requestedPage, totalPages);
       const offset = exportAll ? 0 : (page - 1) * pageSize;
@@ -1358,23 +1402,21 @@ async function startServer() {
         .limit(pageSize)
         .offset(offset);
 
-      const [{ value: upCountRaw }] = await db
-        .select({ value: count() })
-        .from(updownEvents)
-        .where(
-          whereClause
-            ? and(whereClause, eq(updownEvents.eventType, 'UP'))
-            : eq(updownEvents.eventType, 'UP'),
-        );
-
-      const [{ value: downCountRaw }] = await db
-        .select({ value: count() })
-        .from(updownEvents)
-        .where(
-          whereClause
-            ? and(whereClause, eq(updownEvents.eventType, 'DOWN'))
-            : eq(updownEvents.eventType, 'DOWN'),
-        );
+      const countByEventType = async (eventType: string): Promise<number> => {
+        const [{ value }] = await db
+          .select({ value: count() })
+          .from(updownEvents)
+          .where(
+            summaryWhereClause
+              ? and(summaryWhereClause, eq(updownEvents.eventType, eventType))
+              : eq(updownEvents.eventType, eventType),
+          );
+        return Number(value);
+      };
+      const upCount = await countByEventType('UP');
+      const downCount = await countByEventType('DOWN');
+      const snmpUpCount = await countByEventType('SNMP_UP');
+      const snmpDownCount = await countByEventType('SNMP_DOWN');
 
       const downDevices = await db
         .select({ id: devices.id })
@@ -1391,7 +1433,12 @@ async function startServer() {
             eventType: updownEvents.eventType,
           })
           .from(updownEvents)
-          .where(inArray(updownEvents.deviceId, downDeviceIds))
+          .where(
+            and(
+              inArray(updownEvents.deviceId, downDeviceIds),
+              inArray(updownEvents.eventType, ['UP', 'DOWN']),
+            ),
+          )
           .orderBy(desc(updownEvents.occurredAt), desc(updownEvents.id));
 
         const seenDevices = new Set<number>();
@@ -1404,6 +1451,44 @@ async function startServer() {
         }
       }
 
+      const snmpDownDevices = await db
+        .select({ id: devices.id })
+        .from(devices)
+        .where(
+          and(
+            eq(devices.snmpStatus, 'timeout'),
+            inArray(devices.lastStatus, ['up_verified', 'up_unverified', 'ping_blocked', 'slow']),
+          ),
+        );
+      const snmpDownDeviceIds = snmpDownDevices.map((d) => d.id);
+
+      const latestSnmpDownEventIds = new Set<number>();
+      if (snmpDownDeviceIds.length > 0) {
+        const latestSnmpEvents = await db
+          .select({
+            id: updownEvents.id,
+            deviceId: updownEvents.deviceId,
+            eventType: updownEvents.eventType,
+          })
+          .from(updownEvents)
+          .where(
+            and(
+              inArray(updownEvents.deviceId, snmpDownDeviceIds),
+              inArray(updownEvents.eventType, ['SNMP_UP', 'SNMP_DOWN']),
+            ),
+          )
+          .orderBy(desc(updownEvents.occurredAt), desc(updownEvents.id));
+
+        const seenSnmpDevices = new Set<number>();
+        for (const ev of latestSnmpEvents) {
+          if (!ev.deviceId || seenSnmpDevices.has(ev.deviceId)) continue;
+          seenSnmpDevices.add(ev.deviceId);
+          if (ev.eventType === 'SNMP_DOWN') {
+            latestSnmpDownEventIds.add(ev.id);
+          }
+        }
+      }
+
       res.json({
         events: rows.map((row) => ({
           id: row.id,
@@ -1411,12 +1496,18 @@ async function startServer() {
           host: row.host,
           deviceName: row.deviceName,
           location: row.location,
-          eventType: row.eventType === 'DOWN' ? 'DOWN' : 'UP',
+          eventType:
+            row.eventType === 'DOWN' ||
+            row.eventType === 'SNMP_UP' ||
+            row.eventType === 'SNMP_DOWN'
+              ? row.eventType
+              : 'UP',
           rawStatus: row.rawStatus,
           durationSeconds: row.durationSeconds ?? null,
           message: sanitizeSnmpLogMessage(row.message),
           occurredAt: new Date(row.occurredAt).toISOString(),
           isOngoingDown: latestDownEventIds.has(row.id),
+          isOngoingSnmpDown: latestSnmpDownEventIds.has(row.id),
         })),
         pagination: {
           page,
@@ -1425,10 +1516,13 @@ async function startServer() {
           totalPages,
         },
         summary: {
-          totalEvents: total,
-          upCount: Number(upCountRaw),
-          downCount: Number(downCountRaw),
+          totalEvents: summaryTotal,
+          upCount,
+          downCount,
           activeDownCount: downDeviceIds.length,
+          snmpUpCount,
+          snmpDownCount,
+          activeSnmpDownCount: snmpDownDeviceIds.length,
         },
       });
     } catch (error) {
@@ -1862,6 +1956,11 @@ async function startServer() {
         .set(updates)
         .where(eq(devices.id, id))
         .returning();
+
+      if (!updated) {
+        res.status(404).json({ error: 'Perangkat tidak ditemukan.' });
+        return;
+      }
 
       const outcome = await probeSingleDevice(updated);
       const probed = await persistAndNotifySingleProbe(updated, outcome);
@@ -2334,7 +2433,16 @@ async function startServer() {
 
   app.post('/api/tickets', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const deviceId = req.body?.deviceId ? Number(req.body.deviceId) : null;
+      const rawDeviceId = req.body?.deviceId;
+      let deviceId: number | null = null;
+      if (rawDeviceId !== undefined && rawDeviceId !== null && rawDeviceId !== '') {
+        const parsedDeviceId = Number(rawDeviceId);
+        if (!Number.isInteger(parsedDeviceId) || parsedDeviceId <= 0) {
+          res.status(400).json({ error: 'ID perangkat tidak valid.' });
+          return;
+        }
+        deviceId = parsedDeviceId;
+      }
       let deviceName =
         typeof req.body?.deviceName === 'string' ? req.body.deviceName.trim() : '';
       let deviceIp =
@@ -2342,17 +2450,19 @@ async function startServer() {
       let deviceCategory =
         typeof req.body?.deviceCategory === 'string' ? req.body.deviceCategory.trim() : 'router';
 
-      if (deviceId && Number.isInteger(deviceId)) {
+      if (deviceId !== null) {
         const found = await db
           .select()
           .from(devices)
           .where(eq(devices.id, deviceId))
           .limit(1);
-        if (found.length > 0) {
-          deviceName = found[0].name;
-          deviceIp = found[0].ipAddress;
-          deviceCategory = found[0].category;
+        if (found.length === 0) {
+          res.status(404).json({ error: 'Perangkat untuk tiket ini tidak ditemukan.' });
+          return;
         }
+        deviceName = found[0].name;
+        deviceIp = found[0].ipAddress;
+        deviceCategory = found[0].category;
       }
 
       const title =
@@ -2376,42 +2486,64 @@ async function startServer() {
         return;
       }
 
-      const ticketNumber = await generateTicketNumber();
+      const createTicketWithUniqueNumber = async () => {
+        for (let attempt = 0; ; attempt++) {
+          const ticketNumber = await generateTicketNumber();
+          try {
+            return await db.transaction(async (tx) => {
+              const [ticket] = await tx
+                .insert(tickets)
+                .values({
+                  ticketNumber,
+                  deviceId: deviceId ?? null,
+                  deviceName,
+                  deviceIp,
+                  deviceCategory,
+                  title,
+                  cause,
+                  actionSummary: initialAction || 'Tiket dibuat, menunggu pemeriksaan awal.',
+                  status: initialAction ? 'in_progress' : 'open',
+                  priority,
+                  createdByUid: req.appUser!.uid,
+                  createdByName: req.appUser!.displayName,
+                  assignedToName: req.appUser!.displayName,
+                })
+                .returning();
 
-      const createdTicket = await db.transaction(async (tx) => {
-        const [ticket] = await tx
-          .insert(tickets)
-          .values({
-            ticketNumber,
-            deviceId: deviceId ?? null,
-            deviceName,
-            deviceIp,
-            deviceCategory,
-            title,
-            cause,
-            actionSummary: initialAction || 'Tiket dibuat, menunggu pemeriksaan awal.',
-            status: initialAction ? 'in_progress' : 'open',
-            priority,
-            createdByUid: req.appUser!.uid,
-            createdByName: req.appUser!.displayName,
-            assignedToName: req.appUser!.displayName,
-          })
-          .returning();
+              if (initialAction) {
+                await tx.insert(ticketActions).values({
+                  ticketId: ticket.id,
+                  stepNumber: 1,
+                  actionNote: initialAction,
+                  causeUpdate: cause || null,
+                  statusAfter: 'in_progress',
+                  technicianUid: req.appUser!.uid,
+                  technicianName: req.appUser!.displayName,
+                });
+              }
 
-        if (initialAction) {
-          await tx.insert(ticketActions).values({
-            ticketId: ticket.id,
-            stepNumber: 1,
-            actionNote: initialAction,
-            causeUpdate: cause || null,
-            statusAfter: 'in_progress',
-            technicianUid: req.appUser!.uid,
-            technicianName: req.appUser!.displayName,
-          });
+              return ticket;
+            });
+          } catch (error) {
+            const code =
+              typeof error === 'object' && error !== null && 'code' in error
+                ? error.code
+                : typeof error === 'object' &&
+                    error !== null &&
+                    'cause' in error &&
+                    typeof error.cause === 'object' &&
+                    error.cause !== null &&
+                    'code' in error.cause
+                  ? error.cause.code
+                  : null;
+            // Another request may have taken this ticket number concurrently.
+            if (code === '23505' && attempt < 2) continue;
+            throw error;
+          }
         }
+      };
 
-        return ticket;
-      });
+      const createdTicket = await createTicketWithUniqueNumber();
 
       res.status(201).json({ ticket: createdTicket });
     } catch (error) {
@@ -2630,7 +2762,32 @@ async function startServer() {
           return;
         }
 
-        const actionId = req.body?.actionId ? Number(req.body.actionId) : null;
+        const rawActionId = req.body?.actionId;
+        let actionId: number | null = null;
+        if (rawActionId !== undefined && rawActionId !== null && String(rawActionId).trim() !== '') {
+          const parsedActionId = Number(rawActionId);
+          if (!Number.isInteger(parsedActionId) || parsedActionId <= 0) {
+            if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+            res.status(400).json({ error: 'ID aksi tiket tidak valid.' });
+            return;
+          }
+          const actionRow = await db
+            .select({ id: ticketActions.id })
+            .from(ticketActions)
+            .where(
+              and(
+                eq(ticketActions.id, parsedActionId),
+                eq(ticketActions.ticketId, ticketId),
+              ),
+            )
+            .limit(1);
+          if (actionRow.length === 0) {
+            if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+            res.status(400).json({ error: 'Aksi tiket tidak ditemukan pada tiket ini.' });
+            return;
+          }
+          actionId = parsedActionId;
+        }
         const caption =
           typeof req.body?.caption === 'string' ? req.body.caption.trim().slice(0, 200) : '';
 
@@ -2638,7 +2795,7 @@ async function startServer() {
           .insert(ticketAttachments)
           .values({
             ticketId,
-            actionId: actionId && Number.isInteger(actionId) ? actionId : null,
+            actionId,
             fileName: req.file.filename,
             originalName: req.file.originalname.slice(0, 200),
             mimeType: req.file.mimetype,
@@ -2658,6 +2815,13 @@ async function startServer() {
         res.status(201).json({ attachment });
       } catch (error) {
         console.error('Attachment upload failed:', error);
+        if (req.file?.path && fs.existsSync(req.file.path)) {
+          try {
+            fs.unlinkSync(req.file.path);
+          } catch {
+            // ignore cleanup failure
+          }
+        }
         res.status(500).json({ error: 'Gagal menyimpan dokumentasi tiket.' });
       }
     },
@@ -2830,6 +2994,10 @@ async function startServer() {
             typeof req.body?.alertOnRestart === 'boolean'
               ? req.body.alertOnRestart
               : current.alertOnRestart,
+          alertOnSnmp:
+            typeof req.body?.alertOnSnmp === 'boolean'
+              ? req.body.alertOnSnmp
+              : (current.alertOnSnmp ?? true),
           referenceIp1: refIp1,
           referenceIp2: refIp2,
           updatedAt: new Date(),

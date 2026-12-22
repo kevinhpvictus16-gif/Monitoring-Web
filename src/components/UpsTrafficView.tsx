@@ -603,7 +603,7 @@ export function UpsTrafficView({
                 </h2>
                 {stats && stats.batteryEventsCount > 0 && (
                   <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
-                    · {stats.batteryEventsCount} menit mode baterai pada rentang ini
+                    · {stats.batteryEventsCount} sampel mode baterai pada rentang ini
                   </span>
                 )}
               </div>

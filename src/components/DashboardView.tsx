@@ -579,9 +579,11 @@ export function DashboardView({
                 {summary.reachable}
               </p>
               <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                {summary.pingBlocked > 0
-                  ? `${summary.upVerified + summary.upUnverified} normal · ${summary.pingBlocked} ping diblokir`
-                  : `${summary.upVerified + summary.upUnverified} normal`}
+                {[
+                  `${summary.upVerified + summary.upUnverified} normal`,
+                  ...(summary.pingBlocked > 0 ? [`${summary.pingBlocked} ping diblokir`] : []),
+                  ...(summary.slow > 0 ? [`${summary.slow} lambat`] : []),
+                ].join(' · ')}
               </p>
             </div>
           </button>

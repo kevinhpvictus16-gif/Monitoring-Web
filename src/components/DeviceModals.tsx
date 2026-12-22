@@ -803,8 +803,12 @@ export function DeviceDetailDrawer({
   }, [device, onClose]);
 
   useEffect(() => {
-    if (!device) return;
+    if (!device) {
+      setLogs([]);
+      return;
+    }
     let active = true;
+    setLogs([]);
     setLoadingLogs(true);
     authFetch(`/api/devices/${device.id}/logs`)
       .then((res) => res.json())
@@ -823,8 +827,12 @@ export function DeviceDetailDrawer({
   }, [device?.id, device?.lastCheckedAt]);
 
   useEffect(() => {
-    if (!device) return;
+    if (!device) {
+      setProbeResults([]);
+      return;
+    }
     let active = true;
+    setProbeResults([]);
     authFetch(`/api/devices/${device.id}/probes`)
       .then((res) => res.json())
       .then((data) => {
@@ -994,7 +1002,7 @@ export function DeviceDetailDrawer({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {probeResults.map((probe) => (
                       <div
-                        key={probe.probeType}
+                        key={probe.id}
                         className="p-3 rounded-lg border border-slate-200 bg-slate-50/60"
                       >
                         <div className="flex items-center justify-between gap-2">

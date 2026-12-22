@@ -199,6 +199,7 @@ export interface TelegramSettings {
   alertOnDown: boolean;
   alertOnRecovery: boolean;
   alertOnRestart: boolean;
+  alertOnSnmp: boolean;
   referenceIp1: string;
   referenceIp2: string;
   pollIntervalSec: number;
@@ -622,7 +623,7 @@ export interface DashboardChartsResponse {
   slowestDevices?: DashboardSlowestDevice[];
 }
 
-export type UpDownEventType = 'UP' | 'DOWN';
+export type UpDownEventType = 'UP' | 'DOWN' | 'SNMP_UP' | 'SNMP_DOWN';
 
 export interface UpDownEventItem {
   id: number;
@@ -636,6 +637,7 @@ export interface UpDownEventItem {
   message: string;
   occurredAt: string;
   isOngoingDown?: boolean;
+  isOngoingSnmpDown?: boolean;
 }
 
 export interface UpDownEventsResponse {
@@ -651,6 +653,9 @@ export interface UpDownEventsResponse {
     upCount: number;
     downCount: number;
     activeDownCount: number;
+    snmpUpCount: number;
+    snmpDownCount: number;
+    activeSnmpDownCount: number;
   };
 }
 

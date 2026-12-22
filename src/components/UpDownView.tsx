@@ -18,6 +18,7 @@ import {
   formatIsoDateTimeWib,
   type Device,
   type UpDownEventItem,
+  type UpDownEventType,
   type UpDownEventsResponse,
 } from '../types/monitoring';
 
@@ -54,17 +55,36 @@ function getPageNumbers(current: number, total: number): Array<number | 'ellipsi
   return pages;
 }
 
+function getEventMeta(eventType: UpDownEventType): { label: string; textClass: string } {
+  switch (eventType) {
+    case 'DOWN':
+      return { label: 'DOWN', textClass: 'text-[#DC2626] dark:text-[#F87171]' };
+    case 'SNMP_DOWN':
+      return { label: 'SNMP DOWN', textClass: 'text-[#EA580C] dark:text-[#FB923C]' };
+    case 'SNMP_UP':
+      return { label: 'SNMP UP', textClass: 'text-[#0F766E] dark:text-[#2DD4BF]' };
+    default:
+      return { label: 'UP', textClass: 'text-[#16A34A] dark:text-[#4ADE80]' };
+  }
+}
+
 function formatEventDuration(event: UpDownEventItem, nowMs: number): string {
   if (event.eventType === 'UP' && event.durationSeconds !== null) {
     return `Pulih setelah ${formatDurationCompact(event.durationSeconds)}`;
   }
-  if (event.eventType === 'DOWN' && event.isOngoingDown) {
+  if (event.eventType === 'SNMP_UP' && event.durationSeconds !== null) {
+    return `SNMP pulih setelah ${formatDurationCompact(event.durationSeconds)}`;
+  }
+  const ongoing =
+    (event.eventType === 'DOWN' && event.isOngoingDown) ||
+    (event.eventType === 'SNMP_DOWN' && event.isOngoingSnmpDown);
+  if (ongoing) {
     const startMs = new Date(event.occurredAt).getTime();
     if (Number.isFinite(startMs)) {
       const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
       return `Berlangsung ${formatDurationCompact(elapsedSec)}`;
     }
-    return 'Masih down';
+    return event.eventType === 'SNMP_DOWN' ? 'Masih SNMP down' : 'Masih down';
   }
   return '-';
 }
@@ -78,12 +98,12 @@ export function UpDownView({
   // Draft inputs for the Submit filter bar
   const [draftFromDate, setDraftFromDate] = useState('');
   const [draftToDate, setDraftToDate] = useState('');
-  const [draftStatus, setDraftStatus] = useState<'all' | 'UP' | 'DOWN'>('all');
+  const [draftStatus, setDraftStatus] = useState<'all' | UpDownEventType>('all');
 
   // Applied filters
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'UP' | 'DOWN'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | UpDownEventType>('all');
 
   // Table toolbar state
   const [searchInput, setSearchInput] = useState('');
@@ -378,6 +398,9 @@ export function UpDownView({
     upCount: 0,
     downCount: 0,
     activeDownCount: 0,
+    snmpUpCount: 0,
+    snmpDownCount: 0,
+    activeSnmpDownCount: 0,
   };
 
   const hasActiveFilters =
@@ -419,6 +442,26 @@ export function UpDownView({
               }`}
             >
               {summary.activeDownCount}
+            </strong>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                summary.activeSnmpDownCount > 0
+                  ? 'bg-[#EA580C] dark:bg-[#FB923C]'
+                  : 'bg-slate-400 dark:bg-slate-500'
+              }`}
+              aria-hidden="true"
+            />
+            SNMP Down aktif
+            <strong
+              className={`font-mono font-bold ${
+                summary.activeSnmpDownCount > 0
+                  ? 'text-[#EA580C] dark:text-[#FB923C]'
+                  : 'text-[#1E293B] dark:text-slate-100'
+              }`}
+            >
+              {summary.activeSnmpDownCount}
             </strong>
           </span>
           <span className="inline-flex items-center gap-1.5">
@@ -493,12 +536,14 @@ export function UpDownView({
             <select
               id="updown-status-filter"
               value={draftStatus}
-              onChange={(e) => setDraftStatus(e.target.value as 'all' | 'UP' | 'DOWN')}
+              onChange={(e) => setDraftStatus(e.target.value as 'all' | UpDownEventType)}
               className="w-full min-h-[40px] px-3 py-2 text-xs border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705]"
             >
               <option value="all">Semua Status (All)</option>
               <option value="UP">UP</option>
               <option value="DOWN">DOWN</option>
+              <option value="SNMP_DOWN">SNMP Down / Timeout</option>
+              <option value="SNMP_UP">SNMP Pulih</option>
             </select>
           </div>
 
@@ -726,7 +771,7 @@ export function UpDownView({
                 <tbody className="divide-y divide-slate-100 dark:divide-[#1A2B44] text-xs">
                   {events.map((ev, idx) => {
                     const linkedDevice = ev.deviceId ? deviceById.get(ev.deviceId) : undefined;
-                    const isDown = ev.eventType === 'DOWN';
+                    const meta = getEventMeta(ev.eventType);
                     return (
                       <tr
                         key={ev.id}
@@ -761,21 +806,10 @@ export function UpDownView({
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center gap-1.5 font-mono font-semibold ${
-                              isDown
-                                ? 'text-[#DC2626] dark:text-[#F87171]'
-                                : 'text-[#16A34A] dark:text-[#4ADE80]'
-                            }`}
+                            className={`inline-flex items-center gap-1.5 font-mono font-semibold ${meta.textClass}`}
                           >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                isDown
-                                  ? 'bg-[#DC2626] dark:bg-[#F87171]'
-                                  : 'bg-[#16A34A] dark:bg-[#4ADE80]'
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <span>{ev.eventType}</span>
+                            <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" aria-hidden="true" />
+                            <span>{meta.label}</span>
                           </span>
                         </td>
                         <td className="py-3 px-4 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
@@ -783,7 +817,9 @@ export function UpDownView({
                             className={
                               ev.isOngoingDown
                                 ? 'text-[#DC2626] dark:text-[#F87171] font-medium'
-                                : undefined
+                                : ev.isOngoingSnmpDown
+                                  ? 'text-[#EA580C] dark:text-[#FB923C] font-medium'
+                                  : undefined
                             }
                           >
                             {formatEventDuration(ev, nowMs)}
@@ -800,7 +836,7 @@ export function UpDownView({
             <div className="md:hidden divide-y divide-slate-100 dark:divide-[#1A2B44]">
               {events.map((ev) => {
                 const linkedDevice = ev.deviceId ? deviceById.get(ev.deviceId) : undefined;
-                const isDown = ev.eventType === 'DOWN';
+                const meta = getEventMeta(ev.eventType);
                 return (
                   <div key={ev.id} className="p-4 space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
@@ -824,21 +860,10 @@ export function UpDownView({
                         </p>
                       </div>
                       <span
-                        className={`inline-flex items-center gap-1.5 text-xs font-mono font-semibold shrink-0 ${
-                          isDown
-                            ? 'text-[#DC2626] dark:text-[#F87171]'
-                            : 'text-[#16A34A] dark:text-[#4ADE80]'
-                        }`}
+                        className={`inline-flex items-center gap-1.5 text-xs font-mono font-semibold shrink-0 ${meta.textClass}`}
                       >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isDown
-                              ? 'bg-[#DC2626] dark:bg-[#F87171]'
-                              : 'bg-[#16A34A] dark:bg-[#4ADE80]'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span>{ev.eventType}</span>
+                        <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" aria-hidden="true" />
+                        <span>{meta.label}</span>
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -847,7 +872,9 @@ export function UpDownView({
                         className={
                           ev.isOngoingDown
                             ? 'text-[#DC2626] dark:text-[#F87171] font-medium'
-                            : undefined
+                            : ev.isOngoingSnmpDown
+                              ? 'text-[#EA580C] dark:text-[#FB923C] font-medium'
+                              : undefined
                         }
                       >
                         {formatEventDuration(ev, nowMs)}

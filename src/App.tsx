@@ -110,6 +110,14 @@ export default function App() {
   const [pollingNow, setPollingNow] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(60);
 
+  // Monotonic request ids: a slow, older response must never overwrite the
+  // result of a newer search/filter/page request.
+  const dashboardFetchSeqRef = useRef(0);
+  const inventoryFetchSeqRef = useRef(0);
+  const chartsFetchSeqRef = useRef(0);
+  const allDevicesFetchSeqRef = useRef(0);
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+
   // Modals & Drawers
   const [addDeviceOpen, setAddDeviceOpen] = useState(false);
   const [editingDevice, setEditingDevice] = useState<Device | null>(null);
@@ -233,11 +241,22 @@ export default function App() {
   };
 
   const handleLogout = useCallback(() => {
+    // Invalidate any in-flight list/chart request so it cannot repopulate
+    // state after the session is cleared.
+    dashboardFetchSeqRef.current++;
+    inventoryFetchSeqRef.current++;
+    chartsFetchSeqRef.current++;
+    allDevicesFetchSeqRef.current++;
     setLogoutConfirmOpen(false);
     setMobileMenuOpen(false);
     setSessionToken(null);
     setAppUser(null);
     setInspectingDevice(null);
+    setAddDeviceOpen(false);
+    setEditingDevice(null);
+    setCreateTicketOpen(false);
+    setTicketDeviceTarget(null);
+    setToasts([]);
     setSelectedTrafficRouterId(null);
     setSelectedUpsTelemetryId(null);
     setDashboardData(null);
@@ -252,6 +271,7 @@ export default function App() {
 
   const fetchDashboardDevices = useCallback(async () => {
     if (!appUser) return;
+    const seq = ++dashboardFetchSeqRef.current;
     setDashboardLoading(true);
     try {
       const params = new URLSearchParams({
@@ -273,13 +293,13 @@ export default function App() {
         return;
       }
       const data = await res.json().catch(() => null);
-      if (res.ok && data) {
+      if (seq === dashboardFetchSeqRef.current && res.ok && data) {
         setDashboardData(data);
       }
     } catch {
       // ignore transient network errors during background polling
     } finally {
-      setDashboardLoading(false);
+      if (seq === dashboardFetchSeqRef.current) setDashboardLoading(false);
     }
   }, [
     appUser,
@@ -296,6 +316,7 @@ export default function App() {
 
   const fetchInventoryDevices = useCallback(async () => {
     if (!appUser) return;
+    const seq = ++inventoryFetchSeqRef.current;
     setInventoryLoading(true);
     try {
       const params = new URLSearchParams({
@@ -316,13 +337,13 @@ export default function App() {
         return;
       }
       const data = await res.json().catch(() => null);
-      if (res.ok && data) {
+      if (seq === inventoryFetchSeqRef.current && res.ok && data) {
         setInventoryData(data);
       }
     } catch {
       // ignore transient network errors during background polling
     } finally {
-      setInventoryLoading(false);
+      if (seq === inventoryFetchSeqRef.current) setInventoryLoading(false);
     }
   }, [
     appUser,
@@ -338,40 +359,52 @@ export default function App() {
 
   const fetchAllDevices = useCallback(async () => {
     if (!appUser) return;
+    const seq = ++allDevicesFetchSeqRef.current;
     try {
-      const res = await authFetch('/api/devices?page=1&pageSize=100');
+      // Stable name order so rows cannot shift between page requests.
+      const pageUrl = (page: number) =>
+        `/api/devices?page=${page}&pageSize=100&sortBy=name&sortDir=asc`;
+      const res = await authFetch(pageUrl(1));
       if (res.status === 401) {
         handleLogout();
         return;
       }
       const data = (await res.json()) as DevicesResponse;
       if (!res.ok || !Array.isArray(data.devices)) return;
+      if (seq !== allDevicesFetchSeqRef.current) return;
 
-      let combined = [...data.devices];
+      const byId = new Map<number, Device>();
+      for (const dev of data.devices) byId.set(dev.id, dev);
+
       const totalPages = data.pagination?.totalPages ?? 1;
-      if (totalPages > 1) {
-        const restPages = Array.from(
-          { length: Math.min(totalPages - 1, 9) },
-          (_, i) => i + 2,
+      // Safety cap (10 000 devices). Without it an absurd total would fan out
+      // unbounded requests; within it every device is fetched.
+      const lastPage = Math.min(totalPages, 100);
+      const batchSize = 8;
+      for (let start = 2; start <= lastPage; start += batchSize) {
+        const pages = Array.from(
+          { length: Math.min(batchSize, lastPage - start + 1) },
+          (_, i) => start + i,
         );
         // One failed page must not discard devices from the other pages.
-        const restResponses = await Promise.all(
-          restPages.map(async (p) => {
+        const batchResponses = await Promise.all(
+          pages.map(async (p) => {
             try {
-              const r = await authFetch(`/api/devices?page=${p}&pageSize=100`);
+              const r = await authFetch(pageUrl(p));
               return r.ok ? await r.json().catch(() => null) : null;
             } catch {
               return null;
             }
           }),
         );
-        for (const pageData of restResponses) {
+        if (seq !== allDevicesFetchSeqRef.current) return;
+        for (const pageData of batchResponses) {
           if (pageData && Array.isArray(pageData.devices)) {
-            combined = combined.concat(pageData.devices as Device[]);
+            for (const dev of pageData.devices as Device[]) byId.set(dev.id, dev);
           }
         }
       }
-      setAllDevices(combined);
+      setAllDevices([...byId.values()]);
     } catch {
       // ignore transient network errors
     }
@@ -379,6 +412,7 @@ export default function App() {
 
   const fetchDashboardCharts = useCallback(async () => {
     if (!appUser) return;
+    const seq = ++chartsFetchSeqRef.current;
     setChartsLoading(true);
     try {
       const res = await authFetch(`/api/dashboard/charts?range=${chartRange}`);
@@ -387,6 +421,7 @@ export default function App() {
         return;
       }
       const data = await res.json().catch(() => ({}));
+      if (seq !== chartsFetchSeqRef.current) return;
       if (!res.ok) {
         setChartsError(data.error ?? 'Gagal memuat grafik ringkasan.');
         return;
@@ -394,20 +429,31 @@ export default function App() {
       setDashboardCharts(data as DashboardChartsResponse);
       setChartsError(null);
     } catch {
-      setChartsError('Gagal terhubung ke server untuk memuat grafik.');
+      if (seq === chartsFetchSeqRef.current) {
+        setChartsError('Gagal terhubung ke server untuk memuat grafik.');
+      }
     } finally {
-      setChartsLoading(false);
+      if (seq === chartsFetchSeqRef.current) setChartsLoading(false);
     }
   }, [appUser, chartRange, handleLogout]);
 
-  const refreshAllDeviceViews = useCallback(async () => {
-    await Promise.allSettled([
-      fetchDashboardDevices(),
-      fetchDashboardCharts(),
-      fetchInventoryDevices(),
-      fetchAllDevices(),
-    ]);
-    setUpdownRefreshKey((k) => k + 1);
+  const refreshAllDeviceViews = useCallback((): Promise<void> => {
+    // Coalesce overlapping callers (countdown + 15s sync + manual actions)
+    // into one in-flight refresh.
+    if (refreshInFlightRef.current) return refreshInFlightRef.current;
+    const task = (async () => {
+      await Promise.allSettled([
+        fetchDashboardDevices(),
+        fetchDashboardCharts(),
+        fetchInventoryDevices(),
+        fetchAllDevices(),
+      ]);
+      setUpdownRefreshKey((k) => k + 1);
+    })().finally(() => {
+      refreshInFlightRef.current = null;
+    });
+    refreshInFlightRef.current = task;
+    return task;
   }, [fetchDashboardDevices, fetchDashboardCharts, fetchInventoryDevices, fetchAllDevices]);
 
   useEffect(() => {
@@ -512,6 +558,8 @@ export default function App() {
             'Monitor terputus: IP referensi tidak merespons, status ditahan.',
             'error',
           );
+        } else if (data.result.checked === 0 && data.result.durationMs === 0) {
+          pushToast('Pemindaian sebelumnya masih berjalan. Coba lagi sebentar.', 'info');
         } else {
           pushToast(
             `Pemindaian selesai (${data.result.checked} perangkat diperiksa).`,

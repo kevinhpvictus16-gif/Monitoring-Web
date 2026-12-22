@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { promisify } from 'node:util';
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray } from 'drizzle-orm';
 import snmp from 'net-snmp';
 import { db } from '../db/index.ts';
 import {
@@ -1830,6 +1830,7 @@ export async function getOrCreateTelegramSettings() {
       alertOnDown: true,
       alertOnRecovery: true,
       alertOnRestart: true,
+      alertOnSnmp: true,
       referenceIp1: '',
       referenceIp2: '',
       pollIntervalSec: 60,
@@ -1882,48 +1883,52 @@ export async function sendTelegramNotification(
     return { delivered: false, errorDetail: reason };
   }
 
-  try {
-    const resp = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: message,
-      }),
-    });
-
-    if (!resp.ok) {
-      const errBody = await resp.text();
-      const detail = `Telegram API HTTP ${resp.status}: ${errBody.slice(0, 180)}`;
-      await db.insert(alertLogs).values({
-        channel: 'telegram',
-        severity,
-        message,
-        delivered: false,
-        errorDetail: detail,
+  // Retry transient network/Telegram failures so a momentary hiccup at the
+  // exact transition moment does not silently lose the alert. Only the
+  // final outcome is written to alertLogs.
+  let lastDetail = 'Gagal menghubungi Telegram API';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const resp = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: message,
+        }),
+        signal: AbortSignal.timeout(10_000),
       });
-      return { delivered: false, errorDetail: detail };
-    }
 
-    await db.insert(alertLogs).values({
-      channel: 'telegram',
-      severity,
-      message,
-      delivered: true,
-      errorDetail: null,
-    });
-    return { delivered: true };
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : 'Gagal menghubungi Telegram API';
-    await db.insert(alertLogs).values({
-      channel: 'telegram',
-      severity,
-      message,
-      delivered: false,
-      errorDetail: detail,
-    });
-    return { delivered: false, errorDetail: detail };
+      if (resp.ok) {
+        await db.insert(alertLogs).values({
+          channel: 'telegram',
+          severity,
+          message,
+          delivered: true,
+          errorDetail: null,
+        });
+        return { delivered: true };
+      }
+
+      const errBody = await resp.text();
+      lastDetail = `Telegram API HTTP ${resp.status}: ${errBody.slice(0, 180)}`;
+      if (resp.status !== 429 && resp.status < 500) break;
+    } catch (err) {
+      lastDetail = err instanceof Error ? err.message : 'Gagal menghubungi Telegram API';
+    }
+    if (attempt < 2) {
+      await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+    }
   }
+
+  await db.insert(alertLogs).values({
+    channel: 'telegram',
+    severity,
+    message,
+    delivered: false,
+    errorDetail: lastDetail,
+  });
+  return { delivered: false, errorDetail: lastDetail };
 }
 
 export function buildTelegramAlertMessage(params: {
@@ -2142,6 +2147,13 @@ export async function persistAndNotifySingleProbe(
     statusMessage,
     updated.lastCheckedAt ?? new Date(),
   );
+
+  await recordSnmpTransitionIfNeeded(
+    updated,
+    outcome,
+    updated.lastCheckedAt ?? new Date(),
+  );
+  await retryUndeliveredSnmpNotificationIfNeeded(updated, settings);
 
   if (prevDevice.category === 'router' && outcome.snmpError && prevDevice.snmpError !== outcome.snmpError) {
     await db.insert(deviceLogs).values({
@@ -2389,6 +2401,13 @@ export async function runFullPollCycle(): Promise<{
         updated.lastCheckedAt ?? new Date(),
       );
 
+      await recordSnmpTransitionIfNeeded(
+        updated,
+        outcome,
+        updated.lastCheckedAt ?? new Date(),
+      );
+      await retryUndeliveredSnmpNotificationIfNeeded(updated, settings);
+
       if (
         prev.category === 'router' &&
         outcome.snmpError &&
@@ -2619,7 +2638,12 @@ export async function recordUpDownTransitionIfNeeded(
     const latestRows = await db
       .select()
       .from(updownEvents)
-      .where(eq(updownEvents.deviceId, updatedDevice.id))
+      .where(
+        and(
+          eq(updownEvents.deviceId, updatedDevice.id),
+          inArray(updownEvents.eventType, ['UP', 'DOWN']),
+        ),
+      )
       .orderBy(desc(updownEvents.occurredAt), desc(updownEvents.id))
       .limit(1);
 
@@ -2654,6 +2678,214 @@ export async function recordUpDownTransitionIfNeeded(
     });
   } catch (err) {
     console.error(`Failed to record UP/DOWN event for device ${updatedDevice.id}:`, err);
+  }
+}
+
+export function classifySnmpEvent(
+  snmpStatus: string,
+): 'SNMP_UP' | 'SNMP_DOWN' | null {
+  if (snmpStatus === 'timeout') return 'SNMP_DOWN';
+  if (snmpStatus === 'ok') return 'SNMP_UP';
+  return null;
+}
+
+export interface SnmpTransitionRecorded {
+  eventType: 'SNMP_UP' | 'SNMP_DOWN';
+  durationSeconds: number | null;
+  snmpStatus: SnmpStatus;
+  snmpError: string | null;
+}
+
+// SNMP is tracked as a separate signal from device reachability. An
+// SNMP_DOWN is only recorded while the device itself is still reachable;
+// when the whole device is unreachable, the reachability DOWN event
+// already covers the outage and a second SNMP event would be noise.
+export async function recordSnmpTransitionIfNeeded(
+  updatedDevice: typeof devices.$inferSelect,
+  outcome: { snmpStatus: SnmpStatus; snmpError: string | null },
+  occurredAt: Date = new Date(),
+): Promise<SnmpTransitionRecorded | null> {
+  const nextKind = classifySnmpEvent(outcome.snmpStatus);
+  if (!nextKind) return null;
+  if (nextKind === 'SNMP_DOWN' && !isReachableStatus(updatedDevice.lastStatus)) {
+    return null;
+  }
+
+  try {
+    const latestRows = await db
+      .select()
+      .from(updownEvents)
+      .where(
+        and(
+          eq(updownEvents.deviceId, updatedDevice.id),
+          inArray(updownEvents.eventType, ['SNMP_UP', 'SNMP_DOWN']),
+        ),
+      )
+      .orderBy(desc(updownEvents.occurredAt), desc(updownEvents.id))
+      .limit(1);
+
+    const latest = latestRows[0];
+    if (latest?.eventType === nextKind) return null;
+    // Recovery is only meaningful after a recorded SNMP_DOWN.
+    if (nextKind === 'SNMP_UP' && latest?.eventType !== 'SNMP_DOWN') return null;
+
+    const durationSeconds = latest
+      ? Math.max(0, Math.floor((occurredAt.getTime() - new Date(latest.occurredAt).getTime()) / 1000))
+      : null;
+
+    await db.insert(updownEvents).values({
+      deviceId: updatedDevice.id,
+      host: updatedDevice.ipAddress,
+      deviceName: updatedDevice.name,
+      location: updatedDevice.location ?? '',
+      eventType: nextKind,
+      rawStatus: outcome.snmpStatus,
+      durationSeconds,
+      message:
+        nextKind === 'SNMP_DOWN'
+          ? `SNMP timeout — perangkat tidak merespons SNMP UDP: ${outcome.snmpError ?? 'tidak ada respons SNMP'}`
+          : 'SNMP pulih — perangkat kembali merespons SNMP',
+      occurredAt,
+    });
+
+    return {
+      eventType: nextKind,
+      durationSeconds,
+      snmpStatus: outcome.snmpStatus,
+      snmpError: outcome.snmpError,
+    };
+  } catch (err) {
+    console.error(`Failed to record SNMP UP/DOWN event for device ${updatedDevice.id}:`, err);
+    return null;
+  }
+}
+
+async function notifySnmpTransitionIfNeeded(
+  updatedDevice: typeof devices.$inferSelect,
+  transition: SnmpTransitionRecorded | null,
+  settings: typeof telegramSettings.$inferSelect,
+): Promise<void> {
+  if (!transition) return;
+  // Legacy rows created before alertOnSnmp existed read as undefined here;
+  // treat anything except an explicit false as enabled.
+  if (settings.alertOnSnmp === false) return;
+
+  if (transition.eventType === 'SNMP_DOWN') {
+    await sendTelegramNotification(
+      buildTelegramAlertMessage({
+        title: 'SNMP DOWN / TIMEOUT',
+        name: updatedDevice.name,
+        // Include the SNMP port: several devices may share one IP (e.g. UPS
+        // units on different ports), and the IP line is used to correlate
+        // retries with their event.
+        ip: `${updatedDevice.ipAddress}:${updatedDevice.snmpPort}`,
+        location: updatedDevice.location,
+        statusLabel: 'SNMP timeout (perangkat terjangkau, SNMP tidak merespons)',
+        causeEstimate: 'Perangkat',
+        extraLines: [
+          `Detail SNMP: ${transition.snmpError ?? 'Timeout — perangkat tidak merespons SNMP UDP'}`,
+          `Status Perangkat: ${updatedDevice.lastStatus}`,
+        ],
+      }),
+      'warning',
+    );
+    return;
+  }
+
+  await sendTelegramNotification(
+    buildTelegramAlertMessage({
+      title: 'SNMP PULIH',
+      name: updatedDevice.name,
+      ip: `${updatedDevice.ipAddress}:${updatedDevice.snmpPort}`,
+      location: updatedDevice.location,
+      statusLabel: 'SNMP kembali merespons',
+      causeEstimate: 'Perangkat',
+      extraLines: [
+        `Lama SNMP Down: ${formatDurationId(transition.durationSeconds ?? 0)}`,
+        `Status Perangkat: ${updatedDevice.lastStatus}`,
+      ],
+    }),
+    'info',
+  );
+}
+
+const SNMP_ALERT_RETRY_MIN_MS = 5 * 60_000;
+
+// A transition alert is attempted once when the SNMP event is recorded. If
+// that delivery fails (e.g. a transient network error), retry on later
+// polls until a delivered alert exists for the latest SNMP event — at most
+// once every five minutes, and never while Telegram is not configured.
+async function retryUndeliveredSnmpNotificationIfNeeded(
+  updatedDevice: typeof devices.$inferSelect,
+  settings: typeof telegramSettings.$inferSelect,
+): Promise<void> {
+  if (settings.alertOnSnmp === false) return;
+
+  const kind = classifySnmpEvent(updatedDevice.snmpStatus);
+  if (!kind) return;
+  if (kind === 'SNMP_DOWN' && !isReachableStatus(updatedDevice.lastStatus)) return;
+
+  try {
+    const latestRows = await db
+      .select()
+      .from(updownEvents)
+      .where(
+        and(
+          eq(updownEvents.deviceId, updatedDevice.id),
+          inArray(updownEvents.eventType, ['SNMP_UP', 'SNMP_DOWN']),
+        ),
+      )
+      .orderBy(desc(updownEvents.occurredAt), desc(updownEvents.id))
+      .limit(1);
+    const latestEvent = latestRows[0];
+    if (!latestEvent || latestEvent.eventType !== kind) return;
+
+    const title = kind === 'SNMP_DOWN' ? '[SNMP DOWN / TIMEOUT]' : '[SNMP PULIH]';
+    const attempts = await db
+      .select()
+      .from(alertLogs)
+      .where(
+        and(
+          eq(alertLogs.channel, 'telegram'),
+          ilike(alertLogs.message, `%${title}%`),
+          // Anchor to the whole IP:port line: a plain "%IP: 10.0.0.1%" pattern
+          // would also match 10.0.0.15, and the port keeps devices that share
+          // one IP (multiple UPS) apart.
+          ilike(alertLogs.message, `%IP: ${updatedDevice.ipAddress}:${updatedDevice.snmpPort}\n%`),
+        ),
+      )
+      .orderBy(desc(alertLogs.createdAt), desc(alertLogs.id))
+      .limit(1);
+    const latestAttempt = attempts[0];
+    const eventMs = new Date(latestEvent.occurredAt).getTime();
+    const attemptMs = latestAttempt ? new Date(latestAttempt.createdAt).getTime() : null;
+    const attemptForThisEvent = latestAttempt != null && attemptMs !== null && attemptMs >= eventMs;
+
+    if (attemptForThisEvent && latestAttempt.delivered) return;
+    if (attemptForThisEvent) {
+      const configReady =
+        settings.enabled &&
+        Boolean(process.env['TELEGRAM_BOT_TOKEN']?.trim()) &&
+        Boolean(getEffectiveTelegramChatId(settings).chatId);
+      if (!configReady) return;
+      if (attemptMs !== null && Date.now() - attemptMs < SNMP_ALERT_RETRY_MIN_MS) return;
+    }
+
+    await notifySnmpTransitionIfNeeded(
+      updatedDevice,
+      {
+        eventType: kind,
+        durationSeconds: latestEvent.durationSeconds ?? null,
+        snmpStatus: updatedDevice.snmpStatus as SnmpStatus,
+        snmpError: updatedDevice.snmpError,
+      },
+      settings,
+    );
+  } catch (err) {
+    console.error(
+      `Failed to retry SNMP notification for device ${updatedDevice.id}:`,
+      err,
+    );
   }
 }
 
@@ -2706,11 +2938,29 @@ export async function backfillUpDownEventsIfEmpty(): Promise<void> {
   }
 
   for (const dev of allDevs) {
+    const occurredAt = dev.lastCheckedAt ? new Date(dev.lastCheckedAt) : new Date();
+
+    if (
+      classifySnmpEvent(dev.snmpStatus) === 'SNMP_DOWN' &&
+      isReachableStatus(dev.lastStatus)
+    ) {
+      rowsToInsert.push({
+        deviceId: dev.id,
+        host: dev.ipAddress,
+        deviceName: dev.name,
+        location: dev.location ?? '',
+        eventType: 'SNMP_DOWN',
+        rawStatus: dev.snmpStatus,
+        durationSeconds: null,
+        message: `SNMP timeout — perangkat tidak merespons SNMP UDP: ${dev.snmpError ?? 'tidak ada respons SNMP'}`,
+        occurredAt,
+      });
+    }
+
     const currentKind = classifyUpDownEvent(dev.lastStatus);
     if (!currentKind) continue;
     const prev = lastByDevice.get(dev.id);
     if (prev && prev.eventType === currentKind) continue;
-    const occurredAt = dev.lastCheckedAt ? new Date(dev.lastCheckedAt) : new Date();
     const durationSeconds = prev
       ? Math.max(0, Math.floor((occurredAt.getTime() - prev.occurredAt.getTime()) / 1000))
       : null;

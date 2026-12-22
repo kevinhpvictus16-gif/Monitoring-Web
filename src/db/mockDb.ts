@@ -254,7 +254,7 @@ function ilikeMatch(value: unknown, pattern: unknown): boolean {
   const str = String(value);
   const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const regexStr = '^' + escaped.replace(/%/g, '.*').replace(/_/g, '.') + '$';
-  return new RegExp(regexStr, 'i').test(str);
+  return new RegExp(regexStr, 'is').test(str);
 }
 
 function evaluateSqlExpression(
