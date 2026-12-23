@@ -36,6 +36,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
 
       const res = await fetch(endpoint, {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
@@ -60,9 +61,8 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-        className="relative z-10 w-full max-w-md bg-white/90 dark:bg-[#132033]/90 backdrop-blur-md border border-[#E2E8F0]/90 dark:border-[#1E2F47] rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/50 overflow-hidden"
+        className="relative z-10 w-full max-w-md bg-white/95 dark:bg-[#132033]/95 backdrop-blur-md border border-[#E2E8F0] dark:border-[#1E2F47] rounded-2xl shadow-xl shadow-slate-900/10 dark:shadow-black/50 overflow-hidden"
       >
-        <div className="h-[3px] w-full bg-[#E5980A]" aria-hidden="true" />
         <div className="p-8">
           <div className="flex items-center gap-2.5 mb-7">
             <BrandMark surface="card" size="md" subtitle="60s Network Monitoring" />
@@ -97,7 +97,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Contoh: Koordinator Jaringan"
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
               />
             </div>
           )}
@@ -115,7 +115,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder={needsBootstrap ? 'admin' : 'Masukkan username'}
-                className="w-full pl-10 pr-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
+                className="w-full pl-10 pr-3.5 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
               />
             </div>
           </div>
@@ -134,7 +134,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Minimal 6 karakter"
-                className="w-full pl-10 pr-10 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
+                className="w-full pl-10 pr-10 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
               />
               <button
                 type="button"
@@ -164,7 +164,7 @@ export function LoginView({ needsBootstrap, onAuthenticated }: LoginViewProps) {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Ulangi password"
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
               />
             </div>
           )}

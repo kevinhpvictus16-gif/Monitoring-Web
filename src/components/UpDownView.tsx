@@ -197,6 +197,13 @@ export function UpDownView({
         setError(null);
         dataRef.current = payload as UpDownEventsResponse;
         setData(payload as UpDownEventsResponse);
+        // Clamp the active page when the result set shrinks (e.g. after a
+        // silent refresh or data deletion) so the table never goes empty.
+        const totalPages = Math.max(
+          1,
+          Number((payload as UpDownEventsResponse)?.pagination?.totalPages) || 1,
+        );
+        setPage((p) => (p > totalPages ? totalPages : p));
       } catch (err) {
         if (
           controller.signal.aborted ||
@@ -419,13 +426,9 @@ export function UpDownView({
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h2 className="text-lg sm:text-xl font-display font-bold text-[#1E293B] dark:text-slate-50 tracking-tight">
-          Laporan UP/Down Perangkat
-        </h2>
-
-        <div className="inline-flex flex-wrap items-center gap-x-4 gap-y-1.5 self-start sm:self-center rounded-2xl sm:rounded-full border border-slate-200 dark:border-[#243854] bg-white dark:bg-[#132033] px-4 py-2 shadow-xs text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+      {/* Compact live summary strip (page title already in top bar) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-2xl sm:rounded-full border border-slate-200 dark:border-[#243854] bg-white dark:bg-[#132033] px-4 py-2 shadow-xs text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
           <span className="inline-flex items-center gap-1.5">
             <span
               className={`w-1.5 h-1.5 rounded-full shrink-0 ${
@@ -506,7 +509,7 @@ export function UpDownView({
               type="date"
               value={draftFromDate}
               onChange={(e) => setDraftFromDate(e.target.value)}
-              className="w-full min-h-[40px] px-3 py-2 text-xs font-mono border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705]"
+              className="w-full min-h-[40px] px-3 py-2 text-xs font-mono border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6]"
             />
           </div>
 
@@ -522,7 +525,7 @@ export function UpDownView({
               type="date"
               value={draftToDate}
               onChange={(e) => setDraftToDate(e.target.value)}
-              className="w-full min-h-[40px] px-3 py-2 text-xs font-mono border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705]"
+              className="w-full min-h-[40px] px-3 py-2 text-xs font-mono border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6]"
             />
           </div>
 
@@ -537,7 +540,7 @@ export function UpDownView({
               id="updown-status-filter"
               value={draftStatus}
               onChange={(e) => setDraftStatus(e.target.value as 'all' | UpDownEventType)}
-              className="w-full min-h-[40px] px-3 py-2 text-xs border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705]"
+              className="w-full min-h-[40px] px-3 py-2 text-xs border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6]"
             >
               <option value="all">Semua Status (All)</option>
               <option value="UP">UP</option>
@@ -619,7 +622,7 @@ export function UpDownView({
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Cari host, nama, atau lokasi..."
                 aria-label="Cari riwayat UP/Down"
-                className="min-h-[38px] pl-8 pr-7 py-1.5 text-xs border border-slate-300 dark:border-[#243854] rounded-lg w-full sm:w-64 bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705]"
+                className="min-h-[38px] pl-8 pr-7 py-1.5 text-xs border border-slate-300 dark:border-[#243854] rounded-lg w-full sm:w-64 bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6]"
               />
               {searchInput && (
                 <button

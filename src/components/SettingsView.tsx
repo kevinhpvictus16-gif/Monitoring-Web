@@ -391,20 +391,7 @@ export function SettingsView({
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
-      <div>
-        <h2 className="text-xl font-display font-bold text-[#1E293B] dark:text-slate-50 tracking-tight">
-          {section === 'telegram' ? 'Pengaturan Telegram' : 'Pengaturan Pengguna'}
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-          {section === 'telegram'
-            ? 'Konfigurasi notifikasi bot Telegram, IP referensi monitor, dan riwayat pengiriman alert.'
-            : isAdmin
-              ? 'Kelola akun pengguna serta perbarui password akun Anda.'
-              : 'Perbarui password akun Anda.'}
-        </p>
-      </div>
-
+    <div className="space-y-5 max-w-5xl">
       {feedback && (
         <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
           {feedback}
@@ -421,7 +408,7 @@ export function SettingsView({
         <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-xl p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-[#1B6B3A] dark:text-[#4ADE80]" />
+              <Users className="w-4 h-4 text-[#0A589C] dark:text-[#60A5FA]" />
               <div>
                 <h3 className="text-sm font-display font-bold text-[#1E293B]">
                   Akun Pengguna

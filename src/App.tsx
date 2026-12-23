@@ -24,7 +24,7 @@ import {
 import { BrandMark } from './components/BrandMark';
 import { DashboardView } from './components/DashboardView';
 import { AddDeviceModal, DeviceDetailDrawer } from './components/DeviceModals';
-import { DevicesView } from './components/DevicesView';
+import { DevicesView, type DeviceSortKey } from './components/DevicesView';
 import { LocationsView } from './components/LocationsView';
 import { LoginView } from './components/LoginView';
 import { SettingsView } from './components/SettingsView';
@@ -33,7 +33,7 @@ import { ToastContainer, type ToastMessage } from './components/Toast';
 import { TrafficView } from './components/TrafficView';
 import { UpDownView } from './components/UpDownView';
 import { UpsTrafficView } from './components/UpsTrafficView';
-import { authFetch, getSessionToken, setSessionToken } from './lib/api';
+import { authFetch, setSessionToken } from './lib/api';
 import {
   isUnreachableStatus,
   normalizeDeviceCategory,
@@ -103,6 +103,8 @@ export default function App() {
   const [invLocationFilter, setInvLocationFilter] = useState('');
   const [invPage, setInvPage] = useState(1);
   const [invPageSize, setInvPageSize] = useState(25);
+  const [invSortBy, setInvSortBy] = useState<DeviceSortKey | 'default'>('default');
+  const [invSortDir, setInvSortDir] = useState<'asc' | 'desc'>('asc');
 
   // Unfiltered device list for TicketsView, CreateTicketModal & detail fallback
   const [allDevices, setAllDevices] = useState<Device[]>([]);
@@ -117,6 +119,7 @@ export default function App() {
   const chartsFetchSeqRef = useRef(0);
   const allDevicesFetchSeqRef = useRef(0);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const refreshQueuedRef = useRef(false);
 
   // Modals & Drawers
   const [addDeviceOpen, setAddDeviceOpen] = useState(false);
@@ -150,23 +153,20 @@ export default function App() {
   const refreshAuthStatus = useCallback(async () => {
     setAuthError(null);
     const attempt = async () => {
-      const token = getSessionToken();
-      if (token) {
-        const meRes = await authFetch('/api/auth/me');
-        if (meRes.ok) {
-          const meData = await meRes.json().catch(() => ({}));
-          if (meData?.user) {
-            setAppUser(meData.user);
-            setNeedsBootstrap(false);
-            return;
-          }
-        }
-        if (meRes.status === 401) {
-          setSessionToken(null);
+      const meRes = await authFetch('/api/auth/me');
+      if (meRes.ok) {
+        const meData = await meRes.json().catch(() => ({}));
+        if (meData?.user) {
+          setAppUser(meData.user);
+          setNeedsBootstrap(false);
+          return;
         }
       }
+      if (meRes.status === 401) {
+        setSessionToken(null);
+      }
 
-      const res = await fetch('/api/auth/status');
+      const res = await fetch('/api/auth/status', { credentials: 'same-origin' });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setNeedsBootstrap(Boolean(data.needsBootstrap));
@@ -240,7 +240,7 @@ export default function App() {
     pushToast(`Selamat datang, ${user.displayName}.`, 'info');
   };
 
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback(async () => {
     // Invalidate any in-flight list/chart request so it cannot repopulate
     // state after the session is cleared.
     dashboardFetchSeqRef.current++;
@@ -266,7 +266,8 @@ export default function App() {
     setAllDevices([]);
     setActiveTab('dashboard');
     setSettingsMenuOpen(false);
-    refreshAuthStatus();
+    await authFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    await refreshAuthStatus();
   }, [refreshAuthStatus]);
 
   const fetchDashboardDevices = useCallback(async () => {
@@ -330,6 +331,10 @@ export default function App() {
         params.set('switchType', invSwitchTypeFilter);
       }
       if (invLocationFilter.trim()) params.set('location', invLocationFilter.trim());
+      if (invSortBy !== 'default') {
+        params.set('sortBy', invSortBy);
+        params.set('sortDir', invSortDir);
+      }
 
       const res = await authFetch(`/api/devices?${params.toString()}`);
       if (res.status === 401) {
@@ -354,6 +359,8 @@ export default function App() {
     invCategoryFilter,
     invSwitchTypeFilter,
     invLocationFilter,
+    invSortBy,
+    invSortDir,
     handleLogout,
   ]);
 
@@ -439,16 +446,23 @@ export default function App() {
 
   const refreshAllDeviceViews = useCallback((): Promise<void> => {
     // Coalesce overlapping callers (countdown + 15s sync + manual actions)
-    // into one in-flight refresh.
-    if (refreshInFlightRef.current) return refreshInFlightRef.current;
+    // into one in-flight refresh. A caller that arrives mid-flight queues one
+    // extra pass so post-action callers never await pre-action data.
+    if (refreshInFlightRef.current) {
+      refreshQueuedRef.current = true;
+      return refreshInFlightRef.current;
+    }
     const task = (async () => {
-      await Promise.allSettled([
-        fetchDashboardDevices(),
-        fetchDashboardCharts(),
-        fetchInventoryDevices(),
-        fetchAllDevices(),
-      ]);
-      setUpdownRefreshKey((k) => k + 1);
+      do {
+        refreshQueuedRef.current = false;
+        await Promise.allSettled([
+          fetchDashboardDevices(),
+          fetchDashboardCharts(),
+          fetchInventoryDevices(),
+          fetchAllDevices(),
+        ]);
+        setUpdownRefreshKey((k) => k + 1);
+      } while (refreshQueuedRef.current);
     })().finally(() => {
       refreshInFlightRef.current = null;
     });
@@ -720,11 +734,6 @@ export default function App() {
       id: 'updown',
       label: 'Up/Down',
       icon: ArrowUpDown,
-      meta:
-        globalSummary && globalSummary.unreachable > 0
-          ? `${globalSummary.unreachable} down`
-          : undefined,
-      metaTone: 'alert',
     },
   ];
 
@@ -876,7 +885,7 @@ export default function App() {
                       <span className="font-extrabold text-white dark:text-slate-50">
                         Sixtys
                       </span>
-                      <span className="font-semibold tracking-[-0.015em] text-[#F2B705] dark:text-[#60A5FA]">
+                      <span className="font-semibold tracking-[-0.015em] text-[#93C5FD] dark:text-[#60A5FA]">
                         Net
                       </span>
                     </p>
@@ -905,7 +914,7 @@ export default function App() {
                         : 'justify-center px-2'
                     } ${
                       active
-                        ? 'text-[#07264D] dark:text-[#F2B705] font-semibold'
+                        ? 'text-white font-semibold'
                         : 'text-[#E0ECFF] dark:text-slate-300 font-medium hover:bg-[#08467C] dark:hover:bg-[#182840] hover:text-white dark:hover:text-slate-50'
                     }`}
                   >
@@ -913,7 +922,7 @@ export default function App() {
                       <motion.span
                         layoutId="sidebarActiveNav"
                         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                        className="absolute inset-0 bg-[#E5980A] shadow-xs dark:bg-[#1B2D47] dark:border dark:border-[#E5980A]/60 rounded-lg"
+                        className="absolute inset-0 bg-white/15 border border-white/15 dark:bg-[#1B2D47] dark:border-[#3B82F6]/45 rounded-lg"
                         aria-hidden="true"
                       />
                     )}
@@ -926,10 +935,10 @@ export default function App() {
                         className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
                           item.metaTone === 'alert'
                             ? active
-                              ? 'text-[#7F1D1D] dark:text-red-300 font-semibold'
-                              : 'text-[#F2B705] dark:text-red-400 font-semibold'
+                              ? 'text-[#FECACA] dark:text-red-300 font-semibold'
+                              : 'text-[#FDE68A] dark:text-red-400 font-semibold'
                             : active
-                              ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                              ? 'text-white/85 dark:text-[#93C5FD]'
                               : 'text-[#BFDBFE] dark:text-slate-500'
                         }`}
                       >
@@ -960,9 +969,9 @@ export default function App() {
                     : 'justify-center px-2'
                 } ${
                   isTrafficActive && (!sidebarExpanded || !trafficMenuOpen)
-                    ? 'text-[#07264D] dark:text-[#F2B705] font-semibold'
+                    ? 'text-white font-semibold'
                     : isTrafficActive
-                      ? 'bg-[#08467C]/90 dark:bg-[#16253A] text-white dark:text-[#F2B705] font-semibold'
+                      ? 'bg-[#08467C]/90 dark:bg-[#16253A] text-white dark:text-slate-100 font-semibold'
                       : 'text-[#E0ECFF] dark:text-slate-300 font-medium hover:bg-[#08467C] dark:hover:bg-[#182840] hover:text-white dark:hover:text-slate-50'
                 }`}
               >
@@ -970,7 +979,7 @@ export default function App() {
                   <motion.span
                     layoutId="sidebarActiveNav"
                     transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                    className="absolute inset-0 bg-[#E5980A] shadow-xs dark:bg-[#1B2D47] dark:border dark:border-[#E5980A]/60 rounded-lg"
+                    className="absolute inset-0 bg-white/15 border border-white/15 dark:bg-[#1B2D47] dark:border-[#3B82F6]/45 rounded-lg"
                     aria-hidden="true"
                   />
                 )}
@@ -1020,7 +1029,7 @@ export default function App() {
                               onClick={() => handleTabChange(sub.id)}
                               className={`relative w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] transition-colors cursor-pointer whitespace-nowrap ${
                                 active
-                                  ? 'text-[#07264D] dark:text-[#F2B705] font-semibold'
+                                  ? 'text-white font-semibold'
                                   : 'text-[#DBEAFE] dark:text-slate-300 font-medium hover:bg-[#08467C] dark:hover:bg-[#182840] hover:text-white dark:hover:text-slate-50'
                               }`}
                             >
@@ -1028,7 +1037,7 @@ export default function App() {
                                 <motion.span
                                   layoutId="sidebarActiveNav"
                                   transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                                  className="absolute inset-0 bg-[#E5980A] shadow-xs dark:bg-[#1B2D47] dark:border dark:border-[#E5980A]/60 rounded-lg"
+                                  className="absolute inset-0 bg-white/15 border border-white/15 dark:bg-[#1B2D47] dark:border-[#3B82F6]/45 rounded-lg"
                                   aria-hidden="true"
                                 />
                               )}
@@ -1040,7 +1049,7 @@ export default function App() {
                                 <span
                                   className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
                                     active
-                                      ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                                      ? 'text-white/85 dark:text-[#93C5FD]'
                                       : 'text-[#BFDBFE] dark:text-slate-500'
                                   }`}
                                 >
@@ -1072,7 +1081,7 @@ export default function App() {
                         : 'justify-center px-2'
                     } ${
                       active
-                        ? 'text-[#07264D] dark:text-[#F2B705] font-semibold'
+                        ? 'text-white font-semibold'
                         : 'text-[#E0ECFF] dark:text-slate-300 font-medium hover:bg-[#08467C] dark:hover:bg-[#182840] hover:text-white dark:hover:text-slate-50'
                     }`}
                   >
@@ -1080,7 +1089,7 @@ export default function App() {
                       <motion.span
                         layoutId="sidebarActiveNav"
                         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                        className="absolute inset-0 bg-[#E5980A] shadow-xs dark:bg-[#1B2D47] dark:border dark:border-[#E5980A]/60 rounded-lg"
+                        className="absolute inset-0 bg-white/15 border border-white/15 dark:bg-[#1B2D47] dark:border-[#3B82F6]/45 rounded-lg"
                         aria-hidden="true"
                       />
                     )}
@@ -1093,10 +1102,10 @@ export default function App() {
                         className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
                           item.metaTone === 'alert'
                             ? active
-                              ? 'text-[#7F1D1D] dark:text-red-300 font-semibold'
-                              : 'text-[#F2B705] dark:text-red-400 font-semibold'
+                              ? 'text-[#FECACA] dark:text-red-300 font-semibold'
+                              : 'text-[#FDE68A] dark:text-red-400 font-semibold'
                             : active
-                              ? 'text-[#07264D]/80 dark:text-[#F2B705]'
+                              ? 'text-white/85 dark:text-[#93C5FD]'
                               : 'text-[#BFDBFE] dark:text-slate-500'
                         }`}
                       >
@@ -1130,9 +1139,9 @@ export default function App() {
                     : 'justify-center px-2'
                 } ${
                   isSettingsActive && (!sidebarExpanded || !settingsMenuOpen)
-                    ? 'text-[#07264D] dark:text-[#F2B705] font-semibold'
+                    ? 'text-white font-semibold'
                     : isSettingsActive
-                      ? 'bg-[#08467C]/90 dark:bg-[#16253A] text-white dark:text-[#F2B705] font-semibold'
+                      ? 'bg-[#08467C]/90 dark:bg-[#16253A] text-white dark:text-slate-100 font-semibold'
                       : 'text-[#E0ECFF] dark:text-slate-300 font-medium hover:bg-[#08467C] dark:hover:bg-[#182840] hover:text-white dark:hover:text-slate-50'
                 }`}
               >
@@ -1140,7 +1149,7 @@ export default function App() {
                   <motion.span
                     layoutId="sidebarActiveNav"
                     transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute inset-0 bg-[#E5980A] shadow-xs dark:bg-[#1B2D47] dark:border dark:border-[#E5980A]/60 rounded-lg"
+                    className="absolute inset-0 bg-white/15 border border-white/15 dark:bg-[#1B2D47] dark:border-[#3B82F6]/45 rounded-lg"
                     aria-hidden="true"
                   />
                 )}
@@ -1190,7 +1199,7 @@ export default function App() {
                               onClick={() => handleTabChange(sub.id)}
                               className={`relative w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] transition-colors cursor-pointer whitespace-nowrap ${
                                 active
-                                  ? 'text-[#07264D] dark:text-[#F2B705] font-semibold'
+                                  ? 'text-white font-semibold'
                                   : 'text-[#DBEAFE] dark:text-slate-300 font-medium hover:bg-[#08467C] dark:hover:bg-[#182840] hover:text-white dark:hover:text-slate-50'
                               }`}
                             >
@@ -1198,7 +1207,7 @@ export default function App() {
                                 <motion.span
                                   layoutId="sidebarActiveNav"
                                   transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                                  className="absolute inset-0 bg-[#E5980A] shadow-xs dark:bg-[#1B2D47] dark:border dark:border-[#E5980A]/60 rounded-lg"
+                                  className="absolute inset-0 bg-white/15 border border-white/15 dark:bg-[#1B2D47] dark:border-[#3B82F6]/45 rounded-lg"
                                   aria-hidden="true"
                                 />
                               )}
@@ -1249,7 +1258,7 @@ export default function App() {
                 sidebarExpanded ? 'w-full' : 'justify-center'
               }`}
             >
-              <div className="w-8 h-8 rounded-full bg-[#1B6B3A] text-white ring-2 ring-[#F2B705]/80 dark:bg-[#1B6B3A] dark:text-[#F2B705] dark:ring-[#E5980A]/60 flex items-center justify-center text-xs font-display font-bold shrink-0">
+              <div className="w-8 h-8 rounded-full bg-white/15 text-white ring-1 ring-white/25 dark:bg-[#1E314D] dark:text-[#93C5FD] dark:ring-[#3B82F6]/35 flex items-center justify-center text-xs font-display font-bold shrink-0">
                 {appUser.displayName.slice(0, 1).toUpperCase()}
               </div>
               <AnimatePresence initial={false}>
@@ -1318,7 +1327,7 @@ export default function App() {
                         }}
                         className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                            ? 'bg-white/15 text-white border border-white/15 dark:bg-[#1B2D47] dark:text-white dark:border-[#3B82F6]/45 font-semibold'
                             : 'text-[#E0ECFF] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
                         }`}
                       >
@@ -1353,9 +1362,9 @@ export default function App() {
                       onClick={() => setTrafficMenuOpen((open) => !open)}
                       className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                         isTrafficActive && !trafficMenuOpen
-                          ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                          ? 'bg-white/15 text-white border border-white/15 dark:bg-[#1B2D47] dark:text-white dark:border-[#3B82F6]/45 font-semibold'
                           : isTrafficActive
-                            ? 'bg-[#08467C]/90 text-white dark:bg-[#16253A] dark:text-[#F2B705] font-semibold'
+                            ? 'bg-[#08467C]/90 text-white dark:bg-[#16253A] dark:text-slate-100 font-semibold'
                             : 'text-[#E0ECFF] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
                       }`}
                     >
@@ -1406,7 +1415,7 @@ export default function App() {
                                     }}
                                     className={`w-full flex items-center justify-between gap-3 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                                       active
-                                        ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                                        ? 'bg-white/15 text-white border border-white/15 dark:bg-[#1B2D47] dark:text-white dark:border-[#3B82F6]/45 font-semibold'
                                         : 'text-[#DBEAFE] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
                                     }`}
                                   >
@@ -1448,7 +1457,7 @@ export default function App() {
                         }}
                         className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                            ? 'bg-white/15 text-white border border-white/15 dark:bg-[#1B2D47] dark:text-white dark:border-[#3B82F6]/45 font-semibold'
                             : 'text-[#E0ECFF] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
                         }`}
                       >
@@ -1483,9 +1492,9 @@ export default function App() {
                       onClick={() => setSettingsMenuOpen((open) => !open)}
                       className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                         isSettingsActive && !settingsMenuOpen
-                          ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                          ? 'bg-white/15 text-white border border-white/15 dark:bg-[#1B2D47] dark:text-white dark:border-[#3B82F6]/45 font-semibold'
                           : isSettingsActive
-                            ? 'bg-[#08467C]/90 text-white dark:bg-[#16253A] dark:text-[#F2B705] font-semibold'
+                            ? 'bg-[#08467C]/90 text-white dark:bg-[#16253A] dark:text-slate-100 font-semibold'
                             : 'text-[#E0ECFF] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
                       }`}
                     >
@@ -1536,7 +1545,7 @@ export default function App() {
                                     }}
                                     className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                                       active
-                                        ? 'bg-[#E5980A] text-[#07264D] dark:bg-[#1B2D47] dark:text-[#F2B705] dark:border dark:border-[#E5980A]/60 font-semibold'
+                                        ? 'bg-white/15 text-white border border-white/15 dark:bg-[#1B2D47] dark:text-white dark:border-[#3B82F6]/45 font-semibold'
                                         : 'text-[#DBEAFE] hover:bg-[#08467C] dark:text-slate-300 dark:hover:bg-[#182840]'
                                     }`}
                                   >
@@ -1583,7 +1592,7 @@ export default function App() {
                     }}
                     className="w-full flex items-center gap-2.5 rounded-lg p-1 -m-1 hover:bg-white/10 dark:hover:bg-[#182840] transition-colors cursor-pointer text-left"
                   >
-                    <div className="w-8 h-8 rounded-full bg-[#1B6B3A] text-white ring-2 ring-[#F2B705]/80 dark:bg-[#1B6B3A] dark:text-[#F2B705] dark:ring-[#E5980A]/60 flex items-center justify-center text-xs font-display font-bold shrink-0">
+                    <div className="w-8 h-8 rounded-full bg-white/15 text-white ring-1 ring-white/25 dark:bg-[#1E314D] dark:text-[#93C5FD] dark:ring-[#3B82F6]/35 flex items-center justify-center text-xs font-display font-bold shrink-0">
                       {appUser.displayName.slice(0, 1).toUpperCase()}
                     </div>
                     <div className="min-w-0">
@@ -1608,7 +1617,6 @@ export default function App() {
           }`}
         >
           <header className="sticky top-0 z-30 bg-white/95 dark:bg-[#132033]/95 backdrop-blur-md border-b border-[#E2E8F0] dark:border-[#1E2F47]">
-            <div className="h-[3px] w-full bg-[#E5980A]" aria-hidden="true" />
             <div className="px-4 sm:px-8 py-3 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
                 <button
@@ -1671,7 +1679,7 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1E293B] bg-white border border-[#E2E8F0] rounded-lg hover:bg-slate-50 dark:text-slate-200 dark:bg-[#182840] dark:border-[#1E2F47] dark:hover:bg-[#1E314D] active:scale-[0.98] transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <RefreshCw
-                    className={`w-3.5 h-3.5 text-[#1B6B3A] dark:text-[#4ADE80] ${pollingNow ? 'animate-spin' : ''}`}
+                    className={`w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA] ${pollingNow ? 'animate-spin' : ''}`}
                   />
                   <span>{pollingNow ? 'Memindai...' : 'Cek Sekarang'}</span>
                 </button>
@@ -1853,6 +1861,13 @@ export default function App() {
                     pageSize={invPageSize}
                     onPageChange={setInvPage}
                     onPageSizeChange={setInvPageSize}
+                    sortKey={invSortBy === 'default' ? null : invSortBy}
+                    sortDir={invSortDir}
+                    onSortChange={(key, dir) => {
+                      setInvSortBy(key ?? 'default');
+                      setInvSortDir(dir);
+                      setInvPage(1);
+                    }}
                     onOpenAddModal={() => {
                       setEditingDevice(null);
                       setAddDeviceOpen(true);

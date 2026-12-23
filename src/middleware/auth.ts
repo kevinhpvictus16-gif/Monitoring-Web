@@ -24,6 +24,66 @@ const SESSION_SECRET =
   process.env['SESSION_SECRET']?.trim() || getLocalFallbackSecrets().sessionSecret;
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+export const SESSION_COOKIE_NAME = 'sixtysnet_session';
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string') {
+    return proto.split(',')[0].trim().toLowerCase() === 'https';
+  }
+  return false;
+}
+
+function parseCookieHeader(cookieHeader: string | undefined): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!cookieHeader) return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const rawVal = part.slice(eqIdx + 1).trim();
+    if (!key) continue;
+    try {
+      cookies[key] = decodeURIComponent(rawVal);
+    } catch {
+      cookies[key] = rawVal;
+    }
+  }
+  return cookies;
+}
+
+export function setSessionCookie(req: Request, res: Response, token: string): void {
+  const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000);
+  const https = isHttpsRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${maxAgeSec}`,
+    'HttpOnly',
+    https ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (https) {
+    attrs.push('Secure', 'Partitioned');
+  }
+  res.append('Set-Cookie', attrs.join('; '));
+}
+
+export function clearSessionCookie(req: Request, res: Response): void {
+  const https = isHttpsRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+    'HttpOnly',
+    https ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (https) {
+    attrs.push('Secure', 'Partitioned');
+  }
+  res.append('Set-Cookie', attrs.join('; '));
+}
 
 export function normalizeUsername(raw: string): string {
   return raw.trim().toLowerCase();
@@ -125,16 +185,53 @@ export const requireAuth = async (
   next: NextFunction,
 ): Promise<void> => {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  let token: string | null = null;
+  let usedCookieAuth = false;
+
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    token = authHeader.slice('Bearer '.length).trim();
+  } else {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    if (cookies[SESSION_COOKIE_NAME]) {
+      token = cookies[SESSION_COOKIE_NAME];
+      usedCookieAuth = true;
+    }
+  }
+
+  if (!token) {
     res
       .status(401)
       .json({ error: 'Sesi login tidak ditemukan. Silakan masuk terlebih dahulu.' });
     return;
   }
 
-  const token = authHeader.slice('Bearer '.length).trim();
+  // CSRF defense-in-depth for cookie-authenticated mutating requests
+  const method = req.method.toUpperCase();
+  if (usedCookieAuth && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    const requestedWith = req.headers['x-requested-with'];
+    const originHeader = req.headers.origin;
+    const hostHeader = req.get('host');
+    let originValid = true;
+    if (typeof originHeader === 'string' && originHeader.trim()) {
+      try {
+        originValid = Boolean(hostHeader && new URL(originHeader).host === hostHeader);
+      } catch {
+        originValid = false;
+      }
+    }
+    if (requestedWith !== 'SixtysNet' || !originValid) {
+      res.status(403).json({
+        error: 'Permintaan tidak diizinkan tanpa validasi asal sesi yang sah.',
+      });
+      return;
+    }
+  }
+
   const decoded = verifySessionToken(token);
   if (!decoded) {
+    if (usedCookieAuth) {
+      clearSessionCookie(req, res);
+    }
     res
       .status(401)
       .json({ error: 'Sesi login tidak valid atau telah berakhir. Silakan masuk kembali.' });
@@ -149,6 +246,7 @@ export const requireAuth = async (
       .limit(1);
 
     if (found.length === 0) {
+      if (usedCookieAuth) clearSessionCookie(req, res);
       res.status(401).json({ error: 'Akun pengguna tidak ditemukan.' });
       return;
     }

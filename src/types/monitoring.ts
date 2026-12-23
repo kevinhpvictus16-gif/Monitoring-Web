@@ -338,6 +338,19 @@ export function getSnmpDisplayInfo(device: Device): {
   sublabel?: string;
   tone: 'ok' | 'warn' | 'muted';
 } {
+  if (device.category === 'ups') {
+    return {
+      label: 'SNMP UPS',
+      sublabel: 'ICMP + SNMP (UDP 161)',
+      tone:
+        device.snmpStatus === 'ok'
+          ? 'ok'
+          : device.snmpStatus === 'timeout'
+            ? 'warn'
+            : 'muted',
+    };
+  }
+
   if (device.category !== 'router') {
     return {
       label: 'IP Only',
@@ -423,6 +436,9 @@ export interface TrafficSamplePoint {
   inBytes?: number | null;
   outBytes?: number | null;
   counterWidth?: CounterWidth | null;
+  avgInBps?: number | null;
+  avgOutBps?: number | null;
+  sampleCount?: number | null;
 }
 
 export interface TrafficInterfaceStats {

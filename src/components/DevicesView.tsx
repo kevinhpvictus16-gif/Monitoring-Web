@@ -41,23 +41,7 @@ const CATEGORY_ICONS: Record<DeviceCategory, typeof Router> = {
   ups: BatteryCharging,
 };
 
-type DeviceSortKey = 'name' | 'ip' | 'status' | 'latency';
-
-function ipToNumber(ip: string): number {
-  const parts = ip.split('.').map((n) => Number.parseInt(n, 10));
-  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return 0;
-  return ((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3];
-}
-
-const STATUS_RANK: Record<string, number> = {
-  location_down: 0,
-  unreachable: 1,
-  slow: 2,
-  ping_blocked: 3,
-  up_unverified: 4,
-  unknown: 5,
-  up_verified: 6,
-};
+export type DeviceSortKey = 'name' | 'ip' | 'status' | 'latency';
 
 const INVENTORY_STATUS_FILTER_LABELS: Record<string, string> = {
   reachable: 'Terjangkau',
@@ -84,6 +68,9 @@ interface DevicesViewProps {
   pageSize: number;
   onPageChange: (page: number) => void;
   onPageSizeChange: (size: number) => void;
+  sortKey: DeviceSortKey | null;
+  sortDir: 'asc' | 'desc';
+  onSortChange: (key: DeviceSortKey | null, dir: 'asc' | 'desc') => void;
   onOpenAddModal: () => void;
   onEditDevice: (device: Device) => void;
   onDeleteDevice: (device: Device) => Promise<void>;
@@ -111,6 +98,9 @@ export function DevicesView({
   pageSize,
   onPageChange,
   onPageSizeChange,
+  sortKey,
+  sortDir,
+  onSortChange,
   onOpenAddModal,
   onEditDevice,
   onDeleteDevice,
@@ -124,8 +114,6 @@ export function DevicesView({
   const [probingId, setProbingId] = useState<number | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [copiedId, setCopiedId] = useState<number | null>(null);
-  const [sortKey, setSortKey] = useState<DeviceSortKey | null>(null);
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const tableCardRef = useRef<HTMLDivElement | null>(null);
 
   const rawDevices = data?.devices ?? [];
@@ -167,37 +155,19 @@ export function DevicesView({
     tableCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const devices = useMemo(() => {
-    if (!sortKey) return rawDevices;
-    const copy = [...rawDevices];
-    copy.sort((a, b) => {
-      let cmp = 0;
-      if (sortKey === 'name') {
-        cmp = a.name.localeCompare(b.name, 'id');
-      } else if (sortKey === 'ip') {
-        cmp = ipToNumber(a.ipAddress) - ipToNumber(b.ipAddress);
-      } else if (sortKey === 'status') {
-        cmp = (STATUS_RANK[a.lastStatus] ?? 9) - (STATUS_RANK[b.lastStatus] ?? 9);
-      } else if (sortKey === 'latency') {
-        const la = a.lastLatencyMs ?? Number.MAX_SAFE_INTEGER;
-        const lb = b.lastLatencyMs ?? Number.MAX_SAFE_INTEGER;
-        cmp = la - lb;
-      }
-      return sortDir === 'asc' ? cmp : -cmp;
-    });
-    return copy;
-  }, [rawDevices, sortKey, sortDir]);
+  // Sorting is handled by the server so it applies to the whole result set,
+  // not just the current page.
+  const devices = rawDevices;
 
   const toggleSort = (key: DeviceSortKey) => {
     if (sortKey === key) {
       if (sortDir === 'asc') {
-        setSortDir('desc');
+        onSortChange(key, 'desc');
       } else {
-        setSortKey(null);
+        onSortChange(null, 'asc');
       }
     } else {
-      setSortKey(key);
-      setSortDir('asc');
+      onSortChange(key, 'asc');
     }
   };
 
@@ -242,7 +212,8 @@ export function DevicesView({
     try {
       await onProbeSingle(device);
     } finally {
-      setProbingId(null);
+      // Do not clear another device's in-flight probe indicator.
+      setProbingId((prev) => (prev === device.id ? null : prev));
     }
   };
 
@@ -256,34 +227,28 @@ export function DevicesView({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header action bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <h2 className="text-lg sm:text-xl font-display font-bold text-[#1E293B] dark:text-slate-50 tracking-tight">
-          Kelola Perangkat
-        </h2>
-
-        {userRole === 'admin' && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleSeed}
-              disabled={seeding}
-              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 shadow-xs rounded-lg hover:bg-[#EDF7F1] hover:border-[#A7DFC0] dark:text-slate-200 dark:bg-[#132033] dark:border-[#1E2F47] dark:hover:bg-[#1E314D] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
-            >
-              {seeding ? 'Membuat Contoh...' : 'Isi Contoh Lab'}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenAddModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] shadow-xs active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Perangkat</span>
-            </button>
-          </div>
-        )}
-      </div>
+    <div className="space-y-5">
+      {/* Header action bar (Admin only — page title already in top bar) */}
+      {userRole === 'admin' && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={handleSeed}
+            disabled={seeding}
+            className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 shadow-xs rounded-lg hover:bg-slate-50 hover:border-slate-400 dark:text-slate-200 dark:bg-[#132033] dark:border-[#1E2F47] dark:hover:bg-[#1E314D] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
+          >
+            {seeding ? 'Membuat Contoh...' : 'Isi Contoh Lab'}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenAddModal}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] shadow-xs active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Tambah Perangkat</span>
+          </button>
+        </div>
+      )}
 
       {/* Category filter cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -297,7 +262,7 @@ export function DevicesView({
               onClick={() => onCategoryFilterChange(active ? 'all' : cat)}
               className={`group text-left p-3.5 rounded-xl border transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.98] cursor-pointer ${
                 active
-                  ? 'bg-[#EDF7F1] border-[#1B6B3A] ring-2 ring-[#1B6B3A]/20 shadow-sm text-[#1E293B] dark:bg-[#112B20] dark:border-[#276E4A] dark:text-slate-50'
+                  ? 'bg-[#EFF6FF]/75 border-[#0A589C] ring-2 ring-[#0A589C]/15 shadow-sm text-[#1E293B] dark:bg-[#0A589C]/20 dark:border-[#3B82F6]/60 dark:ring-[#3B82F6]/20 dark:text-slate-50'
                   : 'bg-white border-[#E2E8F0] shadow-xs hover:bg-slate-50/70 hover:border-slate-300 text-[#1E293B]'
               }`}
             >
@@ -306,8 +271,8 @@ export function DevicesView({
                   <span
                     className={`w-8 h-8 rounded-lg flex items-center justify-center border transition-colors shrink-0 ${
                       active
-                        ? 'bg-[#1B6B3A] border-[#1B6B3A] text-[#F2B705] dark:bg-[#1B6B3A] dark:border-[#276E4A] dark:text-[#F2B705]'
-                        : 'bg-slate-50 border-[#E2E8F0] text-slate-600 group-hover:text-[#1B6B3A] group-hover:border-[#A7DFC0] group-hover:bg-[#EDF7F1] dark:group-hover:text-[#4ADE80] dark:group-hover:border-[#276E4A] dark:group-hover:bg-[#112B20]'
+                        ? 'bg-[#0A589C] border-[#0A589C] text-white dark:bg-[#1D4ED8] dark:border-[#3B82F6]/60 dark:text-white'
+                        : 'bg-slate-50 border-[#E2E8F0] text-slate-600 group-hover:text-[#0A589C] group-hover:border-[#BFDBFE] group-hover:bg-[#EFF6FF] dark:group-hover:text-[#60A5FA] dark:group-hover:border-[#2C4364] dark:group-hover:bg-[#182840]'
                     }`}
                   >
                     <Icon className="w-4 h-4" />
@@ -317,7 +282,7 @@ export function DevicesView({
                   </p>
                 </div>
                 {active && (
-                  <span className="text-[11px] font-semibold text-[#1B6B3A] dark:text-[#4ADE80] shrink-0">
+                  <span className="text-[11px] font-semibold text-[#0A589C] dark:text-[#60A5FA] shrink-0">
                     Aktif
                   </span>
                 )}
@@ -342,7 +307,7 @@ export function DevicesView({
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder="Cari nama, IP, atau lokasi..."
                 aria-label="Cari perangkat jaringan"
-                className="pl-8 pr-7 py-1.5 text-xs border border-slate-300 rounded-lg w-full sm:w-60 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-shadow"
+                className="pl-8 pr-7 py-1.5 text-xs border border-slate-300 rounded-lg w-full sm:w-60 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-shadow"
               />
               {search && (
                 <button

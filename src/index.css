@@ -62,7 +62,7 @@
   }
 
   aside button:focus-visible {
-    outline: 2px solid #f2b705;
+    outline: 2px solid #93c5fd;
     outline-offset: 2px;
   }
 }
@@ -134,7 +134,7 @@ html.dark a:focus-visible,
 html.dark input:focus-visible,
 html.dark select:focus-visible,
 html.dark textarea:focus-visible {
-  outline: 2px solid #f2b705;
+  outline: 2px solid #60a5fa;
   outline-offset: 2px;
 }
 
@@ -206,11 +206,11 @@ html.dark [class~="text-slate-600"] {
 }
 
 html.dark [class~="text-slate-500"] {
-  color: #8295b0 !important;
+  color: #8b9db8 !important;
 }
 
 html.dark [class~="text-slate-400"] {
-  color: #647896 !important;
+  color: #7387a6 !important;
 }
 
 html.dark [class~="text-slate-300"] {

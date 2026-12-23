@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { resolve4 } from 'node:dns/promises';
+import { lookup as dnsLookup, resolve4 } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -136,6 +136,84 @@ export function validateTargetIpv4(ip: string): { valid: boolean; reason?: strin
     };
   }
   return { valid: true };
+}
+
+export function isPrivateOrInternalIp(rawIp: string): boolean {
+  const cleaned = rawIp.trim().replace(/^\[|\]$/g, '').split('%')[0];
+  const lower = cleaned.toLowerCase();
+
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1)
+  if (lower.startsWith('::ffff:')) {
+    return isPrivateOrInternalIp(lower.slice('::ffff:'.length));
+  }
+
+  if (net.isIPv4(cleaned)) {
+    const [a, b] = cleaned.split('.').map(Number);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a === 169 && b === 254) return true; // Link-local / Cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+    if (a === 192 && b === 168) return true; // RFC1918
+    if (a === 198 && (b === 18 || b === 19)) return true; // Benchmark
+    if (a >= 224) return true; // Multicast / reserved
+    return false;
+  }
+
+  if (net.isIPv6(cleaned)) {
+    if (lower === '::' || lower === '::1') return true;
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return true; // ULA fc00::/7
+    if (
+      lower.startsWith('fe8') ||
+      lower.startsWith('fe9') ||
+      lower.startsWith('fea') ||
+      lower.startsWith('feb')
+    ) {
+      return true; // Link-local fe80::/10
+    }
+    if (lower.startsWith('ff')) return true; // Multicast
+    return false;
+  }
+
+  return true;
+}
+
+export function validatePublicInternetUrl(
+  rawUrl: string,
+): { valid: true; url: string } | { valid: false; reason: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: true, url: 'https://www.google.com/generate_204' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, reason: 'Format URL uji internet tidak valid.' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { valid: false, reason: 'URL uji internet wajib memakai protokol http atau https.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { valid: false, reason: 'URL uji internet tidak boleh menyertakan kredensial.' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return { valid: false, reason: 'Host lokal atau internal tidak diizinkan untuk uji internet.' };
+  }
+  const unwrapped = host.replace(/^\[|\]$/g, '');
+  if (net.isIP(unwrapped) && isPrivateOrInternalIp(unwrapped)) {
+    return {
+      valid: false,
+      reason: 'Alamat IP privat, loopback, atau metadata tidak diizinkan untuk uji internet.',
+    };
+  }
+  return { valid: true, url: parsed.toString() };
 }
 
 function parseSnmpString(val: unknown): string | null {
@@ -436,15 +514,56 @@ async function probeDns(target: string): Promise<ProbeStepResult> {
   }
 }
 
+async function assertPublicHttpDestination(urlStr: string): Promise<URL> {
+  const check = validatePublicInternetUrl(urlStr);
+  if (!check.valid) {
+    throw new Error(check.reason);
+  }
+  const parsed = new URL(check.url);
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(hostname)) {
+    if (isPrivateOrInternalIp(hostname)) {
+      throw new Error('Target IP internal tidak diizinkan.');
+    }
+    return parsed;
+  }
+  const resolved = await dnsLookup(hostname, { all: true });
+  if (resolved.length === 0) {
+    throw new Error('DNS host URL uji internet tidak ditemukan.');
+  }
+  for (const entry of resolved) {
+    if (isPrivateOrInternalIp(entry.address)) {
+      throw new Error('Host uji internet mengarah ke alamat internal yang diblokir.');
+    }
+  }
+  return parsed;
+}
+
 async function probeHttp(url: string): Promise<ProbeStepResult> {
   const started = Date.now();
   try {
-    const response = await fetch(url, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+    let currentUrl = (await assertPublicHttpDestination(url)).toString();
+    let response: globalThis.Response | null = null;
+
+    for (let hop = 0; hop <= 3; hop++) {
+      response = await fetch(currentUrl, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(5000),
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location || hop === 3) {
+          throw new Error(`Redirect HTTP ${response.status} melebihi batas`);
+        }
+        const nextUrl = new URL(location, currentUrl).toString();
+        currentUrl = (await assertPublicHttpDestination(nextUrl)).toString();
+        continue;
+      }
+      break;
+    }
+
+    if (!response || !response.ok) {
+      throw new Error(`HTTP ${response?.status ?? 'gagal'}`);
     }
     return {
       probeType: 'http',
@@ -1254,7 +1373,9 @@ function matchesExpectedIdentity(
   const exp = (expected ?? '').trim().toLowerCase();
   const act = (actual ?? '').trim().toLowerCase();
   if (!exp || !act) return false;
-  return act.includes(exp) || exp.includes(act);
+  // One-directional: the reported sysName may carry a domain/suffix, but a
+  // short actual name must never "verify" a longer expected identity.
+  return act === exp || act.includes(exp);
 }
 
 function evaluateSimulationDevice(
@@ -1914,7 +2035,8 @@ export async function sendTelegramNotification(
       lastDetail = `Telegram API HTTP ${resp.status}: ${errBody.slice(0, 180)}`;
       if (resp.status !== 429 && resp.status < 500) break;
     } catch (err) {
-      lastDetail = err instanceof Error ? err.message : 'Gagal menghubungi Telegram API';
+      const rawMsg = err instanceof Error ? err.message : 'Gagal menghubungi Telegram API';
+      lastDetail = botToken ? rawMsg.split(botToken).join('[REDACTED]') : rawMsg;
     }
     if (attempt < 2) {
       await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
@@ -2056,10 +2178,7 @@ async function notifyUpsPowerTransition(
     }`,
   ];
 
-  if (
-    prevDevice.upsOutputSource === 'Normal (PLN)' &&
-    isOnBattery
-  ) {
+  if (!wasOnBattery && isOnBattery) {
     await sendTelegramNotification(
       buildTelegramAlertMessage({
         ...common,
@@ -2123,6 +2242,11 @@ export async function persistAndNotifySingleProbe(
     })
     .where(eq(devices.id, prevDevice.id))
     .returning();
+
+  if (!updated) {
+    // Device was deleted while this probe was running; nothing to persist.
+    return prevDevice;
+  }
 
   const isTransition =
     prevDevice.lastStatus !== 'unknown' && prevDevice.lastStatus !== updated.lastStatus;
@@ -2377,6 +2501,11 @@ export async function runFullPollCycle(): Promise<{
         })
         .where(eq(devices.id, prev.id))
         .returning();
+
+      if (!updated) {
+        // Device was deleted during this poll cycle; skip the remaining work.
+        continue;
+      }
 
       const isTransition = prev.lastStatus !== 'unknown' && prev.lastStatus !== updated.lastStatus;
 

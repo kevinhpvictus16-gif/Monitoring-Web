@@ -295,10 +295,11 @@ function insertGapsAndComputeUpsStats(
 
   for (const row of rawRows) {
     const tMs = new Date(row.recordedAt).getTime();
-    if (prevTimeMs !== null && tMs - prevTimeMs > GAP_THRESHOLD_MS) {
+    const hasTimeGap = prevTimeMs !== null && tMs - prevTimeMs > GAP_THRESHOLD_MS;
+    if (hasTimeGap) {
       gapCount++;
       pointsWithGaps.push({
-        recordedAt: new Date(prevTimeMs + 60_000).toISOString(),
+        recordedAt: new Date(prevTimeMs! + 60_000).toISOString(),
         batteryVoltageV: null,
         inputVoltageV: null,
         outputVoltageV: null,
@@ -312,7 +313,9 @@ function insertGapsAndComputeUpsStats(
     const iv = row.inputVoltageV ?? null;
     const ov = row.outputVoltageV ?? null;
 
-    if (bv === null && iv === null && ov === null) {
+    // Count an empty row as a gap only when it is not already part of the
+    // time gap counted above (avoids double counting the same outage).
+    if (!hasTimeGap && bv === null && iv === null && ov === null) {
       gapCount++;
     }
     if (row.outputSource === 'Baterai') {

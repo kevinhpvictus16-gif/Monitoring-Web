@@ -9,13 +9,39 @@ import type {
   DashboardDonutCategoryKey,
 } from '../types/monitoring';
 
-interface DashboardChartsProps {
+interface IncidentHistoryCardProps {
   data: DashboardChartsResponse | null;
   loading: boolean;
   error: string | null;
   range: DashboardChartRange;
   onRangeChange: (nextRange: DashboardChartRange) => void;
   onRetry: () => void;
+}
+
+interface DeviceCompositionCardProps {
+  data: DashboardChartsResponse | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}
+
+function useIsDarkMode(): boolean {
+  const [isDark, setIsDark] = useState(() =>
+    document.documentElement.classList.contains('dark'),
+  );
+
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      setIsDark(document.documentElement.classList.contains('dark'));
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  return isDark;
 }
 
 const DONUT_CATEGORY_META: Record<
@@ -90,12 +116,12 @@ const IncidentBarChart = memo(function IncidentBarChart({
 
   return (
     <div
-      className="relative w-full h-[200px] pt-3 pb-6 pl-8 pr-2 select-none"
+      className="relative w-full flex-1 min-h-[240px] lg:min-h-[300px] pt-4 pb-6 pl-8 pr-2 select-none flex flex-col"
       aria-label="Grafik batang riwayat gangguan"
       onMouseLeave={() => setHoveredIdx(null)}
     >
       {/* Plot Area */}
-      <div className="relative w-full h-full">
+      <div className="relative w-full flex-1">
         {/* Horizontal dashed gridlines & Y-axis labels */}
         {yTicks.map((tick) => {
           const bottomPct = maxVal > 0 ? (tick / maxVal) * 100 : 0;
@@ -120,7 +146,7 @@ const IncidentBarChart = memo(function IncidentBarChart({
         })}
 
         {/* Bars aligned to baseline y = 0 */}
-        <div className="relative z-10 flex items-stretch justify-between w-full h-full">
+        <div className="absolute inset-0 z-10 flex items-stretch justify-between">
           {trends.map((pt, idx) => {
             const total = pt.unreachable + pt.slow;
             const redPct = maxVal > 0 ? (pt.unreachable / maxVal) * 100 : 0;
@@ -249,34 +275,173 @@ const IncidentBarChart = memo(function IncidentBarChart({
   );
 });
 
-export function DashboardCharts({
+export function IncidentHistoryCard({
   data,
   loading,
   error,
   range,
   onRangeChange,
   onRetry,
-}: DashboardChartsProps) {
-  const [hoveredCategory, setHoveredCategory] =
-    useState<DashboardDonutCategoryKey | null>(null);
-  const [isDark, setIsDark] = useState(() =>
-    document.documentElement.classList.contains('dark'),
-  );
-
-  useEffect(() => {
-    const observer = new MutationObserver(() => {
-      setIsDark(document.documentElement.classList.contains('dark'));
-    });
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class'],
-    });
-    return () => observer.disconnect();
-  }, []);
-
+}: IncidentHistoryCardProps) {
+  const isDark = useIsDarkMode();
   const trends = data?.trends ?? [];
   const totals = data?.totals ?? { unreachable: 0, slow: 0 };
   const hasTrendIncidents = totals.unreachable > 0 || totals.slow > 0;
+
+  const trendProgress = useMountEaseOut(hasTrendIncidents, 700, 120);
+  const animatedUnreachable = Math.round(totals.unreachable * trendProgress);
+  const animatedSlow = Math.round(totals.slow * trendProgress);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+      className="w-full flex-1 bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl p-5 sm:p-6 flex flex-col"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3 shrink-0">
+        <div>
+          <h2 className="text-sm font-display font-bold text-[#1E293B] dark:text-slate-50">
+            Riwayat Gangguan
+          </h2>
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            {error ? (
+              'Gagal memuat riwayat gangguan'
+            ) : hasTrendIncidents ? (
+              <>
+                <span className="text-[#DC2626] dark:text-[#F87171] font-medium">
+                  {animatedUnreachable} tidak terjangkau
+                </span>
+                <span className="mx-1.5 text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-[#D97706] dark:text-[#FBBF24] font-medium">
+                  {animatedSlow} lambat
+                </span>
+              </>
+            ) : (
+              `Stabil dalam ${range === '7d' ? '7 hari' : '24 jam'} terakhir`
+            )}
+          </p>
+        </div>
+
+        <div
+          className="inline-flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-[#0D1A2B] rounded-lg"
+          role="group"
+          aria-label="Rentang waktu riwayat gangguan"
+        >
+          {[
+            { id: '24h' as const, label: '24 Jam' },
+            { id: '7d' as const, label: '7 Hari' },
+          ].map((opt) => {
+            const active = range === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onRangeChange(opt.id)}
+                aria-pressed={active}
+                className={`relative px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'text-[#0A589C] dark:text-white font-semibold'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="incidentRangePill"
+                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute inset-0 bg-white dark:bg-[#0A589C] rounded-md shadow-xs"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10">{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="mt-4 flex-1 flex flex-col">
+        <AnimatePresence mode="wait">
+          {loading && !data ? (
+            <motion.div
+              key="trend-loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="flex-1 min-h-[240px] lg:min-h-[300px] bg-slate-100/70 dark:bg-[#182840] rounded-lg animate-pulse"
+            />
+          ) : error ? (
+            <motion.div
+              key="trend-error"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="flex-1 min-h-[240px] lg:min-h-[300px] flex flex-col items-center justify-center text-center gap-2 px-4"
+            >
+              <BarChart3 className="w-7 h-7 text-slate-300 dark:text-slate-600" />
+              <p className="text-xs text-slate-500 dark:text-slate-400">{error}</p>
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#182840] border border-slate-300 dark:border-[#243854] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E314D] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Coba Lagi</span>
+              </button>
+            </motion.div>
+          ) : !hasTrendIncidents ? (
+            <motion.div
+              key={`trend-empty-${range}`}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="flex-1 min-h-[240px] lg:min-h-[300px] flex flex-col items-center justify-center text-center gap-1.5 px-4"
+            >
+              <CheckCircle2 className="w-7 h-7 text-[#16A34A] dark:text-[#4ADE80]" />
+              <p className="text-xs font-semibold text-[#1E293B] dark:text-slate-100">
+                Tidak ada gangguan tercatat
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Belum ada kejadian terputus atau lambat dalam{' '}
+                {range === '7d' ? '7 hari' : '24 jam'} terakhir.
+              </p>
+            </motion.div>
+          ) : (
+            <motion.div
+              key={`trend-chart-${range}`}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="flex-1 flex flex-col"
+            >
+              <IncidentBarChart
+                trends={trends}
+                range={range}
+                isDark={isDark}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </motion.div>
+  );
+}
+
+export function DeviceCompositionCard({
+  data,
+  loading,
+  error,
+  onRetry,
+}: DeviceCompositionCardProps) {
+  const [hoveredCategory, setHoveredCategory] =
+    useState<DashboardDonutCategoryKey | null>(null);
+  const isDark = useIsDarkMode();
 
   const categories: DashboardCategoryItem[] = useMemo(() => {
     const byKey = new Map<DashboardDonutCategoryKey, number>();
@@ -299,15 +464,10 @@ export function DashboardCharts({
   const donutProgress = useMountEaseOut(hasDonutData, 720, 200);
   const animatedTotalUnits = Math.round(totalUnits * donutProgress);
 
-  const trendProgress = useMountEaseOut(hasTrendIncidents, 700, 120);
-  const animatedUnreachable = Math.round(totals.unreachable * trendProgress);
-  const animatedSlow = Math.round(totals.slow * trendProgress);
-
-  // Precompute SVG donut slice geometry
-  const donutSize = 160;
+  const donutSize = 144;
   const donutCenter = donutSize / 2;
-  const donutRadius = 60;
-  const donutStroke = 18;
+  const donutRadius = 54;
+  const donutStroke = 16;
   const donutCircumference = 2 * Math.PI * donutRadius;
 
   const donutSlices = useMemo(() => {
@@ -321,7 +481,6 @@ export function DashboardCharts({
       cumulativeFrac += frac;
       const offsetPx = startFrac * donutCircumference;
       const fullLen = frac * donutCircumference;
-      // Scale the separator down for tiny slices so they stay visible.
       const gapPx = active.length > 1 ? Math.min(2, fullLen * 0.25) : 0;
       const visibleLen = Math.max(0, fullLen - gapPx);
       const meta = DONUT_CATEGORY_META[item.key];
@@ -351,345 +510,200 @@ export function DashboardCharts({
   const revealedCircumference = donutProgress * donutCircumference;
 
   return (
-    <section
-      className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch"
-      aria-label="Grafik ringkasan jaringan"
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.4, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+      className="flex-1 bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl p-5 sm:p-6 flex flex-col justify-between relative"
     >
-      {/* Left Chart (7 cols): Riwayat Gangguan */}
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, delay: 0.09, ease: [0.22, 1, 0.36, 1] }}
-        className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-xl p-5 flex flex-col justify-between"
-      >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-display font-bold text-[#1E293B]">
-              Riwayat Gangguan
-            </h2>
-            <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-              {error ? (
-                'Gagal memuat riwayat gangguan'
-              ) : hasTrendIncidents ? (
-                <>
-                  <span className="text-[#DC2626] font-medium">
-                    {animatedUnreachable} tidak terjangkau
-                  </span>
-                  <span className="mx-1.5 text-slate-300" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="text-[#D97706] font-medium">
-                    {animatedSlow} lambat
-                  </span>
-                </>
-              ) : (
-                `Stabil dalam ${range === '7d' ? '7 hari' : '24 jam'} terakhir`
-              )}
-            </p>
-          </div>
-
-          <div
-            className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg"
-            role="group"
-            aria-label="Rentang waktu riwayat gangguan"
-          >
-            {[
-              { id: '24h' as const, label: '24 Jam' },
-              { id: '7d' as const, label: '7 Hari' },
-            ].map((opt) => {
-              const active = range === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onRangeChange(opt.id)}
-                  aria-pressed={active}
-                  className={`relative px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'text-[#0A589C] dark:text-white font-semibold'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="incidentRangePill"
-                      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                      className="absolute inset-0 bg-white dark:bg-[#0A589C] rounded-md shadow-xs"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="relative z-10">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-display font-bold text-[#1E293B] dark:text-slate-50">
+            Komposisi Jenis Perangkat
+          </h2>
+          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            Sebaran unit berdasarkan kategori
+          </p>
         </div>
+      </div>
 
-        <div className="mt-3">
-          <AnimatePresence mode="wait">
-            {loading && !data ? (
-              <motion.div
-                key="trend-loading"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.18 }}
-                className="h-[200px] bg-slate-100/70 rounded-lg animate-pulse"
-              />
-            ) : error ? (
-              <motion.div
-                key="trend-error"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                className="h-[200px] flex flex-col items-center justify-center text-center gap-2 px-4"
-              >
-                <BarChart3 className="w-7 h-7 text-slate-300" />
-                <p className="text-xs text-slate-500">{error}</p>
-                <button
-                  type="button"
-                  onClick={onRetry}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Coba Lagi</span>
-                </button>
-              </motion.div>
-            ) : !hasTrendIncidents ? (
-              <motion.div
-                key={`trend-empty-${range}`}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-                className="h-[200px] flex flex-col items-center justify-center text-center gap-1.5 px-4"
-              >
-                <CheckCircle2 className="w-7 h-7 text-[#16A34A]" />
-                <p className="text-xs font-semibold text-[#1E293B]">
-                  Tidak ada gangguan tercatat
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  Belum ada kejadian terputus atau lambat dalam{' '}
-                  {range === '7d' ? '7 hari' : '24 jam'} terakhir.
-                </p>
-              </motion.div>
-            ) : (
-              <motion.div
-                key={`trend-chart-${range}`}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              >
-                <IncidentBarChart
-                  trends={trends}
-                  range={range}
-                  isDark={isDark}
+      <div className="mt-4 flex-1 flex items-center">
+        {loading && !data ? (
+          <div className="w-full min-h-[168px] flex items-center justify-center gap-6">
+            <div className="w-32 h-32 rounded-full bg-slate-100/70 dark:bg-[#182840] animate-pulse shrink-0" />
+            <div className="flex-1 space-y-2.5">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-4 bg-slate-100/70 dark:bg-[#182840] rounded animate-pulse"
                 />
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-      </motion.div>
-
-      {/* Right Chart (5 cols): Diagram Donat - Komposisi Jenis Perangkat */}
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
-        className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-xl p-5 flex flex-col justify-between relative"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-display font-bold text-[#1E293B]">
-              Komposisi Jenis Perangkat
-            </h2>
-            <p className="mt-0.5 text-[11px] text-slate-500">
-              Sebaran unit berdasarkan kategori
+              ))}
+            </div>
+          </div>
+        ) : error ? (
+          <div className="w-full min-h-[168px] flex flex-col items-center justify-center text-center gap-2 px-4">
+            <PieChart className="w-7 h-7 text-slate-300 dark:text-slate-600" />
+            <p className="text-xs text-slate-500 dark:text-slate-400">{error}</p>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#182840] border border-slate-300 dark:border-[#243854] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E314D] cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Coba Lagi</span>
+            </button>
+          </div>
+        ) : totalUnits === 0 ? (
+          <div className="w-full min-h-[168px] flex flex-col items-center justify-center text-center gap-1.5 px-4">
+            <PieChart className="w-7 h-7 text-slate-300 dark:text-slate-600" />
+            <p className="text-xs font-semibold text-[#1E293B] dark:text-slate-100">
+              Belum ada perangkat terdaftar
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Tambahkan perangkat untuk melihat komposisi kategori unit.
             </p>
           </div>
-        </div>
+        ) : (
+          <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-5">
+            {/* Donut Ring + Center Count-Up */}
+            <div
+              className="relative w-[144px] h-[144px] shrink-0 flex items-center justify-center"
+              onMouseLeave={() => setHoveredCategory(null)}
+            >
+              <svg
+                width={donutSize}
+                height={donutSize}
+                viewBox={`0 0 ${donutSize} ${donutSize}`}
+                role="img"
+                aria-label={`Diagram donat komposisi jenis perangkat, total ${totalUnits} unit`}
+                className="overflow-visible"
+              >
+                <circle
+                  cx={donutCenter}
+                  cy={donutCenter}
+                  r={donutRadius}
+                  fill="none"
+                  stroke={isDark ? '#1E2F47' : '#E2E8F0'}
+                  strokeWidth={donutStroke}
+                />
+                <g transform={`rotate(-90 ${donutCenter} ${donutCenter})`}>
+                  {donutSlices.map((slice) => {
+                    const drawLen =
+                      revealedCircumference <= slice.offsetPx
+                        ? 0
+                        : Math.min(
+                            slice.visibleLen,
+                            revealedCircumference - slice.offsetPx,
+                          );
+                    const isHovered = hoveredCategory === slice.key;
+                    const isDimmed = hoveredCategory !== null && !isHovered;
 
-        <div className="mt-3 flex-1 flex items-center">
-          {loading && !data ? (
-            <div className="w-full h-[200px] flex items-center justify-center gap-6">
-              <div className="w-36 h-36 rounded-full bg-slate-100/70 animate-pulse shrink-0" />
-              <div className="flex-1 space-y-2.5">
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-4 bg-slate-100/70 rounded animate-pulse"
-                  />
-                ))}
+                    return (
+                      <circle
+                        key={slice.key}
+                        cx={donutCenter}
+                        cy={donutCenter}
+                        r={donutRadius}
+                        fill="none"
+                        stroke={slice.color}
+                        strokeWidth={isHovered ? donutStroke + 3 : donutStroke}
+                        strokeDasharray={`${drawLen} ${donutCircumference}`}
+                        strokeDashoffset={-slice.offsetPx}
+                        strokeLinecap="butt"
+                        opacity={isDimmed ? 0.35 : 1}
+                        tabIndex={0}
+                        aria-label={`${slice.label}: ${slice.count} unit (${slice.pctLabel})`}
+                        onMouseEnter={() => setHoveredCategory(slice.key)}
+                        onFocus={() => setHoveredCategory(slice.key)}
+                        onBlur={() => setHoveredCategory(null)}
+                        className="cursor-pointer transition-[stroke-width,opacity] duration-150 focus:outline-none"
+                      />
+                    );
+                  })}
+                </g>
+              </svg>
+
+              {/* Center Label & Count-Up */}
+              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-2">
+                <span className="text-2xl font-display font-bold text-[#1E293B] dark:text-slate-50 tabular-nums leading-none tracking-tight">
+                  {animatedTotalUnits}
+                </span>
+                <span className="mt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                  Total Unit
+                </span>
               </div>
-            </div>
-          ) : error ? (
-            <div className="w-full h-[200px] flex flex-col items-center justify-center text-center gap-2 px-4">
-              <PieChart className="w-7 h-7 text-slate-300" />
-              <p className="text-xs text-slate-500">{error}</p>
-              <button
-                type="button"
-                onClick={onRetry}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Coba Lagi</span>
-              </button>
-            </div>
-          ) : totalUnits === 0 ? (
-            <div className="w-full h-[200px] flex flex-col items-center justify-center text-center gap-1.5 px-4">
-              <PieChart className="w-7 h-7 text-slate-300" />
-              <p className="text-xs font-semibold text-[#1E293B]">
-                Belum ada perangkat terdaftar
-              </p>
-              <p className="text-[11px] text-slate-500">
-                Tambahkan perangkat untuk melihat komposisi kategori unit.
-              </p>
-            </div>
-          ) : (
-            <div className="w-full min-h-[200px] flex flex-col sm:flex-row items-center justify-between gap-5">
-              {/* Donut Ring + Center Count-Up */}
-              <div
-                className="relative w-[160px] h-[160px] shrink-0 flex items-center justify-center"
-                onMouseLeave={() => setHoveredCategory(null)}
-              >
-                <svg
-                  width={donutSize}
-                  height={donutSize}
-                  viewBox={`0 0 ${donutSize} ${donutSize}`}
-                  role="img"
-                  aria-label={`Diagram donat komposisi jenis perangkat, total ${totalUnits} unit`}
-                  className="overflow-visible"
+
+              {/* Smooth Hover Tooltip */}
+              {hoveredInfo && (
+                <div
+                  role="status"
+                  className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 -translate-y-full z-20 px-2.5 py-1.5 rounded-lg bg-[#0D1A2B] dark:bg-[#08101C] border border-[#2C4364] text-slate-100 shadow-md whitespace-nowrap text-[11px] flex items-center gap-2"
                 >
-                  <circle
-                    cx={donutCenter}
-                    cy={donutCenter}
-                    r={donutRadius}
-                    fill="none"
-                    stroke={isDark ? '#1E2F47' : '#E2E8F0'}
-                    strokeWidth={donutStroke}
+                  <span
+                    className="w-2 h-2 rounded-xs shrink-0"
+                    style={{ backgroundColor: hoveredInfo.color }}
+                    aria-hidden="true"
                   />
-                  <g transform={`rotate(-90 ${donutCenter} ${donutCenter})`}>
-                    {donutSlices.map((slice) => {
-                      const drawLen =
-                        revealedCircumference <= slice.offsetPx
-                          ? 0
-                          : Math.min(
-                              slice.visibleLen,
-                              revealedCircumference - slice.offsetPx,
-                            );
-                      const isHovered = hoveredCategory === slice.key;
-                      const isDimmed =
-                        hoveredCategory !== null && !isHovered;
-
-                      return (
-                        <circle
-                          key={slice.key}
-                          cx={donutCenter}
-                          cy={donutCenter}
-                          r={donutRadius}
-                          fill="none"
-                          stroke={slice.color}
-                          strokeWidth={isHovered ? donutStroke + 3 : donutStroke}
-                          strokeDasharray={`${drawLen} ${donutCircumference}`}
-                          strokeDashoffset={-slice.offsetPx}
-                          strokeLinecap="butt"
-                          opacity={isDimmed ? 0.35 : 1}
-                          tabIndex={0}
-                          aria-label={`${slice.label}: ${slice.count} unit (${slice.pctLabel})`}
-                          onMouseEnter={() => setHoveredCategory(slice.key)}
-                          onFocus={() => setHoveredCategory(slice.key)}
-                          onBlur={() => setHoveredCategory(null)}
-                          className="cursor-pointer transition-[stroke-width,opacity] duration-150 focus:outline-none"
-                        />
-                      );
-                    })}
-                  </g>
-                </svg>
-
-                {/* Center Label & Count-Up */}
-                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-2">
-                  <span className="text-2xl font-display font-bold text-[#1E293B] tabular-nums leading-none tracking-tight">
-                    {animatedTotalUnits}
-                  </span>
-                  <span className="mt-1 text-[11px] font-medium text-slate-500 leading-none">
-                    Total Unit
+                  <span className="font-medium">{hoveredInfo.label}:</span>
+                  <span className="font-mono font-semibold tabular-nums">
+                    {hoveredInfo.count} unit ({hoveredInfo.pctLabel})
                   </span>
                 </div>
-
-                {/* Smooth Hover Tooltip */}
-                {hoveredInfo && (
-                  <div
-                    role="status"
-                    className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 -translate-y-full z-20 px-2.5 py-1.5 rounded-lg bg-[#0D1A2B] dark:bg-[#08101C] border border-[#2C4364] text-slate-100 shadow-md whitespace-nowrap text-[11px] flex items-center gap-2"
-                  >
-                    <span
-                      className="w-2 h-2 rounded-xs shrink-0"
-                      style={{ backgroundColor: hoveredInfo.color }}
-                      aria-hidden="true"
-                    />
-                    <span className="font-medium">{hoveredInfo.label}:</span>
-                    <span className="font-mono font-semibold tabular-nums">
-                      {hoveredInfo.count} unit ({hoveredInfo.pctLabel})
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* Clean Minimalist Legend */}
-              <ul
-                className="flex-1 w-full space-y-1.5"
-                aria-label="Legenda komposisi jenis perangkat"
-              >
-                {categories.map((item) => {
-                  const meta = DONUT_CATEGORY_META[item.key];
-                  const swatchColor = isDark ? meta.darkColor : meta.lightColor;
-                  const pctLabel = formatPctLabel(item.count, totalUnits);
-                  const isHovered = hoveredCategory === item.key;
-                  const isZero = item.count === 0;
-
-                  return (
-                    <li key={item.key}>
-                      <button
-                        type="button"
-                        onMouseEnter={() => setHoveredCategory(item.key)}
-                        onMouseLeave={() => setHoveredCategory(null)}
-                        onFocus={() => setHoveredCategory(item.key)}
-                        onBlur={() => setHoveredCategory(null)}
-                        className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left transition-colors cursor-pointer ${
-                          isHovered
-                            ? 'bg-slate-100 dark:bg-[#1E314D]'
-                            : 'hover:bg-slate-50 dark:hover:bg-[#182840]'
-                        } ${isZero ? 'opacity-55' : ''}`}
-                      >
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-2 h-2 rounded-xs shrink-0"
-                            style={{ backgroundColor: swatchColor }}
-                            aria-hidden="true"
-                          />
-                          <span className="text-xs font-medium text-slate-700 truncate">
-                            {item.label}
-                          </span>
-                        </span>
-                        <span className="flex items-center gap-2 shrink-0 tabular-nums">
-                          <span className="font-mono text-xs font-semibold text-[#1E293B]">
-                            {item.count}
-                          </span>
-                          <span className="text-[11px] text-slate-500 w-10 text-right">
-                            {pctLabel}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+              )}
             </div>
-          )}
-        </div>
-      </motion.div>
-    </section>
+
+            {/* Clean Minimalist Legend */}
+            <ul
+              className="flex-1 w-full space-y-1.5"
+              aria-label="Legenda komposisi jenis perangkat"
+            >
+              {categories.map((item) => {
+                const meta = DONUT_CATEGORY_META[item.key];
+                const swatchColor = isDark ? meta.darkColor : meta.lightColor;
+                const pctLabel = formatPctLabel(item.count, totalUnits);
+                const isHovered = hoveredCategory === item.key;
+                const isZero = item.count === 0;
+
+                return (
+                  <li key={item.key}>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setHoveredCategory(item.key)}
+                      onMouseLeave={() => setHoveredCategory(null)}
+                      onFocus={() => setHoveredCategory(item.key)}
+                      onBlur={() => setHoveredCategory(null)}
+                      className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left transition-colors cursor-pointer ${
+                        isHovered
+                          ? 'bg-slate-100 dark:bg-[#1E314D]'
+                          : 'hover:bg-slate-50 dark:hover:bg-[#182840]'
+                      } ${isZero ? 'opacity-55' : ''}`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2 h-2 rounded-xs shrink-0"
+                          style={{ backgroundColor: swatchColor }}
+                          aria-hidden="true"
+                        />
+                        <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
+                          {item.label}
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-2 shrink-0 tabular-nums">
+                        <span className="font-mono text-xs font-semibold text-[#1E293B] dark:text-slate-100">
+                          {item.count}
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 w-10 text-right">
+                          {pctLabel}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </div>
+    </motion.div>
   );
 }

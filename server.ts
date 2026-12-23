@@ -30,11 +30,13 @@ import {
   maskSecretValue,
 } from './src/lib/crypto.ts';
 import {
+  clearSessionCookie,
   hashPassword,
   isValidUsername,
   normalizeUsername,
   requireAdmin,
   requireAuth,
+  setSessionCookie,
   signSessionToken,
   toPublicAppUser,
   verifyPassword,
@@ -51,6 +53,7 @@ import {
   runFullPollCycle,
   sendTelegramNotification,
   startMonitorScheduler,
+  validatePublicInternetUrl,
   validateTargetIpv4,
 } from './src/services/monitorEngine.ts';
 import {
@@ -198,20 +201,6 @@ function toPublicTelegramSettings(row: typeof telegramSettings.$inferSelect) {
   };
 }
 
-function normalizeInternetUrl(value: unknown): string {
-  const raw = typeof value === 'string' ? value.trim() : '';
-  if (!raw) return 'https://www.google.com/generate_204';
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return 'https://www.google.com/generate_204';
-    }
-    return parsed.toString();
-  } catch {
-    return 'https://www.google.com/generate_204';
-  }
-}
-
 function resolveCategoryAndSwitchType(
   rawCategory: unknown,
   rawSwitchType: unknown,
@@ -271,6 +260,79 @@ const upload = multer({
     }
   },
 });
+
+function verifyUploadedFileMagic(filePath: string, mimeType: string): boolean {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(12);
+    const bytesRead = fs.readSync(fd, buf, 0, 12, 0);
+    if (mimeType === 'image/jpeg') {
+      return bytesRead >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+    }
+    if (mimeType === 'image/png') {
+      return (
+        bytesRead >= 8 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47 &&
+        buf[4] === 0x0d &&
+        buf[5] === 0x0a &&
+        buf[6] === 0x1a &&
+        buf[7] === 0x0a
+      );
+    }
+    if (mimeType === 'image/webp') {
+      return (
+        bytesRead >= 12 &&
+        buf.toString('ascii', 0, 4) === 'RIFF' &&
+        buf.toString('ascii', 8, 12) === 'WEBP'
+      );
+    }
+    if (mimeType === 'application/pdf') {
+      return bytesRead >= 5 && buf.toString('ascii', 0, 5) === '%PDF-';
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close error
+      }
+    }
+  }
+}
+
+const AUTH_RATE_WINDOW_MS = 5 * 60 * 1000;
+const AUTH_RATE_MAX_ATTEMPTS = 25;
+const authAttemptMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkAuthRateLimit(req: express.Request): { allowed: boolean; retryAfterSec?: number } {
+  const now = Date.now();
+  if (authAttemptMap.size > 2000) {
+    for (const [key, entry] of authAttemptMap.entries()) {
+      if (now >= entry.resetAt) authAttemptMap.delete(key);
+    }
+  }
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const entry = authAttemptMap.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    authAttemptMap.set(ip, { count: 1, resetAt: now + AUTH_RATE_WINDOW_MS });
+    return { allowed: true };
+  }
+  if (entry.count >= AUTH_RATE_MAX_ATTEMPTS) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),
+    };
+  }
+  entry.count += 1;
+  return { allowed: true };
+}
 
 function resolveSafeUploadPath(fileName: string): string | null {
   if (!/^[a-zA-Z0-9_-]+\.(jpg|png|webp|pdf)$/.test(fileName)) {
@@ -483,14 +545,29 @@ async function runStartupMigrations(sqlPool: ReturnType<typeof createPool>) {
 
 async function startServer() {
   const app = express();
-  app.set('trust proxy', true);
+  app.disable('x-powered-by');
+  // Only trust X-Forwarded-* when explicitly configured (e.g. TRUST_PROXY=1
+  // behind a single reverse proxy). Trusting it by default lets any client
+  // forge req.ip and bypass the auth rate limiter.
+  const trustProxyRaw = process.env['TRUST_PROXY']?.trim();
+  if (trustProxyRaw) {
+    app.set(
+      'trust proxy',
+      /^\d+$/.test(trustProxyRaw) ? Number(trustProxyRaw) : trustProxyRaw,
+    );
+  }
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
   app.use(express.json({ limit: '2mb' }));
 
   assertSecretEncryptionConfigured();
   const sqlPool = createPool();
   await runStartupMigrations(sqlPool);
 
-  // Serve uploaded documentation files safely with strict path confinement
+  // Serve uploaded documentation files safely with strict path confinement and sandboxed CSP
   app.get('/api/uploads/:filename', requireAuth, (req, res) => {
     const safePath = resolveSafeUploadPath(req.params.filename);
     if (!safePath || !fs.existsSync(safePath)) {
@@ -498,6 +575,8 @@ async function startServer() {
       return;
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('Cache-Control', 'private, no-store');
     res.sendFile(safePath);
   });
 
@@ -520,6 +599,14 @@ async function startServer() {
   // One-time atomic bootstrap to create the first Admin account
   app.post('/api/auth/bootstrap', async (req, res) => {
     try {
+      const rate = checkAuthRateLimit(req);
+      if (!rate.allowed) {
+        res.status(429).json({
+          error: `Terlalu banyak percobaan. Coba lagi dalam ${rate.retryAfterSec ?? 60} detik.`,
+        });
+        return;
+      }
+
       const username = normalizeUsername(
         typeof req.body?.username === 'string' ? req.body.username : '',
       );
@@ -544,6 +631,11 @@ async function startServer() {
       }
 
       const created = await db.transaction(async (tx) => {
+        // Serialize concurrent bootstrap attempts; without this, two requests
+        // can both observe zero users under READ COMMITTED and create two admins.
+        if (sqlPool) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(771122)`);
+        }
         const [{ value: existingCount }] = await tx
           .select({ value: count() })
           .from(users);
@@ -572,6 +664,7 @@ async function startServer() {
       }
 
       const token = signSessionToken({ id: created.id, username: created.username });
+      setSessionCookie(req, res, token);
       res.status(201).json({ token, user: toPublicAppUser(created) });
     } catch (error) {
       console.error('Bootstrap admin failed:', error);
@@ -582,6 +675,14 @@ async function startServer() {
   // Username & Password login
   app.post('/api/auth/login', async (req, res) => {
     try {
+      const rate = checkAuthRateLimit(req);
+      if (!rate.allowed) {
+        res.status(429).json({
+          error: `Terlalu banyak percobaan login. Coba lagi dalam ${rate.retryAfterSec ?? 60} detik.`,
+        });
+        return;
+      }
+
       const username = normalizeUsername(
         typeof req.body?.username === 'string' ? req.body.username : '',
       );
@@ -611,11 +712,18 @@ async function startServer() {
       }
 
       const token = signSessionToken({ id: found[0].id, username: found[0].username });
+      setSessionCookie(req, res, token);
       res.json({ token, user: toPublicAppUser(found[0]) });
     } catch (error) {
       console.error('Login error:', error);
       res.status(500).json({ error: 'Gagal memproses login.' });
     }
+  });
+
+  // Clear HttpOnly session cookie on logout
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   // Change own password
@@ -1570,7 +1678,14 @@ async function startServer() {
         65535,
         Math.max(1, Number(req.body?.snmpPort ?? 161) || 161),
       );
-      const internetUrl = normalizeInternetUrl(req.body?.internetUrl);
+      const rawInternetUrl =
+        typeof req.body?.internetUrl === 'string' ? req.body.internetUrl.trim() : '';
+      const internetUrlCheck = validatePublicInternetUrl(rawInternetUrl);
+      if (!internetUrlCheck.valid) {
+        res.status(400).json({ error: internetUrlCheck.reason });
+        return;
+      }
+      const internetUrl = internetUrlCheck.url;
       const dnsTarget =
         typeof req.body?.dnsTarget === 'string' && req.body.dnsTarget.trim()
           ? req.body.dnsTarget.trim().slice(0, 253)
@@ -1847,7 +1962,13 @@ async function startServer() {
           updates.monitorProfile = req.body.monitorProfile;
         }
         if (req.body?.internetUrl !== undefined) {
-          updates.internetUrl = normalizeInternetUrl(req.body.internetUrl);
+          const rawUrl = typeof req.body.internetUrl === 'string' ? req.body.internetUrl.trim() : '';
+          const urlCheck = validatePublicInternetUrl(rawUrl);
+          if (!urlCheck.valid) {
+            res.status(400).json({ error: urlCheck.reason });
+            return;
+          }
+          updates.internetUrl = urlCheck.url;
         }
         if (typeof req.body?.dnsTarget === 'string') {
           const dnsTarget = req.body.dnsTarget.trim().slice(0, 253);
@@ -2751,6 +2872,16 @@ async function startServer() {
           return;
         }
 
+        if (!verifyUploadedFileMagic(req.file.path, req.file.mimetype)) {
+          if (fs.existsSync(req.file.path)) {
+            fs.unlinkSync(req.file.path);
+          }
+          res.status(400).json({
+            error: 'Isi file tidak cocok dengan format JPG, PNG, WEBP, atau PDF yang diizinkan.',
+          });
+          return;
+        }
+
         const existingTicket = await db
           .select({ id: tickets.id })
           .from(tickets)
@@ -3041,7 +3172,17 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  // Uploaded files must only be reachable through the authenticated
+  // /api/uploads/:filename route. Without this guard, the Vite dev middleware
+  // would serve them directly from the project-root uploads/ directory.
+  app.use('/uploads', (_req, res) => {
+    res.status(404).end();
+  });
+
+  const isProduction =
+    process.env.NODE_ENV === 'production' || process.argv.includes('--production');
+
+  if (!isProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

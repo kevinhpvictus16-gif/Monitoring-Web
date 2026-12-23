@@ -276,7 +276,8 @@ export function LocationsView({
     try {
       await onProbeSingle(device);
     } finally {
-      setProbingId(null);
+      // Do not clear another device's in-flight probe indicator.
+      setProbingId((prev) => (prev === device.id ? null : prev));
     }
   };
 
@@ -368,7 +369,7 @@ export function LocationsView({
                   onChange={(e) => setDeviceSearch(e.target.value)}
                   placeholder="Cari nama atau IP... (/)"
                   aria-label="Cari perangkat di lokasi ini"
-                  className="pl-8 pr-7 py-2 text-xs border border-slate-300 rounded-lg w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-shadow"
+                  className="pl-8 pr-7 py-2 text-xs border border-slate-300 rounded-lg w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-shadow"
                 />
                 {deviceSearch && (
                   <button
@@ -724,7 +725,7 @@ export function LocationsView({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari lokasi atau perangkat... (/)"
               aria-label="Cari lokasi atau perangkat"
-              className="pl-8 pr-7 py-2 text-xs border border-slate-300 rounded-lg w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-shadow"
+              className="pl-8 pr-7 py-2 text-xs border border-slate-300 rounded-lg w-full sm:w-64 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-shadow"
             />
             {search && (
               <button

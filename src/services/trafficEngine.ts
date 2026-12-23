@@ -37,7 +37,7 @@ export const TRAFFIC_MIN_INTERVAL_SEC = 5;
 export const TRAFFIC_MAX_INTERVAL_SEC = 120;
 const GAP_THRESHOLD_MS = TRAFFIC_MAX_INTERVAL_SEC * 1000; // > 120 seconds triggers a gap
 const MAX_IF_WALK = 256;
-const MAX_SERIES_POINTS = 1200;
+const MAX_SERIES_POINTS = 1500;
 
 let lastPrunedAt = 0;
 let routerTrafficTimer: NodeJS.Timeout | null = null;
@@ -978,7 +978,25 @@ export async function discoverRouterInterfaces(
   }
 }
 
+const routerTrafficInFlight = new Set<number>();
+
 export async function collectSingleRouterTraffic(
+  device: typeof devices.$inferSelect,
+  options?: { isReachable?: boolean },
+): Promise<void> {
+  // Manual API calls and the 60s scheduler can target the same router at the
+  // same time; overlapping runs would read identical baselines and insert
+  // duplicate samples while racing the baseline update.
+  if (routerTrafficInFlight.has(device.id)) return;
+  routerTrafficInFlight.add(device.id);
+  try {
+    await collectSingleRouterTrafficUnlocked(device, options);
+  } finally {
+    routerTrafficInFlight.delete(device.id);
+  }
+}
+
+async function collectSingleRouterTrafficUnlocked(
   device: typeof devices.$inferSelect,
   options?: { isReachable?: boolean },
 ): Promise<void> {
@@ -1511,6 +1529,23 @@ function downsampleSeries(points: TrafficSamplePoint[]): TrafficSamplePoint[] {
       validOut.length > 0
         ? Math.max(...validOut.map((p) => p.outBps as number))
         : null;
+    const avgIn =
+      validIn.length > 0
+        ? Math.round(
+            (validIn.reduce((acc, p) => acc + (p.inBps as number), 0) / validIn.length) *
+              100,
+          ) / 100
+        : null;
+    const avgOut =
+      validOut.length > 0
+        ? Math.round(
+            (validOut.reduce((acc, p) => acc + (p.outBps as number), 0) / validOut.length) *
+              100,
+          ) / 100
+        : null;
+    const bucketSampleCount = slice.filter(
+      (p) => p.inBps !== null || p.outBps !== null,
+    ).length;
     const mid = slice[Math.floor(slice.length / 2)];
     const sumInBytes = slice.reduce(
       (acc, p) =>
@@ -1543,6 +1578,9 @@ function downsampleSeries(points: TrafficSamplePoint[]): TrafficSamplePoint[] {
       inBytes: sumInBytes,
       outBytes: sumOutBytes,
       counterWidth: mid.counterWidth ?? null,
+      avgInBps: avgIn,
+      avgOutBps: avgOut,
+      sampleCount: bucketSampleCount,
     };
 
     if (firstNull) {

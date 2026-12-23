@@ -507,6 +507,7 @@ export function TicketsView({
 
   const handleSaveCause = async () => {
     if (!activeTicket) return;
+    const seq = ticketDetailSeqRef.current;
     setSavingCause(true);
     try {
       const res = await authFetch(`/api/tickets/${activeTicket.id}`, {
@@ -514,6 +515,7 @@ export function TicketsView({
         body: JSON.stringify({ cause: causeDraft }),
       });
       const data = await res.json().catch(() => ({}));
+      if (seq !== ticketDetailSeqRef.current) return;
       if (!res.ok || !data.ticket) {
         onNotify?.(data.error ?? 'Gagal menyimpan cause.', 'error');
         return;
@@ -531,6 +533,7 @@ export function TicketsView({
   const handleAddAction = async (e: FormEvent) => {
     e.preventDefault();
     if (!activeTicket || !actionNote.trim()) return;
+    const seq = ticketDetailSeqRef.current;
     setAddingAction(true);
     try {
       const res = await authFetch(`/api/tickets/${activeTicket.id}/actions`, {
@@ -542,6 +545,7 @@ export function TicketsView({
         }),
       });
       const data = await res.json().catch(() => ({}));
+      if (seq !== ticketDetailSeqRef.current) return;
       if (!res.ok || !data.action) {
         onNotify?.(data.error ?? 'Gagal menambahkan tindakan.', 'error');
         return;
@@ -560,6 +564,7 @@ export function TicketsView({
 
   const uploadFile = async (file: File) => {
     if (!activeTicket) return;
+    const seq = ticketDetailSeqRef.current;
     setUploadError(null);
     setUploading(true);
     try {
@@ -573,6 +578,7 @@ export function TicketsView({
         body: formData,
       });
       const data = await res.json().catch(() => ({}));
+      if (seq !== ticketDetailSeqRef.current) return;
       if (!res.ok) {
         const msg = data.error ?? 'Gagal mengunggah file dokumentasi.';
         setUploadError(msg);
@@ -642,57 +648,49 @@ export function TicketsView({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-display font-bold text-[#1E293B] dark:text-slate-50 tracking-tight">
-            Daftar Tiket
-          </h2>
-        </div>
-
-        <button
-          type="button"
-          onClick={onOpenCreateModal}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] shadow-xs active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap w-fit shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Buat Tiket Baru</span>
-        </button>
-      </div>
-
+    <div className="space-y-5">
       {/* Main Ticket Table Card */}
       <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
-            {[
-              { id: 'all', label: 'Semua Tiket' },
-              { id: 'open', label: 'Terbuka' },
-              { id: 'in_progress', label: 'Ditangani' },
-              { id: 'resolved', label: 'Selesai' },
-            ].map((tab) => {
-              const active = statusFilter === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setStatusFilter(tab.id)}
-                  className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    active ? 'text-[#0A589C] dark:text-white font-semibold' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="ticketStatusPill"
-                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0 bg-white dark:bg-[#0A589C] rounded-md shadow-xs"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="relative z-10">{tab.label}</span>
-                </button>
-              );
-            })}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+              {[
+                { id: 'all', label: 'Semua' },
+                { id: 'open', label: 'Terbuka' },
+                { id: 'in_progress', label: 'Ditangani' },
+                { id: 'resolved', label: 'Selesai' },
+              ].map((tab) => {
+                const active = statusFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      active ? 'text-[#0A589C] dark:text-white font-semibold' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="ticketStatusPill"
+                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-0 bg-white dark:bg-[#0A589C] rounded-md shadow-xs"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={onOpenCreateModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] shadow-xs active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Buat Tiket</span>
+            </button>
           </div>
 
           <div className="relative">
@@ -702,7 +700,7 @@ export function TicketsView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nomor tiket, IP, cause..."
-              className="pl-8 pr-7 py-1.5 text-xs border border-slate-300 rounded-lg w-60 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
+              className="pl-8 pr-7 py-1.5 text-xs border border-slate-300 rounded-lg w-60 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
             />
             {search && (
               <button
@@ -895,7 +893,7 @@ export function TicketsView({
                       value={causeDraft}
                       onChange={(e) => setCauseDraft(e.target.value)}
                       placeholder="Jelaskan akar penyebab gangguan (contoh: modul SFP port 4 rusak / PLN padam)"
-                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-colors"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
                     />
                   </div>
 

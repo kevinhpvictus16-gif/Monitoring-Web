@@ -2,19 +2,16 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
-  AlertOctagon,
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Copy,
   Eye,
-  Gauge,
   MapPin,
   Plus,
   RefreshCw,
@@ -39,7 +36,7 @@ import {
   type SimState,
   type UserRole,
 } from '../types/monitoring';
-import { DashboardCharts } from './DashboardCharts';
+import { DeviceCompositionCard, IncidentHistoryCard } from './DashboardCharts';
 import { DeviceStatusIndicator } from './StatusIndicator';
 
 export type DashboardSortKey = 'default' | 'name' | 'ip' | 'status' | 'latency';
@@ -301,7 +298,8 @@ export function DashboardView({
     try {
       await onProbeSingle(device);
     } finally {
-      setProbingId(null);
+      // Do not clear another device's in-flight probe indicator.
+      setProbingId((prev) => (prev === device.id ? null : prev));
     }
   };
 
@@ -318,11 +316,6 @@ export function DashboardView({
     onPageChange(nextPage);
     tableCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
-
-  const isReachableActive = statusFilter === 'reachable' && categoryFilter === 'all';
-  const isSlowActive = statusFilter === 'slow' && categoryFilter === 'all';
-  const isUnreachableActive =
-    statusFilter === 'unreachable_all' && categoryFilter === 'all';
 
   const healthyCount = summary.upVerified + summary.upUnverified + summary.pingBlocked;
   const availabilityPct =
@@ -414,272 +407,165 @@ export function DashboardView({
         </div>
       )}
 
-      {/* Clean Single-Elevation Overview Strip */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        {/* Primary Overview Anchor (5 cols) */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.38, delay: 0, ease: [0.22, 1, 0.36, 1] }}
-          className="lg:col-span-5 bg-white border border-[#E2E8F0] rounded-xl p-5 flex flex-col justify-between relative"
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-medium text-slate-500">Ketersediaan Jaringan</p>
-              <div className="mt-1.5 flex items-baseline gap-2.5">
-                <span className="text-3xl font-display font-bold text-[#1E293B] tabular-nums tracking-tight">
-                  {summary.total > 0 ? `${animatedAvailabilityPct}%` : '-'}
-                </span>
-                <span className="text-xs font-mono text-slate-500 tabular-nums">
-                  {animatedReachable} / {summary.total} terjangkau
-                </span>
+      {/* Asymmetric Overview Grid: Ketersediaan + Komposisi (Left) | Full-Height Riwayat Gangguan (Right) */}
+      <section
+        className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch"
+        aria-label="Ringkasan dan grafik jaringan"
+      >
+        <div className="lg:col-span-5 flex flex-col gap-4">
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.38, delay: 0, ease: [0.22, 1, 0.36, 1] }}
+            className="bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl p-5 sm:p-6 flex flex-col justify-between relative"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Ketersediaan Jaringan
+              </p>
+              <div className="flex items-center gap-2.5">
+                {summary.total > 0 && (
+                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    {animatedReachable} dari {summary.total} unit
+                  </span>
+                )}
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white bg-slate-100 hover:bg-slate-200/70 dark:bg-[#1B2C45] dark:hover:bg-[#233756] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset</span>
+                  </button>
+                )}
               </div>
             </div>
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/70 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset</span>
-              </button>
-            )}
-          </div>
 
-          <div
-            className="mt-5 space-y-2 relative"
-            onMouseLeave={() => setHoveredAvailKey(null)}
-          >
-            {availTooltipMeta && (
-              <div
-                role="status"
-                className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 -translate-y-full z-20 px-2.5 py-1 rounded-lg bg-[#0D1A2B] dark:bg-[#08101C] border border-[#2C4364] text-slate-100 shadow-md whitespace-nowrap text-[11px] flex items-center gap-2"
-              >
-                <span
-                  className="w-2 h-2 rounded-xs shrink-0"
-                  style={{ backgroundColor: availTooltipMeta.color }}
-                  aria-hidden="true"
-                />
-                <span className="font-medium">{availTooltipMeta.label}:</span>
-                <span className="font-mono font-semibold tabular-nums">
-                  {availTooltipMeta.count} unit ({availTooltipMeta.pctLabel})
+            <div className="mt-3 flex items-baseline gap-1">
+              <span className="text-4xl font-display font-bold text-[#1E293B] dark:text-slate-50 tabular-nums tracking-tight leading-none">
+                {summary.total > 0 ? animatedAvailabilityPct : '-'}
+              </span>
+              {summary.total > 0 && (
+                <span className="text-lg font-display font-semibold text-slate-500 tabular-nums">
+                  %
                 </span>
-              </div>
-            )}
+              )}
+            </div>
 
             <div
-              className="h-2 w-full bg-slate-100 rounded-full overflow-hidden flex gap-0.5"
-              role="img"
-              aria-label={`Komposisi status: ${healthyCount} normal, ${summary.slow} lambat, ${summary.unreachable} tidak terjangkau`}
+              className="mt-5 space-y-2.5 relative"
+              onMouseLeave={() => setHoveredAvailKey(null)}
             >
-              {healthyCount > 0 && (
+              {availTooltipMeta && (
                 <div
-                  style={{ width: `${healthyPct * availProgress}%` }}
-                  onMouseEnter={() => setHoveredAvailKey('healthy')}
-                  className={`h-full bg-[#16A34A] transition-opacity duration-150 cursor-pointer ${
-                    hoveredAvailKey && hoveredAvailKey !== 'healthy'
-                      ? 'opacity-40'
-                      : 'opacity-100'
-                  }`}
-                />
-              )}
-              {summary.slow > 0 && (
-                <div
-                  style={{ width: `${slowPct * availProgress}%` }}
-                  onMouseEnter={() => setHoveredAvailKey('slow')}
-                  className={`h-full bg-[#F59E0B] transition-opacity duration-150 cursor-pointer ${
-                    hoveredAvailKey && hoveredAvailKey !== 'slow'
-                      ? 'opacity-40'
-                      : 'opacity-100'
-                  }`}
-                />
-              )}
-              {summary.unreachable > 0 && (
-                <div
-                  style={{ width: `${unreachablePct * availProgress}%` }}
-                  onMouseEnter={() => setHoveredAvailKey('unreachable')}
-                  className={`h-full bg-[#DC2626] transition-opacity duration-150 cursor-pointer ${
-                    hoveredAvailKey && hoveredAvailKey !== 'unreachable'
-                      ? 'opacity-40'
-                      : 'opacity-100'
-                  }`}
-                />
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 tabular-nums">
-              <button
-                type="button"
-                onMouseEnter={() => setHoveredAvailKey('healthy')}
-                onFocus={() => setHoveredAvailKey('healthy')}
-                onBlur={() => setHoveredAvailKey(null)}
-                className="inline-flex items-center gap-1.5 hover:text-slate-800 transition-colors cursor-default focus:outline-none"
-              >
-                <span className="w-2 h-2 rounded-xs bg-[#16A34A] inline-block" aria-hidden="true" />
-                <span>Normal {animatedHealthyCount}</span>
-              </button>
-              <button
-                type="button"
-                onMouseEnter={() => setHoveredAvailKey('slow')}
-                onFocus={() => setHoveredAvailKey('slow')}
-                onBlur={() => setHoveredAvailKey(null)}
-                className="inline-flex items-center gap-1.5 hover:text-slate-800 transition-colors cursor-default focus:outline-none"
-              >
-                <span className="w-2 h-2 rounded-xs bg-[#F59E0B] inline-block" aria-hidden="true" />
-                <span>Lambat {animatedSlowCount}</span>
-              </button>
-              <button
-                type="button"
-                onMouseEnter={() => setHoveredAvailKey('unreachable')}
-                onFocus={() => setHoveredAvailKey('unreachable')}
-                onBlur={() => setHoveredAvailKey(null)}
-                className="inline-flex items-center gap-1.5 hover:text-slate-800 transition-colors cursor-default focus:outline-none"
-              >
-                <span className="w-2 h-2 rounded-xs bg-[#DC2626] inline-block" aria-hidden="true" />
-                <span>Gangguan {animatedUnreachableCount}</span>
-              </button>
-              {summary.unknown > 0 && (
-                <button
-                  type="button"
-                  onMouseEnter={() => setHoveredAvailKey('unknown')}
-                  onFocus={() => setHoveredAvailKey('unknown')}
-                  onBlur={() => setHoveredAvailKey(null)}
-                  className="inline-flex items-center gap-1.5 hover:text-slate-800 transition-colors cursor-default focus:outline-none"
+                  role="status"
+                  className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 -translate-y-full z-20 px-2.5 py-1 rounded-lg bg-[#0D1A2B] dark:bg-[#08101C] border border-[#2C4364] text-slate-100 shadow-md whitespace-nowrap text-[11px] flex items-center gap-2"
                 >
-                  <span className="w-2 h-2 rounded-xs bg-slate-300 inline-block" aria-hidden="true" />
-                  <span>Belum Dicek {animatedUnknownCount}</span>
-                </button>
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: availTooltipMeta.color }}
+                    aria-hidden="true"
+                  />
+                  <span className="font-medium">{availTooltipMeta.label}:</span>
+                  <span className="font-mono font-semibold tabular-nums">
+                    {availTooltipMeta.count} unit ({availTooltipMeta.pctLabel})
+                  </span>
+                </div>
+              )}
+
+              <div
+                className="h-2.5 w-full bg-[#EEF2F6] dark:bg-[#0B1524] p-0.5 rounded-full overflow-hidden flex items-center gap-0.5"
+                role="img"
+                aria-label={`Komposisi status: ${healthyCount} normal, ${summary.slow} lambat, ${summary.unreachable} gangguan`}
+              >
+                {healthyCount > 0 && (
+                  <div
+                    style={{ width: `${healthyPct * availProgress}%` }}
+                    onMouseEnter={() => setHoveredAvailKey('healthy')}
+                    className={`h-full rounded-full bg-[#16A34A] dark:bg-[#22C55E] transition-opacity duration-150 cursor-pointer ${
+                      hoveredAvailKey && hoveredAvailKey !== 'healthy'
+                        ? 'opacity-35'
+                        : 'opacity-100'
+                    }`}
+                  />
+                )}
+                {summary.slow > 0 && (
+                  <div
+                    style={{ width: `${slowPct * availProgress}%` }}
+                    onMouseEnter={() => setHoveredAvailKey('slow')}
+                    className={`h-full rounded-full bg-[#F59E0B] transition-opacity duration-150 cursor-pointer ${
+                      hoveredAvailKey && hoveredAvailKey !== 'slow'
+                        ? 'opacity-35'
+                        : 'opacity-100'
+                    }`}
+                  />
+                )}
+                {summary.unreachable > 0 && (
+                  <div
+                    style={{ width: `${unreachablePct * availProgress}%` }}
+                    onMouseEnter={() => setHoveredAvailKey('unreachable')}
+                    className={`h-full rounded-full bg-[#DC2626] dark:bg-[#EF4444] transition-opacity duration-150 cursor-pointer ${
+                      hoveredAvailKey && hoveredAvailKey !== 'unreachable'
+                        ? 'opacity-35'
+                        : 'opacity-100'
+                    }`}
+                  />
+                )}
+                {summary.unknown > 0 && (
+                  <div
+                    style={{ width: `${unknownPct * availProgress}%` }}
+                    onMouseEnter={() => setHoveredAvailKey('unknown')}
+                    className={`h-full rounded-full bg-slate-300 dark:bg-slate-600 transition-opacity duration-150 cursor-pointer ${
+                      hoveredAvailKey && hoveredAvailKey !== 'unknown'
+                        ? 'opacity-35'
+                        : 'opacity-100'
+                    }`}
+                  />
+                )}
+              </div>
+
+              {summary.total > 0 && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {[
+                    healthyCount > 0 ? `${animatedHealthyCount} normal` : null,
+                    summary.slow > 0 ? `${animatedSlowCount} lambat` : null,
+                    summary.unreachable > 0 ? `${animatedUnreachableCount} gangguan` : null,
+                    summary.unknown > 0 ? `${animatedUnknownCount} belum dicek` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
               )}
             </div>
-          </div>
-        </motion.div>
+          </motion.div>
 
-        {/* 3 Interactive Status Filter Tiles (7 cols) */}
-        <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <button
-            type="button"
-            onClick={() => {
-              onCategoryFilterChange('all');
-              onStatusFilterChange(isReachableActive ? 'all' : 'reachable');
-            }}
-            aria-pressed={isReachableActive}
-            className={`text-left bg-white border rounded-xl p-5 flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
-              isReachableActive
-                ? 'border-emerald-300 ring-2 ring-[#16A34A]/15'
-                : 'border-[#E2E8F0] hover:border-slate-300'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-slate-500">Terjangkau</p>
-              <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
-            </div>
-            <div className="mt-3">
-              <p className="text-2xl font-display font-bold text-[#1B6B3A] tabular-nums">
-                {summary.reachable}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500 tabular-nums">
-                {[
-                  `${summary.upVerified + summary.upUnverified} normal`,
-                  ...(summary.pingBlocked > 0 ? [`${summary.pingBlocked} ping diblokir`] : []),
-                  ...(summary.slow > 0 ? [`${summary.slow} lambat`] : []),
-                ].join(' · ')}
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onCategoryFilterChange('all');
-              onStatusFilterChange(isSlowActive ? 'all' : 'slow');
-            }}
-            aria-pressed={isSlowActive}
-            className={`text-left bg-white border rounded-xl p-5 flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
-              isSlowActive
-                ? 'border-amber-300 ring-2 ring-[#F59E0B]/20'
-                : 'border-[#E2E8F0] hover:border-slate-300'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-slate-500">Lambat</p>
-              <Gauge
-                className={`w-4 h-4 shrink-0 ${
-                  summary.slow > 0 ? 'text-[#F59E0B]' : 'text-slate-300'
-                }`}
-              />
-            </div>
-            <div className="mt-3">
-              <p
-                className={`text-2xl font-display font-bold tabular-nums ${
-                  summary.slow > 0 ? 'text-[#D97706]' : 'text-[#1E293B]'
-                }`}
-              >
-                {summary.slow}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500">
-                {isSlowActive ? 'Filter aktif' : 'Respon lambat'}
-              </p>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              onCategoryFilterChange('all');
-              onStatusFilterChange(isUnreachableActive ? 'all' : 'unreachable_all');
-            }}
-            aria-pressed={isUnreachableActive}
-            className={`text-left bg-white border rounded-xl p-5 flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer ${
-              isUnreachableActive
-                ? 'border-red-300 ring-2 ring-[#DC2626]/15'
-                : 'border-[#E2E8F0] hover:border-slate-300'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-medium text-slate-500">Tidak Terjangkau</p>
-              <AlertOctagon
-                className={`w-4 h-4 shrink-0 ${
-                  summary.unreachable > 0 ? 'text-[#DC2626]' : 'text-slate-300'
-                }`}
-              />
-            </div>
-            <div className="mt-3">
-              <p
-                className={`text-2xl font-display font-bold tabular-nums ${
-                  summary.unreachable > 0 ? 'text-[#DC2626]' : 'text-[#1E293B]'
-                }`}
-              >
-                {summary.unreachable}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500">
-                {isUnreachableActive
-                  ? 'Filter aktif'
-                  : summary.unreachable > 0
-                    ? 'Tidak merespons'
-                    : 'Semua normal'}
-              </p>
-            </div>
-          </button>
+          <DeviceCompositionCard
+            data={chartsData}
+            loading={chartsLoading}
+            error={chartsError}
+            onRetry={onRetryCharts}
+          />
         </div>
-      </div>
 
-      {/* Compact Analytical Charts: Riwayat Gangguan & Komposisi Jenis Perangkat */}
-      <DashboardCharts
-        data={chartsData}
-        loading={chartsLoading}
-        error={chartsError}
-        range={chartRange}
-        onRangeChange={onChartRangeChange}
-        onRetry={onRetryCharts}
-      />
+        <div className="lg:col-span-7 flex">
+          <IncidentHistoryCard
+            data={chartsData}
+            loading={chartsLoading}
+            error={chartsError}
+            range={chartRange}
+            onRangeChange={onChartRangeChange}
+            onRetry={onRetryCharts}
+          />
+        </div>
+      </section>
 
       {/* Compact Collapsible Location Summary */}
       {summary.locationSummary.length > 0 && (
         <section className="space-y-2.5" aria-label="Ringkasan per lokasi">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <MapPin className="w-3.5 h-3.5 text-[#1B6B3A] dark:text-[#4ADE80] shrink-0" />
+              <MapPin className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA] shrink-0" />
               <h2>Lokasi ({summary.locationSummary.length})</h2>
             </div>
             <div className="flex items-center gap-3">
@@ -687,7 +573,7 @@ export function DashboardView({
                 <button
                   type="button"
                   onClick={() => onLocationFilterChange('')}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0A589C] hover:text-[#08467C] dark:text-[#F2B705] dark:hover:text-[#FEF9E7] cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0A589C] hover:text-[#08467C] dark:text-[#60A5FA] dark:hover:text-[#93C5FD] cursor-pointer"
                 >
                   <X className="w-3 h-3" />
                   <span>Semua lokasi</span>
@@ -730,7 +616,7 @@ export function DashboardView({
                         ? 'border-red-400 bg-red-50/70 ring-2 ring-[#DC2626]/20'
                         : 'border-red-200 bg-red-50/40 hover:border-red-300'
                       : active
-                        ? 'border-[#E5980A] bg-[#FEF9E7] ring-2 ring-[#F2B705]/25 dark:border-[#8A6212] dark:bg-[#262011] dark:ring-[#F2B705]/20'
+                        ? 'border-[#0A589C] bg-[#EFF6FF]/75 ring-2 ring-[#0A589C]/15 dark:border-[#3B82F6]/60 dark:bg-[#0A589C]/20 dark:ring-[#3B82F6]/20'
                         : 'bg-white border-[#E2E8F0] hover:border-slate-300'
                   }`}
                 >
@@ -821,7 +707,7 @@ export function DashboardView({
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder="Cari IP, nama, lokasi... (/)"
                 aria-label="Cari perangkat"
-                className="pl-8 pr-7 py-2 text-xs border border-slate-300 rounded-lg w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#F2B705]/25 dark:focus:border-[#F2B705] transition-shadow"
+                className="pl-8 pr-7 py-2 text-xs border border-slate-300 rounded-lg w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-shadow"
               />
               {search && (
                 <button

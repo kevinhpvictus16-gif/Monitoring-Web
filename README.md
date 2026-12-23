@@ -53,6 +53,10 @@ TELEGRAM_CHAT_ID=
 # 1-2 IP referensi untuk mendeteksi "Monitor terputus" (pisahkan koma)
 MONITOR_REF_IPS=192.168.1.1,1.1.1.1
 
+# Isi 1 jika server berada di belakang satu reverse proxy (Nginx/Caddy).
+# Kosongkan jika diakses langsung agar rate-limit login tidak bisa dipalsukan.
+TRUST_PROXY=
+
 # Database PostgreSQL (opsional: jika kosong, sistem otomatis memakai memori lokal)
 SQL_HOST=localhost
 SQL_USER=netgov
@@ -60,7 +64,7 @@ SQL_PASSWORD=password_kuat
 SQL_DB_NAME=netgov_monitor
 ```
 
-> Catatan: `TELEGRAM_CHAT_ID` dan `MONITOR_REF_IPS` juga dapat diatur oleh Admin melalui menu **Telegram & Pengguna** di UI (tersimpan terenkripsi di database). Nilai `TELEGRAM_CHAT_ID` di `.env` diprioritaskan jika diisi.
+> Catatan: `TELEGRAM_CHAT_ID` dan `MONITOR_REF_IPS` juga dapat diatur oleh Admin melalui menu **Pengaturan → Telegram** di UI (tersimpan terenkripsi di database). Nilai `TELEGRAM_CHAT_ID` di `.env` diprioritaskan jika diisi.
 
 ---
 

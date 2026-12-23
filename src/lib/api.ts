@@ -1,31 +1,7 @@
-const STORAGE_KEY = 'netgov_session_token';
-
-function readStoredToken(): string | null {
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      return window.sessionStorage.getItem(STORAGE_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return null;
-}
-
-let sessionToken: string | null = readStoredToken();
+let sessionToken: string | null = null;
 
 export function setSessionToken(token: string | null) {
   sessionToken = token;
-  try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      if (token) {
-        window.sessionStorage.setItem(STORAGE_KEY, token);
-      } else {
-        window.sessionStorage.removeItem(STORAGE_KEY);
-      }
-    }
-  } catch {
-    // ignore storage errors
-  }
 }
 
 export function getSessionToken(): string | null {
@@ -40,8 +16,15 @@ export async function authFetch(
   if (sessionToken) {
     headers.set('Authorization', `Bearer ${sessionToken}`);
   }
+  if (!headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'SixtysNet');
+  }
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  return fetch(input, { ...init, headers });
+  return fetch(input, {
+    credentials: 'same-origin',
+    ...init,
+    headers,
+  });
 }
