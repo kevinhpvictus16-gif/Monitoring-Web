@@ -80,6 +80,7 @@ export function CreateTicketModal({
   const [title, setTitle] = useState('');
   const [cause, setCause] = useState('');
   const [initialAction, setInitialAction] = useState('');
+  const [status, setStatus] = useState<TicketStatus>('open');
   const [priority, setPriority] = useState<TicketPriority>('high');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,6 +163,7 @@ export function CreateTicketModal({
       setCause('');
     }
     setInitialAction('');
+    setStatus('open');
     setPriority('high');
     setError(null);
   }, [open, preselectedDevice]);
@@ -217,6 +219,10 @@ export function CreateTicketModal({
       );
       return;
     }
+    if (status === 'resolved' && !initialAction.trim()) {
+      setError('Isi tindakan penyelesaian jika tiket langsung ditandai Selesai.');
+      return;
+    }
     setSubmitting(true);
     try {
       const payload = isManual
@@ -226,6 +232,7 @@ export function CreateTicketModal({
             title,
             cause,
             initialAction,
+            status,
             priority,
           }
         : {
@@ -233,6 +240,7 @@ export function CreateTicketModal({
             title,
             cause,
             initialAction,
+            status,
             priority,
           };
 
@@ -263,29 +271,26 @@ export function CreateTicketModal({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-4"
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.97, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 8 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[90vh] bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-lg overflow-hidden flex flex-col"
+            className="w-full max-w-xl max-h-[90vh] rounded-2xl liquid-glass-drawer overflow-hidden flex flex-col"
           >
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-white/[0.08] bg-[#F8FAFC] dark:bg-[#0F141C] flex items-center justify-between shrink-0">
+            <div className="px-6 py-4 border-b border-slate-900/[0.08] dark:border-white/[0.09] bg-white/25 dark:bg-white/[0.02] flex items-center justify-between gap-3 shrink-0">
               <div>
-                <h3 className="text-sm font-display font-bold text-slate-900 dark:text-[#F0F4F8]">
+                <h3 className="text-[15px] font-display font-bold text-slate-900 dark:text-[#F0F4F8] tracking-tight">
                   Buat Tiket Baru
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Isi detail gangguan dan perangkat terkait.
-                </p>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A222D] transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-[#F0F4F8] hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
                 aria-label="Tutup modal"
               >
                 <X className="w-4 h-4" />
@@ -294,70 +299,71 @@ export function CreateTicketModal({
 
             <form
               onSubmit={handleSubmit}
-              className="p-6 space-y-4 overflow-y-auto smooth-scroll"
+              className="flex flex-col flex-1 min-h-0"
             >
-              {error && (
-                <div className="p-3 rounded-md bg-[#DC2626]/[0.07] dark:bg-[#BE123C]/[0.1] border border-[#DC2626]/25 dark:border-[#BE123C]/25 text-xs text-[#DC2626] dark:text-[#E15370]">
-                  {error}
-                </div>
-              )}
-
-              <div className="space-y-3">
-                {devices.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        Filter Lokasi
-                      </label>
-                      <select
-                        value={locationFilter}
-                        onChange={(e) => handleLocationFilterChange(e.target.value)}
-                        className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
-                      >
-                        <option value="">Semua Lokasi ({devices.length})</option>
-                        {locationOptions.map((opt) => (
-                          <option key={opt.location} value={opt.location}>
-                            {opt.location} ({opt.count})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        Filter Perangkat
-                      </label>
-                      <select
-                        value={categoryFilter}
-                        onChange={(e) => handleCategoryFilterChange(e.target.value)}
-                        className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
-                      >
-                        <option value="all">Semua Perangkat</option>
-                        {(Object.keys(CATEGORY_LABELS) as DeviceCategory[]).map((cat) => (
-                          <option key={cat} value={cat}>
-                            {CATEGORY_LABELS[cat]} ({categoryCounts[cat]})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+              <div className="px-6 py-5 space-y-5 overflow-y-auto smooth-scroll flex-1">
+                {error && (
+                  <div className="p-3 rounded-lg bg-[#DC2626]/[0.07] dark:bg-[#BE123C]/[0.1] border border-[#DC2626]/25 dark:border-[#BE123C]/25 text-xs text-[#DC2626] dark:text-[#E15370]">
+                    {error}
                   </div>
                 )}
 
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Pilih Perangkat Terkait
-                    </label>
+                {/* Section 1: Perangkat Terkait */}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
+                      Perangkat Terkait
+                    </p>
                     {devices.length > 0 && (
                       <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 tabular-nums">
-                        {filteredDevices.length} perangkat
+                        {filteredDevices.length} unit
                       </span>
                     )}
                   </div>
+
+                  {devices.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="sr-only">Filter Lokasi</label>
+                        <select
+                          value={locationFilter}
+                          onChange={(e) => handleLocationFilterChange(e.target.value)}
+                          aria-label="Filter lokasi perangkat"
+                          className="w-full px-3 py-2 text-xs border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors cursor-pointer"
+                        >
+                          <option value="">Semua Lokasi ({devices.length})</option>
+                          {locationOptions.map((opt) => (
+                            <option key={opt.location} value={opt.location}>
+                              {opt.location} ({opt.count})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="sr-only">Filter Perangkat</label>
+                        <select
+                          value={categoryFilter}
+                          onChange={(e) => handleCategoryFilterChange(e.target.value)}
+                          aria-label="Filter kategori perangkat"
+                          className="w-full px-3 py-2 text-xs border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-700 dark:text-slate-200 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors cursor-pointer"
+                        >
+                          <option value="all">Semua Kategori</option>
+                          {(Object.keys(CATEGORY_LABELS) as DeviceCategory[]).map((cat) => (
+                            <option key={cat} value={cat}>
+                              {CATEGORY_LABELS[cat]} ({categoryCounts[cat]})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+
                   <select
                     value={selectedDeviceId}
                     onChange={(e) => setSelectedDeviceId(e.target.value)}
                     required={!isManual}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                    aria-label="Pilih perangkat terkait"
+                    className="w-full px-3 py-2.5 text-sm border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors cursor-pointer"
                   >
                     {filteredDevices.length === 0 && devices.length > 0 && (
                       <option value="" disabled>
@@ -372,112 +378,208 @@ export function CreateTicketModal({
                     ))}
                     <option value="manual">Input Perangkat Manual...</option>
                   </select>
-                </div>
-              </div>
 
-              {isManual && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {isManual && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          Nama Perangkat
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={manualName}
+                          onChange={(e) => setManualName(e.target.value)}
+                          placeholder="Switch Ruang Rapat"
+                          className="w-full px-3 py-2 text-xs border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          IP Perangkat
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={manualIp}
+                          onChange={(e) => setManualIp(e.target.value)}
+                          placeholder="10.10.2.50"
+                          className="w-full px-3 py-2 text-xs font-mono tabular-nums border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Section 2: Detail Gangguan */}
+                <div className="pt-4 border-t border-slate-900/[0.08] dark:border-white/[0.09] space-y-4">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
+                    Detail Gangguan
+                  </p>
+
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      Nama Perangkat
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Judul Keluhan / Gangguan
                     </label>
                     <input
                       type="text"
                       required
-                      value={manualName}
-                      onChange={(e) => setManualName(e.target.value)}
-                      placeholder="Switch Ruang Rapat"
-                      className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="Contoh: Koneksi Switch Lt. 2 terputus"
+                      className="w-full px-3 py-2 text-sm border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                     />
                   </div>
+
+                  {/* Status Awal: Segmented Pill */}
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                      IP Perangkat
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Status Awal
                     </label>
-                    <input
-                      type="text"
-                      required
-                      value={manualIp}
-                      onChange={(e) => setManualIp(e.target.value)}
-                      placeholder="10.10.2.50"
-                      className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
-                    />
+                    <div
+                      className="grid grid-cols-3 gap-2"
+                      role="group"
+                      aria-label="Status awal tiket"
+                    >
+                      {(
+                        [
+                          {
+                            value: 'open',
+                            label: 'Menunggu',
+                            dot: 'bg-[#DC2626] dark:bg-[#BE123C]',
+                            activeClass:
+                              'border-[#DC2626]/40 dark:border-[#BE123C]/50 bg-[#DC2626]/[0.08] dark:bg-[#BE123C]/15 text-[#DC2626] dark:text-[#E15370] font-semibold',
+                          },
+                          {
+                            value: 'in_progress',
+                            label: 'Ditangani',
+                            dot: 'bg-[#D97706] dark:bg-[#C26D1F]',
+                            activeClass:
+                              'border-[#D97706]/40 dark:border-[#C26D1F]/50 bg-[#D97706]/[0.08] dark:bg-[#C26D1F]/15 text-[#D97706] dark:text-[#D9822B] font-semibold',
+                          },
+                          {
+                            value: 'resolved',
+                            label: 'Selesai',
+                            dot: 'bg-[#16A34A] dark:bg-[#0D9488]',
+                            activeClass:
+                              'border-[#16A34A]/40 dark:border-[#0D9488]/50 bg-[#16A34A]/[0.08] dark:bg-[#0D9488]/15 text-[#1B6B3A] dark:text-[#2DD4BF] font-semibold',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const active = status === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setStatus(opt.value)}
+                            className={`flex items-center justify-center gap-2 py-2 px-2.5 text-xs rounded-lg border transition-colors cursor-pointer ${
+                              active
+                                ? opt.activeClass
+                                : 'border-slate-900/[0.09] dark:border-white/[0.12] bg-white/45 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:bg-white/75 dark:hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${opt.dot}`}
+                              aria-hidden="true"
+                            />
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Prioritas: Segmented Pill */}
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Prioritas
+                    </label>
+                    <div
+                      className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+                      role="group"
+                      aria-label="Prioritas tiket"
+                    >
+                      {(Object.entries(PRIORITY_LABELS) as [TicketPriority, string][]).map(
+                        ([key, label]) => {
+                          const active = priority === key;
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setPriority(key)}
+                              className={`py-1.5 px-2.5 text-xs rounded-lg border transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-[#0A589C]/45 dark:border-[#3B82F6]/50 bg-[#0A589C]/[0.08] dark:bg-[#2563EB]/15 text-[#0A589C] dark:text-[#60A5FA] font-semibold'
+                                  : 'border-slate-900/[0.09] dark:border-white/[0.12] bg-white/45 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:bg-white/75 dark:hover:bg-white/[0.08]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        },
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Penyebab Awal
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={cause}
+                        onChange={(e) => setCause(e.target.value)}
+                        placeholder="Kabel UTP longgar, adaptor PoE rusak..."
+                        className="w-full px-3 py-2 text-xs border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors resize-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {status === 'resolved'
+                          ? 'Tindakan Penyelesaian'
+                          : 'Tindakan Awal (Opsional)'}
+                      </label>
+                      <textarea
+                        rows={3}
+                        required={status === 'resolved'}
+                        value={initialAction}
+                        onChange={(e) => setInitialAction(e.target.value)}
+                        placeholder={
+                          status === 'resolved'
+                            ? 'Jelaskan solusi yang sudah dilakukan...'
+                            : status === 'in_progress'
+                              ? 'Langkah yang sedang dikerjakan...'
+                              : 'Catatan tindak lanjut awal...'
+                        }
+                        className="w-full px-3 py-2 text-xs border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors resize-none"
+                      />
+                    </div>
                   </div>
                 </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Judul Keluhan / Gangguan
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Contoh: Koneksi Switch Lt. 2 terputus"
-                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Prioritas
-                  </label>
-                  <select
-                    value={priority}
-                    onChange={(e) => setPriority(e.target.value as TicketPriority)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
-                  >
-                    {Object.entries(PRIORITY_LABELS).map(([k, v]) => (
-                      <option key={k} value={k}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Penyebab Awal
-                </label>
-                <textarea
-                  rows={2}
-                  value={cause}
-                  onChange={(e) => setCause(e.target.value)}
-                  placeholder="Contoh: Kabel UTP uplink longgar / adaptor PoE rusak"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Tindakan Awal (Opsional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={initialAction}
-                  onChange={(e) => setInitialAction(e.target.value)}
-                  placeholder="Contoh: Teknisi menuju lokasi untuk pengecekan fisik"
-                  className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
-                />
-              </div>
-
-              <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] flex justify-end gap-2">
+              <div className="px-6 py-3.5 border-t border-slate-900/[0.08] dark:border-white/[0.09] bg-white/25 dark:bg-white/[0.02] flex items-center justify-end gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] transition-colors cursor-pointer"
+                  className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white/60 dark:bg-white/[0.06] border border-slate-900/[0.09] dark:border-white/[0.12] rounded-lg hover:bg-white/85 dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-60 rounded-md transition-colors cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
                 >
-                  {submitting ? 'Membuat Tiket...' : 'Simpan Tiket'}
+                  {submitting
+                    ? 'Menyimpan...'
+                    : status === 'resolved'
+                      ? 'Simpan & Selesaikan'
+                      : 'Simpan Tiket'}
                 </button>
               </div>
             </form>
@@ -834,7 +936,7 @@ export function TicketsView({
             <div className="flex flex-wrap items-center gap-0.5 p-0.5 bg-[#F8FAFC] dark:bg-[#0F141C] border border-slate-200 dark:border-white/[0.1] rounded-md">
               {[
                 { id: 'all', label: 'Semua' },
-                { id: 'open', label: 'Terbuka' },
+                { id: 'open', label: 'Menunggu' },
                 { id: 'in_progress', label: 'Ditangani' },
                 { id: 'resolved', label: 'Selesai' },
               ].map((tab) => {
@@ -1056,7 +1158,7 @@ export function TicketsView({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={() => closeTicketDetail()}
-            className="fixed inset-0 z-50 bg-black/35 flex justify-end p-2.5"
+            className="fixed inset-0 z-50 bg-black/25 flex justify-end p-2.5"
           >
             <motion.div
               initial={{ x: '100%', opacity: 0.6 }}
@@ -1064,10 +1166,10 @@ export function TicketsView({
               exit={{ x: '100%', opacity: 0.6 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-3xl h-full rounded-2xl liquid-glass-sidebar liquid-glass-sidebar-revealed flex flex-col overflow-hidden"
+              className="w-full max-w-3xl h-full rounded-2xl liquid-glass-drawer flex flex-col overflow-hidden"
             >
               {/* Drawer Header */}
-              <div className="px-6 py-4 border-b border-slate-900/[0.08] dark:border-white/[0.09] bg-white/40 dark:bg-white/[0.03] flex items-center justify-between gap-4 shrink-0">
+              <div className="px-6 py-4 border-b border-slate-900/[0.08] dark:border-white/[0.09] bg-white/25 dark:bg-white/[0.02] flex items-center justify-between gap-4 shrink-0">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                     <span className="font-mono font-bold text-[#0A589C] dark:text-[#60A5FA] tabular-nums">
@@ -1217,7 +1319,7 @@ export function TicketsView({
                           onChange={(e) => setStatusAfter(e.target.value as TicketStatus)}
                           className="px-3 py-2 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         >
-                          <option value="open">Status: Terbuka</option>
+                          <option value="open">Status: Menunggu</option>
                           <option value="in_progress">Status: Ditangani</option>
                           <option value="resolved">Status: Selesai</option>
                         </select>

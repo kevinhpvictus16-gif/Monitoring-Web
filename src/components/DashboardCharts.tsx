@@ -855,7 +855,7 @@ export function RecentTicketsActivityCard({
                       : 'text-[#1B6B3A] dark:text-[#2DD4BF]'
                   }`}
                 >
-                  {openCount} terbuka
+                  {openCount} menunggu
                 </span>
                 {inProgressCount > 0 && (
                   <>

@@ -146,29 +146,29 @@ html.dark .smooth-scroll::-webkit-scrollbar-thumb:hover {
   background-color: #3f4b5e;
 }
 
-/* Liquid Glass Sidebar (Frosted Optical Translucency + Specular Glass Rim) */
+/* Liquid Glass Sidebar — Light (Bold Kemensos Blue Frosted Glass) */
 .liquid-glass-sidebar {
-  background-color: rgba(255, 255, 255, 0.58);
-  -webkit-backdrop-filter: blur(22px) saturate(185%) brightness(1.03);
-  backdrop-filter: blur(22px) saturate(185%) brightness(1.03);
-  border: 1px solid rgba(15, 23, 42, 0.1);
+  background-color: rgba(10, 88, 156, 0.88);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:
-    0 12px 32px -14px rgba(15, 23, 42, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.94),
-    inset 1px 0 0 rgba(255, 255, 255, 0.72),
-    inset -1px 0 0 rgba(255, 255, 255, 0.45),
-    inset 0 -1px 0 rgba(15, 23, 42, 0.05);
+    0 14px 34px -14px rgba(10, 88, 156, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 1px 0 0 rgba(255, 255, 255, 0.2),
+    inset -1px 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12);
 }
 
 .liquid-glass-sidebar-revealed {
-  background-color: rgba(255, 255, 255, 0.72);
-  border-color: rgba(15, 23, 42, 0.14);
+  background-color: rgba(10, 88, 156, 0.94);
+  border-color: rgba(255, 255, 255, 0.28);
   box-shadow:
-    0 20px 48px -14px rgba(15, 23, 42, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    inset 1px 0 0 rgba(255, 255, 255, 0.8),
-    inset -1px 0 0 rgba(255, 255, 255, 0.55),
-    inset 0 -1px 0 rgba(15, 23, 42, 0.06);
+    0 20px 48px -14px rgba(10, 88, 156, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    inset 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset -1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.14);
 }
 
 html.dark .liquid-glass-sidebar {
@@ -192,5 +192,59 @@ html.dark .liquid-glass-sidebar-revealed {
     inset 0 1px 0 rgba(255, 255, 255, 0.26),
     inset 1px 0 0 rgba(255, 255, 255, 0.13),
     inset -1px 0 0 rgba(255, 255, 255, 0.08),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Liquid Glass Navbar — Light (Bold Kemensos Green Frosted Glass) */
+.liquid-glass-navbar {
+  background-color: rgba(27, 107, 58, 0.88);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 12px 30px -14px rgba(27, 107, 58, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 1px 0 0 rgba(255, 255, 255, 0.2),
+    inset -1px 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.12);
+}
+
+html.dark .liquid-glass-navbar {
+  background-color: rgba(17, 22, 29, 0.58);
+  -webkit-backdrop-filter: blur(20px) saturate(185%) contrast(1.04);
+  backdrop-filter: blur(20px) saturate(185%) contrast(1.04);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    0 16px 36px -16px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 1px 0 0 rgba(255, 255, 255, 0.1),
+    inset -1px 0 0 rgba(255, 255, 255, 0.06),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* Liquid Glass Detail Drawer (~60% transparent frosted optical glass) */
+.liquid-glass-drawer {
+  background-color: rgba(255, 255, 255, 0.42);
+  -webkit-backdrop-filter: blur(24px) saturate(195%) brightness(1.03);
+  backdrop-filter: blur(24px) saturate(195%) brightness(1.03);
+  border: 1px solid rgba(15, 23, 42, 0.11);
+  box-shadow:
+    0 20px 48px -14px rgba(15, 23, 42, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 1px 0 0 rgba(255, 255, 255, 0.72),
+    inset -1px 0 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.05);
+}
+
+html.dark .liquid-glass-drawer {
+  background-color: rgba(17, 22, 29, 0.4);
+  -webkit-backdrop-filter: blur(26px) saturate(195%) contrast(1.06);
+  backdrop-filter: blur(26px) saturate(195%) contrast(1.06);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    0 26px 56px -14px rgba(0, 0, 0, 0.8),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset -1px 0 0 rgba(255, 255, 255, 0.07),
     inset 0 -1px 0 rgba(255, 255, 255, 0.05);
 }

@@ -35,6 +35,7 @@ import {
   isValidPasswordLength,
   isValidUsername,
   MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
   normalizeUsername,
   requireAdmin,
   requireAuth,
@@ -549,6 +550,21 @@ async function runStartupMigrations(sqlPool: ReturnType<typeof createPool>) {
   });
 }
 
+function isPgUniqueViolation(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? error.code
+      : typeof error === 'object' &&
+          error !== null &&
+          'cause' in error &&
+          typeof error.cause === 'object' &&
+          error.cause !== null &&
+          'code' in error.cause
+        ? error.cause.code
+        : null;
+  return code === '23505';
+}
+
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
@@ -564,7 +580,9 @@ async function startServer() {
   }
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     next();
   });
   app.use(express.json({ limit: '2mb' }));
@@ -633,7 +651,7 @@ async function startServer() {
       }
       if (!isValidPasswordLength(password)) {
         res.status(400).json({
-          error: `Password harus 6–${MAX_PASSWORD_LENGTH} karakter.`,
+          error: `Password harus ${MIN_PASSWORD_LENGTH}–${MAX_PASSWORD_LENGTH} karakter.`,
         });
         return;
       }
@@ -749,6 +767,14 @@ async function startServer() {
   // Change own password
   app.post('/api/auth/change-password', requireAuth, async (req: AuthRequest, res) => {
     try {
+      const rate = checkAuthRateLimit(req);
+      if (!rate.allowed) {
+        res.status(429).json({
+          error: `Terlalu banyak percobaan. Coba lagi dalam ${rate.retryAfterSec ?? 60} detik.`,
+        });
+        return;
+      }
+
       const currentPassword =
         typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
       const newPassword =
@@ -756,7 +782,7 @@ async function startServer() {
 
       if (!currentPassword || !isValidPasswordLength(newPassword)) {
         res.status(400).json({
-          error: `Password lama wajib diisi dan password baru harus 6–${MAX_PASSWORD_LENGTH} karakter.`,
+          error: `Password lama wajib diisi dan password baru harus ${MIN_PASSWORD_LENGTH}–${MAX_PASSWORD_LENGTH} karakter.`,
         });
         return;
       }
@@ -789,6 +815,117 @@ async function startServer() {
     } catch (error) {
       console.error('Change password error:', error);
       res.status(500).json({ error: 'Gagal memperbarui password.' });
+    }
+  });
+
+  // Update own profile (displayName and/or username; username change requires current password)
+  app.patch('/api/auth/profile', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const found = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, req.appUser!.id))
+        .limit(1);
+      if (found.length === 0) {
+        res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+        return;
+      }
+
+      const current = found[0];
+      const updates: Partial<typeof users.$inferInsert> = {
+        updatedAt: new Date(),
+      };
+
+      if (typeof req.body?.displayName === 'string') {
+        const nextDisplayName = req.body.displayName.trim();
+        if (!nextDisplayName || nextDisplayName.length > 80) {
+          res
+            .status(400)
+            .json({ error: 'Nama lengkap wajib diisi (maks. 80 karakter).' });
+          return;
+        }
+        updates.displayName = nextDisplayName;
+      }
+
+      let usernameChanged = false;
+      if (typeof req.body?.username === 'string') {
+        const nextUsername = normalizeUsername(req.body.username);
+        if (!isValidUsername(nextUsername)) {
+          res.status(400).json({
+            error:
+              'Username harus 3–32 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).',
+          });
+          return;
+        }
+        if (nextUsername !== current.username) {
+          const rate = checkAuthRateLimit(req);
+          if (!rate.allowed) {
+            res.status(429).json({
+              error: `Terlalu banyak percobaan. Coba lagi dalam ${rate.retryAfterSec ?? 60} detik.`,
+            });
+            return;
+          }
+          const currentPassword =
+            typeof req.body?.currentPassword === 'string'
+              ? req.body.currentPassword
+              : '';
+          if (!currentPassword || !verifyPassword(currentPassword, current.passwordHash)) {
+            res
+              .status(400)
+              .json({ error: 'Konfirmasi password saat ini tidak sesuai.' });
+            return;
+          }
+          const duplicate = await db
+            .select({ id: users.id })
+            .from(users)
+            .where(and(eq(users.username, nextUsername), ne(users.id, current.id)))
+            .limit(1);
+          if (duplicate.length > 0) {
+            res
+              .status(409)
+              .json({ error: `Username "${nextUsername}" sudah dipakai.` });
+            return;
+          }
+          updates.username = nextUsername;
+          usernameChanged = true;
+        }
+      }
+
+      if (updates.displayName === undefined && updates.username === undefined) {
+        res.status(400).json({ error: 'Tidak ada perubahan profil untuk disimpan.' });
+        return;
+      }
+
+      const [updated] = await db
+        .update(users)
+        .set(updates)
+        .where(eq(users.id, current.id))
+        .returning();
+
+      if (!updated) {
+        res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+        return;
+      }
+
+      if (usernameChanged) {
+        const rotatedToken = signSessionToken({
+          id: updated.id,
+          username: updated.username,
+          passwordHash: updated.passwordHash,
+        });
+        setSessionCookie(req, res, rotatedToken);
+        res.json({ user: toPublicAppUser(updated), token: rotatedToken });
+        return;
+      }
+
+      res.json({ user: toPublicAppUser(updated) });
+    } catch (error) {
+      if (isPgUniqueViolation(error)) {
+        res.status(409).json({ error: 'Username tersebut sudah dipakai.' });
+        return;
+      }
+      console.error('Update profile error:', error);
+      res.status(500).json({ error: 'Gagal memperbarui profil akun.' });
     }
   });
 
@@ -832,7 +969,7 @@ async function startServer() {
       }
       if (!isValidPasswordLength(password)) {
         res.status(400).json({
-          error: `Password awal harus 6–${MAX_PASSWORD_LENGTH} karakter.`,
+          error: `Password awal harus ${MIN_PASSWORD_LENGTH}–${MAX_PASSWORD_LENGTH} karakter.`,
         });
         return;
       }
@@ -861,6 +998,10 @@ async function startServer() {
 
       res.status(201).json({ user: toPublicAppUser(created) });
     } catch (error) {
+      if (isPgUniqueViolation(error)) {
+        res.status(409).json({ error: 'Username tersebut sudah dipakai.' });
+        return;
+      }
       console.error('Failed to create user:', error);
       res.status(500).json({ error: 'Gagal membuat akun pengguna baru.' });
     }
@@ -894,13 +1035,44 @@ async function startServer() {
       if (typeof req.body?.isActive === 'boolean') {
         updates.isActive = req.body.isActive;
       }
-      if (typeof req.body?.displayName === 'string' && req.body.displayName.trim()) {
-        updates.displayName = req.body.displayName.trim().slice(0, 80);
+      if (typeof req.body?.displayName === 'string') {
+        const nextDisplayName = req.body.displayName.trim();
+        if (!nextDisplayName || nextDisplayName.length > 80) {
+          res
+            .status(400)
+            .json({ error: 'Nama lengkap wajib diisi (maks. 80 karakter).' });
+          return;
+        }
+        updates.displayName = nextDisplayName;
+      }
+      if (typeof req.body?.username === 'string') {
+        const nextUsername = normalizeUsername(req.body.username);
+        if (!isValidUsername(nextUsername)) {
+          res.status(400).json({
+            error:
+              'Username harus 3–32 karakter (huruf kecil, angka, titik, garis bawah, atau tanda hubung).',
+          });
+          return;
+        }
+        if (nextUsername !== existing[0].username) {
+          const duplicate = await db
+            .select({ id: users.id })
+            .from(users)
+            .where(and(eq(users.username, nextUsername), ne(users.id, targetId)))
+            .limit(1);
+          if (duplicate.length > 0) {
+            res
+              .status(409)
+              .json({ error: `Username "${nextUsername}" sudah dipakai.` });
+            return;
+          }
+          updates.username = nextUsername;
+        }
       }
       if (typeof req.body?.newPassword === 'string' && req.body.newPassword.length > 0) {
         if (!isValidPasswordLength(req.body.newPassword)) {
           res.status(400).json({
-            error: `Password baru harus 6–${MAX_PASSWORD_LENGTH} karakter.`,
+            error: `Password baru harus ${MIN_PASSWORD_LENGTH}–${MAX_PASSWORD_LENGTH} karakter.`,
           });
           return;
         }
@@ -934,7 +1106,7 @@ async function startServer() {
         return;
       }
 
-      if (updates.passwordHash && req.appUser?.id === updated.id) {
+      if ((updates.passwordHash || updates.username) && req.appUser?.id === updated.id) {
         const rotatedToken = signSessionToken({
           id: updated.id,
           username: updated.username,
@@ -947,6 +1119,10 @@ async function startServer() {
 
       res.json({ user: toPublicAppUser(updated) });
     } catch (error) {
+      if (isPgUniqueViolation(error)) {
+        res.status(409).json({ error: 'Username tersebut sudah dipakai.' });
+        return;
+      }
       console.error('Failed to update user:', error);
       res.status(500).json({ error: 'Gagal memperbarui akun pengguna.' });
     }
@@ -2663,11 +2839,19 @@ async function startServer() {
         deviceId = parsedDeviceId;
       }
       let deviceName =
-        typeof req.body?.deviceName === 'string' ? req.body.deviceName.trim() : '';
+        typeof req.body?.deviceName === 'string'
+          ? req.body.deviceName.trim().slice(0, 120)
+          : '';
       let deviceIp =
-        typeof req.body?.deviceIp === 'string' ? req.body.deviceIp.trim() : '';
+        typeof req.body?.deviceIp === 'string'
+          ? req.body.deviceIp.trim().slice(0, 64)
+          : '';
+      const validDeviceCategories = ['router', 'switch', 'ap', 'ups'] as const;
       let deviceCategory =
-        typeof req.body?.deviceCategory === 'string' ? req.body.deviceCategory.trim() : 'router';
+        typeof req.body?.deviceCategory === 'string' &&
+        (validDeviceCategories as readonly string[]).includes(req.body.deviceCategory.trim())
+          ? req.body.deviceCategory.trim()
+          : 'router';
 
       if (deviceId !== null) {
         const found = await db
@@ -2699,9 +2883,21 @@ async function startServer() {
         (VALID_PRIORITIES as readonly string[]).includes(req.body.priority)
           ? req.body.priority
           : 'high';
+      const rawStatus =
+        typeof req.body?.status === 'string' &&
+        (VALID_TICKET_STATUSES as readonly string[]).includes(req.body.status)
+          ? (req.body.status as (typeof VALID_TICKET_STATUSES)[number])
+          : null;
+      const status = rawStatus ?? (initialAction ? 'in_progress' : 'open');
 
       if (!deviceName || !deviceIp) {
         res.status(400).json({ error: 'Nama perangkat dan alamat IP wajib diisi.' });
+        return;
+      }
+      if (status === 'resolved' && !initialAction) {
+        res.status(400).json({
+          error: 'Isi tindakan penyelesaian jika tiket langsung ditandai Selesai.',
+        });
         return;
       }
 
@@ -2720,12 +2916,17 @@ async function startServer() {
                   deviceCategory,
                   title,
                   cause,
-                  actionSummary: initialAction || 'Tiket dibuat, menunggu pemeriksaan awal.',
-                  status: initialAction ? 'in_progress' : 'open',
+                  actionSummary:
+                    initialAction ||
+                    (status === 'in_progress'
+                      ? 'Tiket sedang dalam penanganan teknisi.'
+                      : 'Tiket dibuat, menunggu pemeriksaan awal.'),
+                  status,
                   priority,
                   createdByUid: req.appUser!.uid,
                   createdByName: req.appUser!.displayName,
                   assignedToName: req.appUser!.displayName,
+                  resolvedAt: status === 'resolved' ? new Date() : null,
                 })
                 .returning();
 
@@ -2735,7 +2936,7 @@ async function startServer() {
                   stepNumber: 1,
                   actionNote: initialAction,
                   causeUpdate: cause || null,
-                  statusAfter: 'in_progress',
+                  statusAfter: status,
                   technicianUid: req.appUser!.uid,
                   technicianName: req.appUser!.displayName,
                 });

@@ -1004,143 +1004,171 @@ export function TrafficView({
         );
       })}
 
-      {/* Flat Interface Manager Modal */}
+      {/* Liquid Glass Interface Manager Modal */}
       {interfaceModalOpen && activeRouter && (
         <div
           onClick={() => setInterfaceModalOpen(false)}
-          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-labelledby="iface-modal-title"
-            className="w-full max-w-2xl max-h-[85vh] bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-lg flex flex-col overflow-hidden"
+            className="w-full max-w-xl max-h-[84vh] rounded-2xl liquid-glass-drawer flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between gap-4">
-              <div>
+            {/* Glass Header */}
+            <div className="px-5 py-4 border-b border-slate-900/[0.08] dark:border-white/[0.09] bg-white/25 dark:bg-white/[0.02] flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
                 <h3
                   id="iface-modal-title"
-                  className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8]"
+                  className="text-sm font-display font-bold text-slate-900 dark:text-[#F0F4F8] truncate"
                 >
-                  Interface Router: {activeRouter.name}
+                  {activeRouter.name}
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5">
-                  {activeRouter.ipAddress} · Pilih port fisik yang ingin direkam grafiknya
+                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                  {activeRouter.ipAddress}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setInterfaceModalOpen(false)}
-                className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-white/[0.05] cursor-pointer"
-                aria-label="Tutup daftar interface"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-5 flex-1 overflow-y-auto smooth-scroll space-y-3">
-              {userRole === 'admin' && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    Centang interface yang ingin dipantau setiap 60 detik.
-                  </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {userRole === 'admin' && (
                   <button
                     type="button"
                     onClick={handleDiscoverInterfaces}
                     disabled={discovering}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0A589C] dark:text-[#60A5FA] bg-white dark:bg-[#0F141C] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0A589C] dark:text-[#60A5FA] bg-white/60 dark:bg-white/[0.06] border border-slate-900/[0.09] dark:border-white/[0.12] rounded-lg hover:bg-white/85 dark:hover:bg-white/[0.12] disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${discovering ? 'animate-spin' : ''}`} />
-                    <span>{discovering ? 'Memindai...' : 'Scan Ulang SNMP'}</span>
+                    <span>{discovering ? 'Memindai...' : 'Scan SNMP'}</span>
                   </button>
-                </div>
-              )}
+                )}
+                <button
+                  type="button"
+                  onClick={() => setInterfaceModalOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-900/[0.06] dark:hover:text-[#F0F4F8] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+                  aria-label="Tutup daftar interface"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
 
+            {/* Compact Port List */}
+            <div className="p-4 flex-1 overflow-y-auto smooth-scroll space-y-1.5">
               {allInterfaces.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
-                  Belum ada interface yang tersimpan. Klik Scan Ulang SNMP untuk membaca port router.
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-10 text-center">
+                  Belum ada interface tersimpan. Klik <strong className="font-semibold text-slate-700 dark:text-slate-200">Scan SNMP</strong> untuk membaca port router.
                 </p>
               ) : (
-                <div className="border border-slate-200 dark:border-white/[0.08] rounded-md divide-y divide-slate-200 dark:divide-white/[0.06]">
-                  {allInterfaces.map((iface) => {
-                    const checked = draftMonitored.has(iface.ifIndex);
-                    return (
-                      <label
-                        key={iface.ifIndex}
-                        className={`px-4 py-3 flex items-center justify-between gap-3 text-xs ${
-                          userRole === 'admin'
-                            ? 'cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[0.03]'
-                            : 'cursor-default'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled={userRole !== 'admin'}
-                            onChange={() => {
-                              if (userRole !== 'admin') return;
-                              setDraftMonitored((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(iface.ifIndex)) next.delete(iface.ifIndex);
-                                else next.add(iface.ifIndex);
-                                return next;
-                              });
-                            }}
-                            className="w-4 h-4 rounded border-slate-300 dark:border-white/[0.2] text-[#0A589C] dark:text-[#3B82F6] focus:ring-[#0A589C] dark:focus:ring-[#3B82F6]"
-                          />
-                          <div className="min-w-0">
-                            <p className="font-semibold text-slate-900 dark:text-[#F0F4F8] truncate">
-                              {iface.displayLabel}
-                            </p>
-                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                              ifIndex {iface.ifIndex} · ifType {iface.ifType}
-                              {iface.speedMbps ? ` · ${iface.speedMbps} Mbps` : ''}
-                            </p>
-                          </div>
-                        </div>
+                allInterfaces.map((iface) => {
+                  const checked = draftMonitored.has(iface.ifIndex);
+                  const speedLabel = iface.speedMbps
+                    ? iface.speedMbps >= 1000
+                      ? `${iface.speedMbps % 1000 === 0 ? iface.speedMbps / 1000 : (iface.speedMbps / 1000).toFixed(1)} Gbps`
+                      : `${iface.speedMbps} Mbps`
+                    : null;
+                  const isUp = iface.operStatus === 'up';
+                  const isDown = iface.operStatus === 'down';
+
+                  return (
+                    <label
+                      key={iface.ifIndex}
+                      className={`px-3.5 py-2.5 rounded-lg border flex items-center justify-between gap-3 text-xs transition-colors ${
+                        checked
+                          ? 'bg-[#0A589C]/[0.08] dark:bg-[#2563EB]/15 border-[#0A589C]/25 dark:border-[#3B82F6]/30'
+                          : 'bg-white/35 dark:bg-white/[0.02] border-transparent hover:bg-white/60 dark:hover:bg-white/[0.05]'
+                      } ${userRole === 'admin' ? 'cursor-pointer' : 'cursor-default'}`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={userRole !== 'admin'}
+                          onChange={() => {
+                            if (userRole !== 'admin') return;
+                            setDraftMonitored((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(iface.ifIndex)) next.delete(iface.ifIndex);
+                              else next.add(iface.ifIndex);
+                              return next;
+                            });
+                          }}
+                          className="sr-only"
+                        />
                         <span
-                          className={`text-[11px] font-mono font-semibold uppercase shrink-0 ${
-                            iface.operStatus === 'up'
-                              ? 'text-[#16A34A] dark:text-[#2DD4BF]'
-                              : iface.operStatus === 'down'
-                                ? 'text-[#DC2626] dark:text-[#E15370]'
-                                : 'text-slate-500'
+                          aria-hidden="true"
+                          className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                            checked
+                              ? 'bg-[#0A589C] border-[#0A589C] dark:bg-[#2563EB] dark:border-[#2563EB] text-white'
+                              : 'bg-white/60 dark:bg-white/[0.04] border-slate-900/20 dark:border-white/25 text-transparent'
                           }`}
                         >
-                          {iface.operStatus === 'up'
-                            ? 'UP'
-                            : iface.operStatus === 'down'
-                              ? 'DOWN'
-                              : 'Unknown'}
+                          <Check className="w-3 h-3 stroke-[2.75]" />
                         </span>
-                      </label>
-                    );
-                  })}
-                </div>
+                        <span className="font-semibold text-slate-900 dark:text-[#F0F4F8] truncate">
+                          {iface.displayLabel}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
+                        {speedLabel && (
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {speedLabel}
+                          </span>
+                        )}
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase w-12 justify-end ${
+                            isUp
+                              ? 'text-[#1B6B3A] dark:text-[#2DD4BF]'
+                              : isDown
+                                ? 'text-[#DC2626] dark:text-[#E15370]'
+                                : 'text-slate-500 dark:text-slate-400'
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isUp
+                                ? 'bg-[#16A34A] dark:bg-[#0D9488]'
+                                : isDown
+                                  ? 'bg-[#DC2626] dark:bg-[#BE123C]'
+                                  : 'bg-slate-400'
+                            }`}
+                          />
+                          {isUp ? 'UP' : isDown ? 'DOWN' : '—'}
+                        </span>
+                      </div>
+                    </label>
+                  );
+                })
               )}
             </div>
 
-            <div className="px-5 py-3 border-t border-slate-200 dark:border-white/[0.08] bg-[#F8FAFC] dark:bg-[#0F141C] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setInterfaceModalOpen(false)}
-                className="px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
-              >
-                Tutup
-              </button>
-              {userRole === 'admin' && (
+            {/* Glass Footer */}
+            <div className="px-5 py-3 border-t border-slate-900/[0.08] dark:border-white/[0.09] bg-white/25 dark:bg-white/[0.02] flex items-center justify-between gap-3 shrink-0">
+              <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400 tabular-nums">
+                {draftMonitored.size}/{allInterfaces.length} dipantau
+              </span>
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleSaveMonitoredInterfaces}
-                  disabled={savingInterfaces || !matchedTrafficData}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-50 rounded-md cursor-pointer"
+                  onClick={() => setInterfaceModalOpen(false)}
+                  className="px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white/60 dark:bg-white/[0.06] border border-slate-900/[0.09] dark:border-white/[0.12] rounded-lg hover:bg-white/85 dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
                 >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>{savingInterfaces ? 'Menyimpan...' : 'Simpan Pilihan'}</span>
+                  Batal
                 </button>
-              )}
+                {userRole === 'admin' && (
+                  <button
+                    type="button"
+                    onClick={handleSaveMonitoredInterfaces}
+                    disabled={savingInterfaces || !matchedTrafficData}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{savingInterfaces ? 'Menyimpan...' : 'Simpan'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

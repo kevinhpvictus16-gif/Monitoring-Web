@@ -279,7 +279,7 @@ export const SNMP_STATUS_LABELS: Record<SnmpStatus, string> = {
 };
 
 export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
-  open: 'Terbuka',
+  open: 'Menunggu',
   in_progress: 'Ditangani',
   resolved: 'Selesai',
 };

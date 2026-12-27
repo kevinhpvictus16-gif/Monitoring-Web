@@ -25,7 +25,7 @@ const SESSION_SECRET =
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export const SESSION_COOKIE_NAME = 'sixtysnet_session';
-export const MIN_PASSWORD_LENGTH = 6;
+export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 128;
 
 export function isValidPasswordLength(password: string): boolean {
@@ -290,6 +290,14 @@ export const requireAuth = async (
       if (usedCookieAuth) clearSessionCookie(req, res);
       res.status(401).json({
         error: 'Sesi login telah kedaluwarsa karena password berubah. Silakan masuk kembali.',
+      });
+      return;
+    }
+
+    if (decoded.username !== found[0].username) {
+      if (usedCookieAuth) clearSessionCookie(req, res);
+      res.status(401).json({
+        error: 'Sesi login telah kedaluwarsa karena kredensial akun berubah. Silakan masuk kembali.',
       });
       return;
     }

@@ -312,26 +312,26 @@ export function AddDeviceModal({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/25 flex items-center justify-center p-4"
         >
           <motion.div
             initial={{ opacity: 0, scale: 0.97, y: 6 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.97, y: 6 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl max-h-[90vh] bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-lg overflow-hidden flex flex-col"
+            className="w-full max-w-xl max-h-[90vh] rounded-2xl liquid-glass-drawer overflow-hidden flex flex-col"
           >
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between gap-4 shrink-0">
+            <div className="px-6 py-4 border-b border-slate-900/[0.08] dark:border-white/[0.09] bg-white/25 dark:bg-white/[0.02] flex items-center justify-between gap-4 shrink-0">
               <div>
-                <h3 className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8] tracking-tight">
+                <h3 className="text-[15px] font-display font-bold text-slate-900 dark:text-[#F0F4F8] tracking-tight">
                   {editingDevice ? 'Edit Perangkat' : 'Tambah Perangkat'}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-white/[0.05] transition-colors cursor-pointer shrink-0"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-900/[0.06] dark:hover:text-[#F0F4F8] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
                 aria-label="Tutup modal"
               >
                 <X className="w-4 h-4" />
@@ -391,7 +391,7 @@ export function AddDeviceModal({
                       {savedProbeSummary.probes.map((p) => (
                         <div
                           key={p.probeType}
-                          className="p-3 rounded-md border border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#0F141C]"
+                          className="p-3 rounded-lg border border-slate-900/[0.09] dark:border-white/[0.1] bg-white/40 dark:bg-[#0D1117]/28"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-semibold uppercase text-slate-700 dark:text-slate-200">
@@ -435,11 +435,11 @@ export function AddDeviceModal({
                   </div>
                 </div>
 
-                <div className="px-6 py-4 border-t border-slate-200 dark:border-white/[0.08] bg-[#F8FAFC] dark:bg-[#0F141C] flex items-center justify-end gap-2.5 shrink-0">
+                <div className="px-6 py-3.5 border-t border-slate-900/[0.08] dark:border-white/[0.09] bg-white/25 dark:bg-white/[0.02] flex items-center justify-end gap-2.5 shrink-0">
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-lg transition-colors cursor-pointer"
                   >
                     Selesai &amp; Tutup
                   </button>
@@ -459,7 +459,7 @@ export function AddDeviceModal({
                   )}
 
                   <div className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       <div>
                         <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           Nama Perangkat
@@ -470,7 +470,7 @@ export function AddDeviceModal({
                           value={name}
                           onChange={(e) => setName(e.target.value)}
                           placeholder="Contoh: Router Core Lt. 1"
-                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                          className="w-full px-3 py-2 text-sm border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         />
                       </div>
 
@@ -484,30 +484,45 @@ export function AddDeviceModal({
                           value={ipAddress}
                           onChange={(e) => setIpAddress(e.target.value)}
                           placeholder="10.10.1.1"
-                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         />
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                          Kategori Perangkat
-                        </label>
-                        <select
-                          value={category}
-                          onChange={(e) => handleCategoryChange(e.target.value as DeviceCategory)}
-                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
-                        >
-                          {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
-                            <option key={key} value={key}>
-                              {label}
-                            </option>
-                          ))}
-                        </select>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Kategori Perangkat
+                      </label>
+                      <div
+                        className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+                        role="group"
+                        aria-label="Kategori perangkat"
+                      >
+                        {(Object.entries(CATEGORY_LABELS) as [DeviceCategory, string][]).map(
+                          ([key, label]) => {
+                            const active = category === key;
+                            return (
+                              <button
+                                key={key}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => handleCategoryChange(key)}
+                                className={`py-2 px-2.5 text-xs rounded-lg border transition-colors cursor-pointer ${
+                                  active
+                                    ? 'border-[#0A589C]/45 dark:border-[#3B82F6]/50 bg-[#0A589C]/[0.1] dark:bg-[#2563EB]/20 text-[#0A589C] dark:text-[#60A5FA] font-semibold'
+                                    : 'border-slate-900/[0.09] dark:border-white/[0.12] bg-white/45 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:bg-white/75 dark:hover:bg-white/[0.08]'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          },
+                        )}
                       </div>
+                    </div>
 
-                      {category === 'switch' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      {category === 'switch' && (
                         <div>
                           <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                             Jenis Switch
@@ -515,7 +530,7 @@ export function AddDeviceModal({
                           <select
                             value={switchType}
                             onChange={(e) => setSwitchType(e.target.value as SwitchType)}
-                            className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                            className="w-full px-3 py-2 text-sm border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors cursor-pointer"
                           >
                             {Object.entries(SWITCH_TYPE_LABELS).map(([key, label]) => (
                               <option key={key} value={key}>
@@ -524,24 +539,9 @@ export function AddDeviceModal({
                             ))}
                           </select>
                         </div>
-                      ) : (
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                            Lokasi
-                          </label>
-                          <input
-                            type="text"
-                            value={location}
-                            onChange={(e) => setLocation(e.target.value)}
-                            placeholder="Contoh: Ruang Server NOC"
-                            className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
-                          />
-                        </div>
                       )}
-                    </div>
 
-                    {category === 'switch' && (
-                      <div>
+                      <div className={category === 'switch' ? '' : 'sm:col-span-2'}>
                         <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           Lokasi
                         </label>
@@ -549,13 +549,17 @@ export function AddDeviceModal({
                           type="text"
                           value={location}
                           onChange={(e) => setLocation(e.target.value)}
-                          placeholder="Contoh: Rak Distribusi Lt. 2"
-                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                          placeholder={
+                            category === 'switch'
+                              ? 'Contoh: Rak Distribusi Lt. 2'
+                              : 'Contoh: Ruang Server NOC'
+                          }
+                          className="w-full px-3 py-2 text-sm border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         />
                       </div>
-                    )}
+                    </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       <div>
                         <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           Profil Monitoring
@@ -566,9 +570,9 @@ export function AddDeviceModal({
                             onChange={(e) =>
                               setMonitorProfile(e.target.value as MonitorProfile)
                             }
-                            className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                            className="w-full px-3 py-2 text-sm border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors cursor-pointer"
                           >
-                            <option value="snmp">SNMP + IP (Pantau Uptime Router)</option>
+                            <option value="snmp">SNMP + IP (Uptime Router)</option>
                             <option value="internet">Internet / WAN</option>
                           </select>
                         ) : (
@@ -581,7 +585,7 @@ export function AddDeviceModal({
                                 ? 'SNMP + ICMP (tanpa TCP)'
                                 : 'IP Only (ICMP + TCP 80/443)'
                             }
-                            className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.08] rounded-md bg-slate-100 dark:bg-[#1A222D] text-slate-500 dark:text-slate-400 cursor-not-allowed"
+                            className="w-full px-3 py-2 text-sm border border-slate-900/[0.08] dark:border-white/[0.09] rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.03] text-slate-500 dark:text-slate-400 cursor-not-allowed"
                           />
                         )}
                       </div>
@@ -596,7 +600,7 @@ export function AddDeviceModal({
                           max={5000}
                           value={latencyThresholdMs}
                           onChange={(e) => setLatencyThresholdMs(Number(e.target.value))}
-                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         />
                       </div>
                     </div>
@@ -605,25 +609,46 @@ export function AddDeviceModal({
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                         Mode Eksekusi
                       </label>
-                      <select
-                        value={probeMode}
-                        onChange={(e) => setProbeMode(e.target.value as ProbeMode)}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                      <div
+                        className="grid grid-cols-2 gap-2"
+                        role="group"
+                        aria-label="Mode eksekusi"
                       >
-                        <option value="live">Live Monitoring Kantor</option>
-                        <option value="simulation">Simulasi Lab (Demo)</option>
-                      </select>
+                        {(
+                          [
+                            { value: 'live', label: 'Live Monitoring' },
+                            { value: 'simulation', label: 'Simulasi Lab' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = probeMode === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setProbeMode(opt.value)}
+                              className={`py-2 px-3 text-xs rounded-lg border transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-[#0A589C]/45 dark:border-[#3B82F6]/50 bg-[#0A589C]/[0.1] dark:bg-[#2563EB]/20 text-[#0A589C] dark:text-[#60A5FA] font-semibold'
+                                  : 'border-slate-900/[0.09] dark:border-white/[0.12] bg-white/45 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300 hover:bg-white/75 dark:hover:bg-white/[0.08]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
                   {showSnmpConfig && (
-                    <div className="pt-4 border-t border-slate-200 dark:border-white/[0.08] space-y-4">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <div className="pt-4 border-t border-slate-900/[0.08] dark:border-white/[0.09] space-y-3.5">
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
                         {isUps ? 'Konfigurasi SNMP UPS' : 'Konfigurasi SNMP Router'}
                       </p>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <div className="sm:col-span-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                        <div className="sm:col-span-2">
                           <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                             Community SNMP
                           </label>
@@ -634,13 +659,13 @@ export function AddDeviceModal({
                               onChange={(e) => setSnmpCommunity(e.target.value)}
                               placeholder={
                                 probeMode === 'simulation'
-                                  ? 'Opsional untuk mode Simulasi Lab'
+                                  ? 'Opsional untuk Simulasi Lab'
                                   : editingDevice?.category === 'ups' &&
                                       !editingDevice.hasSnmpCommunity
-                                    ? 'Community SNMP wajib diisi'
+                                    ? 'Wajib diisi'
                                     : editingDevice
-                                      ? 'Kosongkan untuk mempertahankan'
-                                      : 'Masukkan community SNMP'
+                                      ? 'Kosongkan jika tetap'
+                                      : 'Masukkan community'
                               }
                               required={
                                 isUps &&
@@ -651,7 +676,7 @@ export function AddDeviceModal({
                                 )
                               }
                               autoComplete="new-password"
-                              className="w-full px-3 py-2 pr-10 text-sm font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                              className="w-full px-3 py-2 pr-10 text-sm font-mono border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                             />
                             <button
                               type="button"
@@ -684,10 +709,10 @@ export function AddDeviceModal({
                           <select
                             value={snmpVersion}
                             onChange={(e) => setSnmpVersion(e.target.value as '2c' | '1')}
-                            className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                            className="w-full px-3 py-2 text-sm border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors cursor-pointer"
                           >
-                            <option value="2c">SNMP v2c</option>
-                            <option value="1">SNMP v1</option>
+                            <option value="2c">v2c</option>
+                            <option value="1">v1</option>
                           </select>
                         </div>
 
@@ -702,7 +727,7 @@ export function AddDeviceModal({
                             value={snmpPort}
                             onChange={(e) => setSnmpPort(Number(e.target.value))}
                             placeholder="161"
-                            className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                            className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                           />
                         </div>
                       </div>
@@ -710,7 +735,7 @@ export function AddDeviceModal({
                   )}
 
                   {isRouter && monitorProfile === 'internet' && (
-                    <div className="pt-4 border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="pt-4 border-t border-slate-900/[0.08] dark:border-white/[0.09] grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       <div>
                         <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           URL Internet Egress
@@ -720,7 +745,7 @@ export function AddDeviceModal({
                           value={internetUrl}
                           onChange={(e) => setInternetUrl(e.target.value)}
                           placeholder="https://www.google.com/generate_204"
-                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
                         />
                       </div>
                       <div>
@@ -732,25 +757,25 @@ export function AddDeviceModal({
                           value={dnsTarget}
                           onChange={(e) => setDnsTarget(e.target.value)}
                           placeholder="google.com"
-                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-900/[0.1] dark:border-white/[0.12] rounded-lg bg-white/60 dark:bg-[#0D1117]/50 text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
                         />
                       </div>
                     </div>
                   )}
                 </div>
 
-                <div className="px-6 py-4 border-t border-slate-200 dark:border-white/[0.08] bg-[#F8FAFC] dark:bg-[#0F141C] flex items-center justify-end gap-2.5 shrink-0">
+                <div className="px-6 py-3.5 border-t border-slate-900/[0.08] dark:border-white/[0.09] bg-white/25 dark:bg-white/[0.02] flex items-center justify-end gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] transition-colors cursor-pointer"
+                    className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white/60 dark:bg-white/[0.06] border border-slate-900/[0.09] dark:border-white/[0.12] rounded-lg hover:bg-white/85 dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {submitting
                       ? 'Menyimpan & Menguji IP...'
@@ -910,7 +935,7 @@ export function DeviceDetailDrawer({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-black/35 flex justify-end p-2.5"
+          className="fixed inset-0 z-50 bg-black/25 flex justify-end p-2.5"
         >
           <motion.div
             initial={{ x: '100%', opacity: 0.6 }}
@@ -918,13 +943,13 @@ export function DeviceDetailDrawer({
             exit={{ x: '100%', opacity: 0.6 }}
             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[540px] h-full rounded-2xl liquid-glass-sidebar liquid-glass-sidebar-revealed flex flex-col overflow-hidden"
+            className="w-full max-w-[540px] h-full rounded-2xl liquid-glass-drawer flex flex-col overflow-hidden"
           >
             {/* Semantic 2px solid top hairline */}
             <div className={`h-[2px] w-full shrink-0 ${statusAccentBar}`} aria-hidden="true" />
 
             {/* Liquid Glass Drawer Header */}
-            <div className="px-6 pt-5 pb-4 border-b border-slate-900/[0.08] dark:border-white/[0.09] bg-white/40 dark:bg-white/[0.03] shrink-0 space-y-4">
+            <div className="px-6 pt-5 pb-4 border-b border-slate-900/[0.08] dark:border-white/[0.09] bg-white/25 dark:bg-white/[0.02] shrink-0 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1058,7 +1083,7 @@ export function DeviceDetailDrawer({
                 {isUps ? (
                   <>
                     <div className="grid grid-cols-2 gap-px bg-slate-900/[0.08] dark:bg-white/[0.09] border border-slate-900/[0.08] dark:border-white/[0.09] rounded-lg overflow-hidden">
-                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                      <div className="p-3.5 bg-white/40 dark:bg-[#0D1117]/28">
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
                           Tegangan Baterai
                         </p>
@@ -1068,7 +1093,7 @@ export function DeviceDetailDrawer({
                             : device.upsBatteryVoltage ?? '—'}
                         </p>
                       </div>
-                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                      <div className="p-3.5 bg-white/40 dark:bg-[#0D1117]/28">
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
                           Sumber Daya
                         </p>
@@ -1078,7 +1103,7 @@ export function DeviceDetailDrawer({
                             : device.upsOutputSource ?? '—'}
                         </p>
                       </div>
-                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                      <div className="p-3.5 bg-white/40 dark:bg-[#0D1117]/28">
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
                           Estimasi Backup
                         </p>
@@ -1089,7 +1114,7 @@ export function DeviceDetailDrawer({
                             : `${device.upsBackupMinutes} mnt`}
                         </p>
                       </div>
-                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                      <div className="p-3.5 bg-white/40 dark:bg-[#0D1117]/28">
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">Uptime</p>
                         <p className="mt-1 text-sm font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8] tabular-nums truncate">
                           {isUpsTelemetryMissing(device, 'sysUpTime')
@@ -1124,13 +1149,13 @@ export function DeviceDetailDrawer({
                 ) : isRouter ? (
                   <>
                     <div className="grid grid-cols-2 gap-px bg-slate-900/[0.08] dark:bg-white/[0.09] border border-slate-900/[0.08] dark:border-white/[0.09] rounded-lg overflow-hidden">
-                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                      <div className="p-3.5 bg-white/40 dark:bg-[#0D1117]/28">
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">Uptime</p>
                         <p className="mt-1 text-sm font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8] tabular-nums truncate">
                           {device.sysUptime ?? '—'}
                         </p>
                       </div>
-                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                      <div className="p-3.5 bg-white/40 dark:bg-[#0D1117]/28">
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">Latensi</p>
                         <p className="mt-1 text-base font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8] tabular-nums">
                           {device.lastLatencyMs !== null ? `${device.lastLatencyMs} ms` : '—'}
@@ -1156,7 +1181,7 @@ export function DeviceDetailDrawer({
                   </>
                 ) : (
                   <div className="grid grid-cols-2 gap-px bg-slate-900/[0.08] dark:bg-white/[0.09] border border-slate-900/[0.08] dark:border-white/[0.09] rounded-lg overflow-hidden">
-                    <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                    <div className="p-3.5 bg-white/40 dark:bg-[#0D1117]/28">
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">Latensi</p>
                       <p className="mt-1 text-base font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8] tabular-nums">
                         {device.lastLatencyMs !== null ? `${device.lastLatencyMs} ms` : '—'}
@@ -1165,7 +1190,7 @@ export function DeviceDetailDrawer({
                         </span>
                       </p>
                     </div>
-                    <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                    <div className="p-3.5 bg-white/40 dark:bg-[#0D1117]/28">
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
                         Metode Probe
                       </p>
@@ -1197,7 +1222,7 @@ export function DeviceDetailDrawer({
                       return (
                         <div
                           key={probe.id}
-                          className="p-3.5 rounded-lg border border-slate-900/[0.09] dark:border-white/[0.1] bg-white/55 dark:bg-[#0D1117]/40 space-y-1.5"
+                          className="p-3.5 rounded-lg border border-slate-900/[0.09] dark:border-white/[0.1] bg-white/40 dark:bg-[#0D1117]/28 space-y-1.5"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold uppercase text-slate-900 dark:text-[#F0F4F8]">

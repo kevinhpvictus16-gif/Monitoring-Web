@@ -877,7 +877,7 @@ export default function App() {
           } ${isHoverRevealed ? 'liquid-glass-sidebar-revealed' : ''}`}
         >
           <div
-            className={`h-14 border-b border-slate-900/[0.07] dark:border-white/[0.09] flex items-center transition-[padding] duration-200 ${
+            className={`h-14 border-b border-white/15 dark:border-white/[0.09] flex items-center transition-[padding] duration-200 ${
               sidebarExpanded ? 'px-4 justify-between gap-2' : 'px-2 justify-center'
             }`}
           >
@@ -894,10 +894,10 @@ export default function App() {
                     className="min-w-0 overflow-hidden whitespace-nowrap"
                   >
                     <p className="font-display text-[15px] tracking-[-0.025em] leading-none truncate">
-                      <span className="font-bold text-slate-900 dark:text-[#F0F4F8]">
+                      <span className="font-bold text-white dark:text-[#F0F4F8]">
                         Sixtys
                       </span>
-                      <span className="font-semibold text-[#0A589C] dark:text-[#60A5FA]">
+                      <span className="font-semibold text-[#FDE68A] dark:text-[#60A5FA]">
                         Net
                       </span>
                     </p>
@@ -923,15 +923,15 @@ export default function App() {
                         : 'justify-center px-2'
                     } ${
                       active
-                        ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 font-medium hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] hover:text-slate-900 dark:hover:text-[#F0F4F8]'
+                        ? 'text-white dark:text-[#60A5FA] font-semibold'
+                        : 'text-white/75 dark:text-slate-400 font-medium hover:bg-white/[0.12] dark:hover:bg-white/[0.07] hover:text-white dark:hover:text-[#F0F4F8]'
                     }`}
                   >
                     {active && (
                       <motion.span
                         layoutId="sidebarActiveNav"
                         transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                        className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                        className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                         aria-hidden="true"
                       />
                     )}
@@ -943,10 +943,10 @@ export default function App() {
                       <span
                         className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
                           item.metaTone === 'alert'
-                            ? 'text-[#DC2626] dark:text-[#E15370] font-semibold'
+                            ? 'text-[#FCA5A5] dark:text-[#E15370] font-semibold'
                             : active
-                              ? 'text-[#0A589C] dark:text-[#60A5FA]'
-                              : 'text-slate-400 dark:text-slate-500'
+                              ? 'text-[#FDE68A] dark:text-[#60A5FA]'
+                              : 'text-white/60 dark:text-slate-500'
                         }`}
                       >
                         {item.meta}
@@ -976,17 +976,17 @@ export default function App() {
                     : 'justify-center px-2'
                 } ${
                   isTrafficActive && (!sidebarExpanded || !trafficMenuOpen)
-                    ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
+                    ? 'text-white dark:text-[#60A5FA] font-semibold'
                     : isTrafficActive
-                      ? 'text-slate-900 dark:text-[#F0F4F8] font-semibold'
-                      : 'text-slate-600 dark:text-slate-400 font-medium hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] hover:text-slate-900 dark:hover:text-[#F0F4F8]'
+                      ? 'text-white dark:text-[#F0F4F8] font-semibold'
+                      : 'text-white/75 dark:text-slate-400 font-medium hover:bg-white/[0.12] dark:hover:bg-white/[0.07] hover:text-white dark:hover:text-[#F0F4F8]'
                 }`}
               >
                 {isTrafficActive && (!sidebarExpanded || !trafficMenuOpen) && (
                   <motion.span
                     layoutId="sidebarActiveNav"
                     transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                    className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                    className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                     aria-hidden="true"
                   />
                 )}
@@ -1017,7 +1017,7 @@ export default function App() {
                     className="overflow-hidden"
                   >
                     <div className="pt-0.5">
-                      <div className="pl-3 ml-4 border-l border-slate-200 dark:border-white/[0.08] space-y-0.5">
+                      <div className="pl-3 ml-4 border-l border-white/20 dark:border-white/[0.08] space-y-0.5">
                         {trafficSubItems.map((sub, idx) => {
                           const SubIcon = sub.icon;
                           const active = activeTab === sub.id;
@@ -1036,15 +1036,15 @@ export default function App() {
                               onClick={() => handleTabChange(sub.id)}
                               className={`relative w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-md text-[12.5px] transition-colors cursor-pointer whitespace-nowrap ${
                                 active
-                                  ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
-                                  : 'text-slate-600 dark:text-slate-400 font-medium hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] hover:text-slate-900 dark:hover:text-[#F0F4F8]'
+                                  ? 'text-white dark:text-[#60A5FA] font-semibold'
+                                  : 'text-white/75 dark:text-slate-400 font-medium hover:bg-white/[0.12] dark:hover:bg-white/[0.07] hover:text-white dark:hover:text-[#F0F4F8]'
                               }`}
                             >
                               {active && (
                                 <motion.span
                                   layoutId="sidebarActiveNav"
                                   transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                                  className="absolute -left-[13px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                                  className="absolute -left-[13px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                                   aria-hidden="true"
                                 />
                               )}
@@ -1056,8 +1056,8 @@ export default function App() {
                                 <span
                                   className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
                                     active
-                                      ? 'text-[#0A589C] dark:text-[#60A5FA]'
-                                      : 'text-slate-400 dark:text-slate-500'
+                                      ? 'text-[#FDE68A] dark:text-[#60A5FA]'
+                                      : 'text-white/60 dark:text-slate-500'
                                   }`}
                                 >
                                   {sub.count}
@@ -1088,15 +1088,15 @@ export default function App() {
                         : 'justify-center px-2'
                     } ${
                       active
-                        ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 font-medium hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] hover:text-slate-900 dark:hover:text-[#F0F4F8]'
+                        ? 'text-white dark:text-[#60A5FA] font-semibold'
+                        : 'text-white/75 dark:text-slate-400 font-medium hover:bg-white/[0.12] dark:hover:bg-white/[0.07] hover:text-white dark:hover:text-[#F0F4F8]'
                     }`}
                   >
                     {active && (
                       <motion.span
                         layoutId="sidebarActiveNav"
                         transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                        className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                        className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                         aria-hidden="true"
                       />
                     )}
@@ -1108,10 +1108,10 @@ export default function App() {
                       <span
                         className={`relative z-10 font-mono text-[11px] tabular-nums shrink-0 ${
                           item.metaTone === 'alert'
-                            ? 'text-[#DC2626] dark:text-[#E15370] font-semibold'
+                            ? 'text-[#FCA5A5] dark:text-[#E15370] font-semibold'
                             : active
-                              ? 'text-[#0A589C] dark:text-[#60A5FA]'
-                              : 'text-slate-400 dark:text-slate-500'
+                              ? 'text-[#FDE68A] dark:text-[#60A5FA]'
+                              : 'text-white/60 dark:text-slate-500'
                         }`}
                       >
                         {item.meta}
@@ -1144,17 +1144,17 @@ export default function App() {
                     : 'justify-center px-2'
                 } ${
                   isSettingsActive && (!sidebarExpanded || !settingsMenuOpen)
-                    ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
+                    ? 'text-white dark:text-[#60A5FA] font-semibold'
                     : isSettingsActive
-                      ? 'text-slate-900 dark:text-[#F0F4F8] font-semibold'
-                      : 'text-slate-600 dark:text-slate-400 font-medium hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] hover:text-slate-900 dark:hover:text-[#F0F4F8]'
+                      ? 'text-white dark:text-[#F0F4F8] font-semibold'
+                      : 'text-white/75 dark:text-slate-400 font-medium hover:bg-white/[0.12] dark:hover:bg-white/[0.07] hover:text-white dark:hover:text-[#F0F4F8]'
                 }`}
               >
                 {isSettingsActive && (!sidebarExpanded || !settingsMenuOpen) && (
                   <motion.span
                     layoutId="sidebarActiveNav"
                     transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                    className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                     aria-hidden="true"
                   />
                 )}
@@ -1185,7 +1185,7 @@ export default function App() {
                     className="overflow-hidden"
                   >
                     <div className="pt-0.5">
-                      <div className="pl-3 ml-4 border-l border-slate-200 dark:border-white/[0.08] space-y-0.5">
+                      <div className="pl-3 ml-4 border-l border-white/20 dark:border-white/[0.08] space-y-0.5">
                         {settingsSubItems.map((sub, idx) => {
                           const SubIcon = sub.icon;
                           const active = activeTab === sub.id;
@@ -1204,15 +1204,15 @@ export default function App() {
                               onClick={() => handleTabChange(sub.id)}
                               className={`relative w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-md text-[12.5px] transition-colors cursor-pointer whitespace-nowrap ${
                                 active
-                                  ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
-                                  : 'text-slate-600 dark:text-slate-400 font-medium hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] hover:text-slate-900 dark:hover:text-[#F0F4F8]'
+                                  ? 'text-white dark:text-[#60A5FA] font-semibold'
+                                  : 'text-white/75 dark:text-slate-400 font-medium hover:bg-white/[0.12] dark:hover:bg-white/[0.07] hover:text-white dark:hover:text-[#F0F4F8]'
                               }`}
                             >
                               {active && (
                                 <motion.span
                                   layoutId="sidebarActiveNav"
                                   transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                                  className="absolute -left-[13px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                                  className="absolute -left-[13px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                                   aria-hidden="true"
                                 />
                               )}
@@ -1224,7 +1224,7 @@ export default function App() {
                           );
                         })}
 
-                        <div className="my-1 border-t border-slate-200 dark:border-white/[0.08]" aria-hidden="true" />
+                        <div className="my-1 border-t border-white/20 dark:border-white/[0.08]" aria-hidden="true" />
 
                         <motion.button
                           type="button"
@@ -1237,7 +1237,7 @@ export default function App() {
                             ease: [0.22, 1, 0.36, 1],
                           }}
                           onClick={() => setLogoutConfirmOpen(true)}
-                          className="relative w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-[12.5px] font-medium text-[#DC2626] dark:text-[#E15370] hover:bg-[#DC2626]/10 dark:hover:bg-[#BE123C]/10 transition-colors cursor-pointer whitespace-nowrap"
+                          className="relative w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-[12.5px] font-medium text-[#FCA5A5] dark:text-[#E15370] hover:bg-white/10 dark:hover:bg-[#BE123C]/10 transition-colors cursor-pointer whitespace-nowrap"
                         >
                           <LogOut className="w-3.5 h-3.5 shrink-0" />
                           <span className="truncate">Keluar</span>
@@ -1251,7 +1251,7 @@ export default function App() {
           </nav>
 
           <div
-            className={`p-3 border-t border-slate-900/[0.07] dark:border-white/[0.09] transition-[padding] duration-200 ${
+            className={`p-3 border-t border-white/15 dark:border-white/[0.09] transition-[padding] duration-200 ${
               sidebarExpanded ? '' : 'flex flex-col items-center'
             }`}
           >
@@ -1259,11 +1259,11 @@ export default function App() {
               type="button"
               onClick={() => handleTabChange('settings-users')}
               title={!sidebarExpanded ? `${appUser.displayName} · Pengaturan Pengguna` : 'Buka pengaturan pengguna'}
-              className={`flex items-center gap-2.5 rounded-lg p-1.5 -m-1.5 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] transition-colors cursor-pointer text-left ${
+              className={`flex items-center gap-2.5 rounded-lg p-1.5 -m-1.5 hover:bg-white/[0.12] dark:hover:bg-white/[0.07] transition-colors cursor-pointer text-left ${
                 sidebarExpanded ? 'w-full' : 'justify-center'
               }`}
             >
-              <div className="w-7 h-7 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08] border border-slate-900/[0.08] dark:border-white/[0.14] text-slate-800 dark:text-[#F0F4F8] flex items-center justify-center text-xs font-mono font-bold shrink-0">
+              <div className="w-7 h-7 rounded-md bg-white/15 dark:bg-white/[0.08] border border-white/25 dark:border-white/[0.14] text-white dark:text-[#F0F4F8] flex items-center justify-center text-xs font-mono font-bold shrink-0">
                 {appUser.displayName.slice(0, 1).toUpperCase()}
               </div>
               <AnimatePresence initial={false}>
@@ -1276,10 +1276,10 @@ export default function App() {
                     transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
                     className="min-w-0 overflow-hidden whitespace-nowrap"
                   >
-                    <p className="text-xs font-semibold text-slate-900 dark:text-[#F0F4F8] truncate">
+                    <p className="text-xs font-semibold text-white dark:text-[#F0F4F8] truncate">
                       {appUser.displayName}
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
+                    <p className="text-[11px] text-white/70 dark:text-slate-400 truncate font-mono">
                       {appUser.role === 'admin' ? 'Admin' : 'Teknisi'} · {appUser.username}
                     </p>
                   </motion.div>
@@ -1308,12 +1308,12 @@ export default function App() {
                 onClick={(e) => e.stopPropagation()}
                 className="w-64 h-full rounded-2xl liquid-glass-sidebar liquid-glass-sidebar-revealed flex flex-col overflow-hidden"
               >
-                <div className="h-14 px-4 border-b border-slate-900/[0.07] dark:border-white/[0.09] flex items-center justify-between">
+                <div className="h-14 px-4 border-b border-white/15 dark:border-white/[0.09] flex items-center justify-between">
                   <BrandMark surface="sidebar" size="sm" subtitle={null} />
                   <button
                     type="button"
                     onClick={() => setMobileMenuOpen(false)}
-                    className="p-1.5 text-slate-500 hover:text-slate-900 rounded-md hover:bg-slate-900/[0.06] dark:text-slate-400 dark:hover:text-[#F0F4F8] dark:hover:bg-white/[0.08] cursor-pointer"
+                    className="p-1.5 text-white/80 hover:text-white rounded-md hover:bg-white/[0.12] dark:text-slate-400 dark:hover:text-[#F0F4F8] dark:hover:bg-white/[0.08] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1332,13 +1332,13 @@ export default function App() {
                         }}
                         className={`relative w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                           active
-                            ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
-                            : 'text-slate-600 hover:bg-slate-900/[0.05] dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
+                            ? 'text-white dark:text-[#60A5FA] font-semibold'
+                            : 'text-white/75 hover:bg-white/[0.12] hover:text-white dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
                         }`}
                       >
                         {active && (
                           <span
-                            className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                             aria-hidden="true"
                           />
                         )}
@@ -1350,10 +1350,10 @@ export default function App() {
                           <span
                             className={`font-mono text-[11px] tabular-nums ${
                               item.metaTone === 'alert'
-                                ? 'text-[#DC2626] dark:text-[#E15370] font-semibold'
+                                ? 'text-[#FCA5A5] dark:text-[#E15370] font-semibold'
                                 : active
-                                  ? 'text-[#0A589C] dark:text-[#60A5FA]'
-                                  : 'text-slate-400 dark:text-slate-500'
+                                  ? 'text-[#FDE68A] dark:text-[#60A5FA]'
+                                  : 'text-white/60 dark:text-slate-500'
                             }`}
                           >
                             {item.meta}
@@ -1371,15 +1371,15 @@ export default function App() {
                       onClick={() => setTrafficMenuOpen((open) => !open)}
                       className={`relative w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                         isTrafficActive && !trafficMenuOpen
-                          ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
+                          ? 'text-white dark:text-[#60A5FA] font-semibold'
                           : isTrafficActive
-                            ? 'text-slate-900 dark:text-[#F0F4F8] font-semibold'
-                            : 'text-slate-600 hover:bg-slate-900/[0.05] dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
+                            ? 'text-white dark:text-[#F0F4F8] font-semibold'
+                            : 'text-white/75 hover:bg-white/[0.12] hover:text-white dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
                       }`}
                     >
                       {isTrafficActive && !trafficMenuOpen && (
                         <span
-                          className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                          className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                           aria-hidden="true"
                         />
                       )}
@@ -1408,7 +1408,7 @@ export default function App() {
                           className="overflow-hidden"
                         >
                           <div className="pt-0.5">
-                            <div className="pl-3 ml-4 border-l border-slate-200 dark:border-white/[0.08] space-y-0.5">
+                            <div className="pl-3 ml-4 border-l border-white/20 dark:border-white/[0.08] space-y-0.5">
                               {trafficSubItems.map((sub, idx) => {
                                 const SubIcon = sub.icon;
                                 const active = activeTab === sub.id;
@@ -1430,13 +1430,13 @@ export default function App() {
                                     }}
                                     className={`relative w-full flex items-center justify-between gap-3 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                                       active
-                                        ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
-                                        : 'text-slate-600 hover:bg-slate-900/[0.05] dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
+                                        ? 'text-white dark:text-[#60A5FA] font-semibold'
+                                        : 'text-white/75 hover:bg-white/[0.12] hover:text-white dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
                                     }`}
                                   >
                                     {active && (
                                       <span
-                                        className="absolute -left-[13px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                                        className="absolute -left-[13px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                                         aria-hidden="true"
                                       />
                                     )}
@@ -1448,8 +1448,8 @@ export default function App() {
                                       <span
                                         className={`font-mono text-[11px] tabular-nums ${
                                           active
-                                            ? 'text-[#0A589C] dark:text-[#60A5FA]'
-                                            : 'text-slate-400 dark:text-slate-500'
+                                            ? 'text-[#FDE68A] dark:text-[#60A5FA]'
+                                            : 'text-white/60 dark:text-slate-500'
                                         }`}
                                       >
                                         {sub.count}
@@ -1478,13 +1478,13 @@ export default function App() {
                         }}
                         className={`relative w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                           active
-                            ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
-                            : 'text-slate-600 hover:bg-slate-900/[0.05] dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
+                            ? 'text-white dark:text-[#60A5FA] font-semibold'
+                            : 'text-white/75 hover:bg-white/[0.12] hover:text-white dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
                         }`}
                       >
                         {active && (
                           <span
-                            className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                             aria-hidden="true"
                           />
                         )}
@@ -1496,10 +1496,10 @@ export default function App() {
                           <span
                             className={`font-mono text-[11px] tabular-nums ${
                               item.metaTone === 'alert'
-                                ? 'text-[#DC2626] dark:text-[#E15370] font-semibold'
+                                ? 'text-[#FCA5A5] dark:text-[#E15370] font-semibold'
                                 : active
-                                  ? 'text-[#0A589C] dark:text-[#60A5FA]'
-                                  : 'text-slate-400 dark:text-slate-500'
+                                  ? 'text-[#FDE68A] dark:text-[#60A5FA]'
+                                  : 'text-white/60 dark:text-slate-500'
                             }`}
                           >
                             {item.meta}
@@ -1517,15 +1517,15 @@ export default function App() {
                       onClick={() => setSettingsMenuOpen((open) => !open)}
                       className={`relative w-full flex items-center justify-between gap-3 px-3 py-2 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                         isSettingsActive && !settingsMenuOpen
-                          ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
+                          ? 'text-white dark:text-[#60A5FA] font-semibold'
                           : isSettingsActive
-                            ? 'text-slate-900 dark:text-[#F0F4F8] font-semibold'
-                            : 'text-slate-600 hover:bg-slate-900/[0.05] dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
+                            ? 'text-white dark:text-[#F0F4F8] font-semibold'
+                            : 'text-white/75 hover:bg-white/[0.12] hover:text-white dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
                       }`}
                     >
                       {isSettingsActive && !settingsMenuOpen && (
                         <span
-                          className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                          className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                           aria-hidden="true"
                         />
                       )}
@@ -1554,7 +1554,7 @@ export default function App() {
                           className="overflow-hidden"
                         >
                           <div className="pt-0.5">
-                            <div className="pl-3 ml-4 border-l border-slate-200 dark:border-white/[0.08] space-y-0.5">
+                            <div className="pl-3 ml-4 border-l border-white/20 dark:border-white/[0.08] space-y-0.5">
                               {settingsSubItems.map((sub, idx) => {
                                 const SubIcon = sub.icon;
                                 const active = activeTab === sub.id;
@@ -1576,13 +1576,13 @@ export default function App() {
                                     }}
                                     className={`relative w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                                       active
-                                        ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
-                                        : 'text-slate-600 hover:bg-slate-900/[0.05] dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
+                                        ? 'text-white dark:text-[#60A5FA] font-semibold'
+                                        : 'text-white/75 hover:bg-white/[0.12] hover:text-white dark:text-slate-400 dark:hover:bg-white/[0.07] dark:hover:text-[#F0F4F8]'
                                     }`}
                                   >
                                     {active && (
                                       <span
-                                        className="absolute -left-[13px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#0A589C] dark:bg-[#2563EB]"
+                                        className="absolute -left-[13px] top-1.5 bottom-1.5 w-[2px] rounded-full bg-[#FBBF24] dark:bg-[#2563EB]"
                                         aria-hidden="true"
                                       />
                                     )}
@@ -1592,7 +1592,7 @@ export default function App() {
                                 );
                               })}
 
-                              <div className="my-1 border-t border-slate-200 dark:border-white/[0.08]" aria-hidden="true" />
+                              <div className="my-1 border-t border-white/20 dark:border-white/[0.08]" aria-hidden="true" />
 
                               <motion.button
                                 type="button"
@@ -1608,7 +1608,7 @@ export default function App() {
                                   setMobileMenuOpen(false);
                                   setLogoutConfirmOpen(true);
                                 }}
-                                className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium text-[#DC2626] dark:text-[#E15370] hover:bg-[#DC2626]/10 dark:hover:bg-[#BE123C]/10 transition-colors cursor-pointer"
+                                className="w-full flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium text-[#FCA5A5] dark:text-[#E15370] hover:bg-white/10 dark:hover:bg-[#BE123C]/10 transition-colors cursor-pointer"
                               >
                                 <LogOut className="w-3.5 h-3.5" />
                                 <span>Keluar</span>
@@ -1620,23 +1620,23 @@ export default function App() {
                     </AnimatePresence>
                   </div>
                 </nav>
-                <div className="p-3 border-t border-slate-900/[0.07] dark:border-white/[0.09]">
+                <div className="p-3 border-t border-white/15 dark:border-white/[0.09]">
                   <button
                     type="button"
                     onClick={() => {
                       handleTabChange('settings-users');
                       setMobileMenuOpen(false);
                     }}
-                    className="w-full flex items-center gap-2.5 rounded-lg p-1.5 -m-1.5 hover:bg-slate-900/[0.05] dark:hover:bg-white/[0.07] transition-colors cursor-pointer text-left"
+                    className="w-full flex items-center gap-2.5 rounded-lg p-1.5 -m-1.5 hover:bg-white/[0.12] dark:hover:bg-white/[0.07] transition-colors cursor-pointer text-left"
                   >
-                    <div className="w-7 h-7 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08] border border-slate-900/[0.08] dark:border-white/[0.14] text-slate-800 dark:text-[#F0F4F8] flex items-center justify-center text-xs font-mono font-bold shrink-0">
+                    <div className="w-7 h-7 rounded-md bg-white/15 dark:bg-white/[0.08] border border-white/25 dark:border-white/[0.14] text-white dark:text-[#F0F4F8] flex items-center justify-center text-xs font-mono font-bold shrink-0">
                       {appUser.displayName.slice(0, 1).toUpperCase()}
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 dark:text-[#F0F4F8] truncate">
+                      <p className="text-xs font-semibold text-white dark:text-[#F0F4F8] truncate">
                         {appUser.displayName}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
+                      <p className="text-[11px] text-white/70 dark:text-slate-400 truncate font-mono">
                         {appUser.role === 'admin' ? 'Admin' : 'Teknisi'} · {appUser.username}
                       </p>
                     </div>
@@ -1653,25 +1653,25 @@ export default function App() {
             sidebarCollapsed ? 'lg:pl-[84px]' : 'lg:pl-[260px]'
           }`}
         >
-          <header className="sticky top-0 z-30 h-14 bg-white dark:bg-[#0D1117] border-b border-slate-200 dark:border-white/[0.08]">
-            <div className="h-full px-4 sm:px-8 flex items-center justify-between gap-4">
+          <header className="sticky top-2.5 z-30 mx-4 sm:mx-8 h-14 rounded-2xl liquid-glass-navbar">
+            <div className="h-full px-4 sm:px-5 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
-                  className="lg:hidden p-1.5 rounded-md border border-slate-200 text-slate-700 hover:bg-slate-100 dark:border-white/[0.1] dark:text-slate-300 dark:hover:bg-white/[0.05] cursor-pointer shrink-0"
+                  className="lg:hidden p-1.5 rounded-md bg-white/15 border border-white/25 text-white hover:bg-white/25 dark:bg-white/[0.06] dark:border-white/[0.12] dark:text-slate-200 dark:hover:bg-white/[0.12] transition-colors cursor-pointer shrink-0"
                   aria-label="Buka menu"
                 >
                   <Menu className="w-4 h-4" />
                 </button>
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="hidden md:inline text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                  <span className="hidden md:inline text-xs font-medium text-white/75 dark:text-slate-400 whitespace-nowrap">
                     {tabMeta[activeTab].section}
                   </span>
-                  <span className="hidden md:inline text-xs text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  <span className="hidden md:inline text-xs text-white/40 dark:text-slate-600" aria-hidden="true">
                     /
                   </span>
-                  <h1 className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8] truncate">
+                  <h1 className="text-sm font-display font-semibold text-white dark:text-[#F0F4F8] truncate">
                     {tabMeta[activeTab].title}
                   </h1>
                 </div>
@@ -1679,7 +1679,7 @@ export default function App() {
 
               <div className="flex items-center gap-2.5 shrink-0">
                 <div
-                  className="hidden sm:inline-flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap pr-1"
+                  className="hidden sm:inline-flex items-center gap-2 text-xs text-white/80 dark:text-slate-400 tabular-nums whitespace-nowrap pr-1"
                   title="Siklus pemindaian otomatis setiap 60 detik"
                 >
                   <svg className="w-4 h-4 -rotate-90 shrink-0" viewBox="0 0 18 18" aria-hidden="true">
@@ -1688,7 +1688,7 @@ export default function App() {
                       cy="9"
                       r="7"
                       fill="none"
-                      stroke={darkMode ? '#212936' : '#E2E8F0'}
+                      stroke={darkMode ? '#212936' : 'rgba(255,255,255,0.28)'}
                       strokeWidth="2"
                     />
                     <circle
@@ -1696,7 +1696,7 @@ export default function App() {
                       cy="9"
                       r="7"
                       fill="none"
-                      stroke={darkMode ? '#0D9488' : '#16A34A'}
+                      stroke={darkMode ? '#0D9488' : '#FDE68A'}
                       strokeWidth="2"
                       strokeLinecap="round"
                       strokeDasharray={ringCircumference}
@@ -1706,17 +1706,17 @@ export default function App() {
                   </svg>
                   <span>
                     Cek otomatis{' '}
-                    <strong className="font-mono font-semibold text-slate-900 dark:text-[#F0F4F8]">{secondsLeft}d</strong>
+                    <strong className="font-mono font-semibold text-white dark:text-[#F0F4F8]">{secondsLeft}d</strong>
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={handleManualPollAll}
                   disabled={pollingNow}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-md hover:bg-slate-50 dark:text-[#F0F4F8] dark:bg-[#131922] dark:border-white/[0.1] dark:hover:bg-[#1A222D] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-white/15 border border-white/25 rounded-md hover:bg-white/25 dark:text-[#F0F4F8] dark:bg-white/[0.06] dark:border-white/[0.12] dark:hover:bg-white/[0.12] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <RefreshCw
-                    className={`w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA] ${pollingNow ? 'animate-spin' : ''}`}
+                    className={`w-3.5 h-3.5 text-[#FDE68A] dark:text-[#60A5FA] ${pollingNow ? 'animate-spin' : ''}`}
                   />
                   <span>{pollingNow ? 'Memindai...' : 'Cek Sekarang'}</span>
                 </button>
@@ -1727,11 +1727,11 @@ export default function App() {
                   onClick={() => setDarkMode((current) => !current)}
                   aria-label={darkMode ? 'Beralih ke mode terang' : 'Beralih ke mode gelap'}
                   title={darkMode ? 'Mode Gelap aktif (klik untuk Mode Terang)' : 'Mode Terang aktif (klik untuk Mode Gelap)'}
-                  className="group relative inline-flex items-center w-[62px] h-[32px] p-[3px] rounded-md bg-slate-100 border border-slate-200 hover:border-slate-300 dark:bg-[#131922] dark:border-white/[0.1] dark:hover:border-white/[0.18] transition-colors duration-150 cursor-pointer shrink-0 select-none"
+                  className="group relative inline-flex items-center w-[62px] h-[32px] p-[3px] rounded-md bg-black/20 border border-white/25 hover:border-white/40 dark:bg-white/[0.06] dark:border-white/[0.12] dark:hover:border-white/[0.2] transition-colors duration-150 cursor-pointer shrink-0 select-none"
                 >
                   <span
                     aria-hidden="true"
-                    className={`absolute top-[3px] left-[3px] w-[27px] h-[24px] rounded-[4px] bg-white border border-slate-200 dark:bg-[#1F2937] dark:border-white/[0.1] transition-transform duration-150 ease-out motion-reduce:transition-none ${
+                    className={`absolute top-[3px] left-[3px] w-[27px] h-[24px] rounded-[4px] bg-white border border-white/60 dark:bg-[#1E293B]/90 dark:border-white/[0.14] transition-transform duration-150 ease-out motion-reduce:transition-none ${
                       darkMode ? 'translate-x-[27px]' : 'translate-x-0'
                     }`}
                   />
@@ -1749,7 +1749,7 @@ export default function App() {
                       className={`w-3.5 h-3.5 transition-colors ${
                         darkMode
                           ? 'text-[#60A5FA]'
-                          : 'text-slate-400 group-hover:text-slate-600'
+                          : 'text-white/75 group-hover:text-white'
                       }`}
                     />
                   </span>
@@ -1758,7 +1758,7 @@ export default function App() {
             </div>
           </header>
 
-          <main className="flex-1 px-4 sm:px-8 py-6 w-full min-w-0">
+          <main className="flex-1 px-4 sm:px-8 pt-7 pb-6 w-full min-w-0">
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeTab}
@@ -1951,6 +1951,7 @@ export default function App() {
                   <SettingsView
                     currentUser={appUser}
                     section="users"
+                    onUserUpdated={setAppUser}
                     onNotify={pushToast}
                   />
                 )}
@@ -1959,6 +1960,7 @@ export default function App() {
                   <SettingsView
                     currentUser={appUser}
                     section="telegram"
+                    onUserUpdated={setAppUser}
                     onNotify={pushToast}
                   />
                 )}

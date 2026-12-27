@@ -16,7 +16,7 @@ export function BrandMark({
   const svgSizeClass = isSmall ? 'w-4 h-4' : 'w-[18px] h-[18px]';
   const badgeSurfaceClass =
     surface === 'sidebar'
-      ? 'bg-slate-900/5 text-[#0A589C] border border-slate-200 dark:bg-white/[0.04] dark:text-[#3B82F6] dark:border-white/[0.1]'
+      ? 'bg-white/15 text-white border border-white/25 dark:bg-white/[0.04] dark:text-[#3B82F6] dark:border-white/[0.1]'
       : 'bg-[#0A589C]/10 text-[#0A589C] border border-[#0A589C]/25 dark:bg-[#1D4ED8]/15 dark:text-[#60A5FA] dark:border-[#3B82F6]/35';
 
   const titleSizeClass = isSmall ? 'text-[14px]' : 'text-[15px]';
@@ -50,7 +50,16 @@ export function BrandMark({
             strokeLinejoin="round"
           />
           {/* :00 minute-boundary beacon */}
-          <circle cx="12" cy="3.5" r="1.7" className="fill-[#16A34A] dark:fill-[#0D9488]" />
+          <circle
+            cx="12"
+            cy="3.5"
+            r="1.7"
+            className={
+              surface === 'sidebar'
+                ? 'fill-[#FBBF24] dark:fill-[#0D9488]'
+                : 'fill-[#16A34A] dark:fill-[#0D9488]'
+            }
+          />
         </svg>
       </div>
 
@@ -59,8 +68,24 @@ export function BrandMark({
           <p
             className={`font-display ${titleSizeClass} leading-none tracking-[-0.025em] truncate`}
           >
-            <span className="font-bold text-slate-900 dark:text-[#F0F4F8]">Sixtys</span>
-            <span className="font-semibold text-[#0A589C] dark:text-[#3B82F6]">Net</span>
+            <span
+              className={
+                surface === 'sidebar'
+                  ? 'font-bold text-white dark:text-[#F0F4F8]'
+                  : 'font-bold text-slate-900 dark:text-[#F0F4F8]'
+              }
+            >
+              Sixtys
+            </span>
+            <span
+              className={
+                surface === 'sidebar'
+                  ? 'font-semibold text-[#FDE68A] dark:text-[#3B82F6]'
+                  : 'font-semibold text-[#0A589C] dark:text-[#3B82F6]'
+              }
+            >
+              Net
+            </span>
           </p>
           {subtitle ? (
             <p className="text-[11px] font-medium mt-1 truncate text-slate-500 dark:text-slate-400">
