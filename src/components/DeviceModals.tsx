@@ -2,14 +2,16 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
+  AlertCircle,
   BatteryCharging,
   Check,
+  Clock,
   Copy,
   Eye,
   EyeOff,
+  MapPin,
   RefreshCw,
-  Server,
-  ShieldCheck,
+  TicketPlus,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -18,6 +20,8 @@ import {
   CATEGORY_LABELS,
   formatDateTime,
   getDeviceCategoryDisplay,
+  isReachableStatus,
+  isUnreachableStatus,
   normalizeDeviceCategory,
   STATUS_LABELS,
   SNMP_STATUS_LABELS,
@@ -308,26 +312,26 @@ export function AddDeviceModal({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            initial={{ opacity: 0, scale: 0.97, y: 6 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, scale: 0.97, y: 6 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl max-h-[90vh] bg-white border border-slate-200/90 rounded-2xl shadow-xl overflow-hidden flex flex-col"
+            className="w-full max-w-xl max-h-[90vh] bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-lg overflow-hidden flex flex-col"
           >
-            <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-4 shrink-0">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between gap-4 shrink-0">
               <div>
-                <h3 className="text-base font-display font-bold text-slate-900 tracking-tight">
+                <h3 className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8] tracking-tight">
                   {editingDevice ? 'Edit Perangkat' : 'Tambah Perangkat'}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-white/[0.05] transition-colors cursor-pointer shrink-0"
                 aria-label="Tutup modal"
               >
                 <X className="w-4 h-4" />
@@ -337,17 +341,17 @@ export function AddDeviceModal({
             {savedProbeSummary ? (
               <div className="flex flex-col flex-1 min-h-0">
                 <div className="p-6 space-y-5 overflow-y-auto smooth-scroll flex-1">
-                  <div className="p-4 rounded-xl bg-[#EDF7F1] border border-[#A7DFC0] dark:bg-[#112B20] dark:border-[#276E4A] space-y-2">
+                  <div className="p-4 rounded-md bg-[#16A34A]/[0.07] border border-[#16A34A]/25 dark:bg-[#0D9488]/[0.08] dark:border-[#0D9488]/25 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <p className="text-xs font-bold text-slate-900">
+                        <p className="text-xs font-bold text-slate-900 dark:text-[#F0F4F8] tabular-nums">
                           {savedProbeSummary.device.name} ({savedProbeSummary.device.ipAddress}
                           {savedProbeSummary.device.category === 'ups'
                             ? `:${savedProbeSummary.device.snmpPort}`
                             : ''}
                           )
                         </p>
-                        <p className="text-[11px] text-slate-600 mt-0.5">
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                           Hasil pemeriksaan awal (probe pertama) selesai dijalankan:
                         </p>
                       </div>
@@ -361,18 +365,18 @@ export function AddDeviceModal({
                       />
                     </div>
                     {savedProbeSummary.device.lastError && (
-                      <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                      <p className="text-xs text-[#D97706] dark:text-[#D9822B] bg-[#D97706]/[0.08] dark:bg-[#C26D1F]/[0.1] border border-[#D97706]/25 dark:border-[#C26D1F]/25 rounded-md px-3 py-2">
                         Penyebab / Catatan: {savedProbeSummary.device.lastError}
                       </p>
                     )}
                     {savedProbeSummary.device.category === 'router' &&
                       savedProbeSummary.device.monitorProfile === 'snmp' && (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-                          <span className="text-slate-600">
-                            Status SNMP Router:{' '}
+                          <span className="text-slate-600 dark:text-slate-400 inline-flex items-center gap-1.5">
+                            <span>Status SNMP Router:</span>
                             <RouterSnmpBadge status={savedProbeSummary.device.snmpStatus} />
                           </span>
-                          <span className="font-mono text-slate-700">
+                          <span className="font-mono text-slate-700 dark:text-slate-300 tabular-nums">
                             Uptime: {savedProbeSummary.device.sysUptime ?? '-'}
                           </span>
                         </div>
@@ -380,26 +384,26 @@ export function AddDeviceModal({
                   </div>
 
                   <div className="space-y-2">
-                    <p className="text-xs font-semibold text-slate-800">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Rincian Hasil Tiap Probe
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-slate-200 dark:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] rounded-md overflow-hidden">
                       {savedProbeSummary.probes.map((p) => (
                         <div
                           key={p.probeType}
-                          className="p-3 rounded-lg border border-slate-200 bg-slate-50/60"
+                          className="p-3 bg-white dark:bg-[#0F141C]"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold uppercase text-slate-700">
+                            <span className="text-xs font-semibold uppercase text-slate-700 dark:text-slate-200">
                               {p.probeType}
                             </span>
                             <span
                               className={`text-xs font-semibold ${
                                 p.status === 'ok'
-                                  ? 'text-emerald-700'
+                                  ? 'text-[#16A34A] dark:text-[#2DD4BF]'
                                   : p.status === 'skipped'
-                                    ? 'text-slate-500'
-                                    : 'text-red-700'
+                                    ? 'text-slate-500 dark:text-slate-400'
+                                    : 'text-[#DC2626] dark:text-[#E15370]'
                               }`}
                             >
                               {p.status === 'ok'
@@ -409,10 +413,10 @@ export function AddDeviceModal({
                                   : 'Gagal'}
                             </span>
                           </div>
-                          <p className="text-[11px] font-mono text-slate-500 mt-1 break-all">
+                          <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1 break-all tabular-nums">
                             {p.target}
                           </p>
-                          <p className="text-[11px] text-slate-700 mt-1">
+                          <p className="text-[11px] text-slate-700 dark:text-slate-300 mt-1 tabular-nums">
                             {p.errorDetail
                               ? p.errorDetail
                               : p.latencyMs !== null
@@ -421,7 +425,7 @@ export function AddDeviceModal({
                           </p>
                           {savedProbeSummary.device.category === 'ups' &&
                             p.probeType === 'icmp' && (
-                              <p className="text-[11px] text-slate-600 mt-1">
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                                 ICMP berlaku per IP
                               </p>
                             )}
@@ -431,11 +435,11 @@ export function AddDeviceModal({
                   </div>
                 </div>
 
-                <div className="px-6 py-4 border-t border-slate-200/80 bg-slate-50/60 flex items-center justify-end gap-2.5 shrink-0">
+                <div className="px-6 py-4 border-t border-slate-200 dark:border-white/[0.08] bg-[#F8FAFC] dark:bg-[#0F141C] flex items-center justify-end gap-2.5 shrink-0">
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] rounded-lg transition-all cursor-pointer"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
                   >
                     Selesai &amp; Tutup
                   </button>
@@ -449,7 +453,7 @@ export function AddDeviceModal({
                 <div className="p-6 space-y-5 overflow-y-auto smooth-scroll flex-1">
 
                   {error && (
-                    <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                    <div className="p-3 rounded-md bg-[#DC2626]/[0.07] dark:bg-[#BE123C]/[0.1] border border-[#DC2626]/25 dark:border-[#BE123C]/25 text-xs text-[#DC2626] dark:text-[#E15370]">
                       {error}
                     </div>
                   )}
@@ -457,7 +461,7 @@ export function AddDeviceModal({
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           Nama Perangkat
                         </label>
                         <input
@@ -466,12 +470,12 @@ export function AddDeviceModal({
                           value={name}
                           onChange={(e) => setName(e.target.value)}
                           placeholder="Contoh: Router Core Lt. 1"
-                          className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         />
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           Alamat IP (IPv4)
                         </label>
                         <input
@@ -480,20 +484,20 @@ export function AddDeviceModal({
                           value={ipAddress}
                           onChange={(e) => setIpAddress(e.target.value)}
                           placeholder="10.10.1.1"
-                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         />
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           Kategori Perangkat
                         </label>
                         <select
                           value={category}
                           onChange={(e) => handleCategoryChange(e.target.value as DeviceCategory)}
-                          className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         >
                           {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
                             <option key={key} value={key}>
@@ -505,13 +509,13 @@ export function AddDeviceModal({
 
                       {category === 'switch' ? (
                         <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                             Jenis Switch
                           </label>
                           <select
                             value={switchType}
                             onChange={(e) => setSwitchType(e.target.value as SwitchType)}
-                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                            className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                           >
                             {Object.entries(SWITCH_TYPE_LABELS).map(([key, label]) => (
                               <option key={key} value={key}>
@@ -522,7 +526,7 @@ export function AddDeviceModal({
                         </div>
                       ) : (
                         <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                             Lokasi
                           </label>
                           <input
@@ -530,7 +534,7 @@ export function AddDeviceModal({
                             value={location}
                             onChange={(e) => setLocation(e.target.value)}
                             placeholder="Contoh: Ruang Server NOC"
-                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                            className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                           />
                         </div>
                       )}
@@ -538,7 +542,7 @@ export function AddDeviceModal({
 
                     {category === 'switch' && (
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           Lokasi
                         </label>
                         <input
@@ -546,14 +550,14 @@ export function AddDeviceModal({
                           value={location}
                           onChange={(e) => setLocation(e.target.value)}
                           placeholder="Contoh: Rak Distribusi Lt. 2"
-                          className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                          className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         />
                       </div>
                     )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           Profil Monitoring
                         </label>
                         {isRouter ? (
@@ -562,7 +566,7 @@ export function AddDeviceModal({
                             onChange={(e) =>
                               setMonitorProfile(e.target.value as MonitorProfile)
                             }
-                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                            className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                           >
                             <option value="snmp">SNMP + IP (Pantau Uptime Router)</option>
                             <option value="internet">Internet / WAN</option>
@@ -577,13 +581,13 @@ export function AddDeviceModal({
                                 ? 'SNMP + ICMP (tanpa TCP)'
                                 : 'IP Only (ICMP + TCP 80/443)'
                             }
-                            className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg bg-slate-100 text-slate-600 cursor-not-allowed"
+                            className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.08] rounded-md bg-slate-100 dark:bg-[#1A222D] text-slate-500 dark:text-slate-400 cursor-not-allowed"
                           />
                         )}
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           Ambang Latensi Lambat (ms)
                         </label>
                         <input
@@ -592,19 +596,19 @@ export function AddDeviceModal({
                           max={5000}
                           value={latencyThresholdMs}
                           onChange={(e) => setLatencyThresholdMs(Number(e.target.value))}
-                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                          className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         />
                       </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                         Mode Eksekusi
                       </label>
                       <select
                         value={probeMode}
                         onChange={(e) => setProbeMode(e.target.value as ProbeMode)}
-                        className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                        className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                       >
                         <option value="live">Live Monitoring Kantor</option>
                         <option value="simulation">Simulasi Lab (Demo)</option>
@@ -613,14 +617,14 @@ export function AddDeviceModal({
                   </div>
 
                   {showSnmpConfig && (
-                    <div className="pt-4 border-t border-slate-200/80 space-y-4">
-                      <p className="text-xs font-semibold text-slate-700">
+                    <div className="pt-4 border-t border-slate-200 dark:border-white/[0.08] space-y-4">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         {isUps ? 'Konfigurasi SNMP UPS' : 'Konfigurasi SNMP Router'}
                       </p>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         <div className="sm:col-span-1">
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                             Community SNMP
                           </label>
                           <div className="relative">
@@ -647,12 +651,12 @@ export function AddDeviceModal({
                                 )
                               }
                               autoComplete="new-password"
-                              className="w-full px-3.5 py-2 pr-10 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                              className="w-full px-3 py-2 pr-10 text-sm font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                             />
                             <button
                               type="button"
                               onClick={() => setShowSnmpCommunity((visible) => !visible)}
-                              className="absolute inset-y-0 right-0 px-3 text-slate-500 hover:text-slate-700 cursor-pointer"
+                              className="absolute inset-y-0 right-0 px-3 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                               aria-label={
                                 showSnmpCommunity
                                   ? 'Sembunyikan community yang diketik'
@@ -674,13 +678,13 @@ export function AddDeviceModal({
                         </div>
 
                         <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                             Versi SNMP
                           </label>
                           <select
                             value={snmpVersion}
                             onChange={(e) => setSnmpVersion(e.target.value as '2c' | '1')}
-                            className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                            className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                           >
                             <option value="2c">SNMP v2c</option>
                             <option value="1">SNMP v1</option>
@@ -688,7 +692,7 @@ export function AddDeviceModal({
                         </div>
 
                         <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                             Port SNMP
                           </label>
                           <input
@@ -698,7 +702,7 @@ export function AddDeviceModal({
                             value={snmpPort}
                             onChange={(e) => setSnmpPort(Number(e.target.value))}
                             placeholder="161"
-                            className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] tabular-nums transition-colors"
+                            className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                           />
                         </div>
                       </div>
@@ -706,9 +710,9 @@ export function AddDeviceModal({
                   )}
 
                   {isRouter && monitorProfile === 'internet' && (
-                    <div className="pt-4 border-t border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="pt-4 border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           URL Internet Egress
                         </label>
                         <input
@@ -716,11 +720,11 @@ export function AddDeviceModal({
                           value={internetUrl}
                           onChange={(e) => setInternetUrl(e.target.value)}
                           placeholder="https://www.google.com/generate_204"
-                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6]"
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                           Target DNS
                         </label>
                         <input
@@ -728,25 +732,25 @@ export function AddDeviceModal({
                           value={dnsTarget}
                           onChange={(e) => setDnsTarget(e.target.value)}
                           placeholder="google.com"
-                          className="w-full px-3.5 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6]"
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
                         />
                       </div>
                     </div>
                   )}
                 </div>
 
-                <div className="px-6 py-4 border-t border-slate-200/80 bg-slate-50/60 flex items-center justify-end gap-2.5 shrink-0">
+                <div className="px-6 py-4 border-t border-slate-200 dark:border-white/[0.08] bg-[#F8FAFC] dark:bg-[#0F141C] flex items-center justify-end gap-2.5 shrink-0">
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+                    className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] transition-colors cursor-pointer"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] shadow-xs active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer whitespace-nowrap"
+                    className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {submitting
                       ? 'Menyimpan & Menguji IP...'
@@ -876,6 +880,27 @@ export function DeviceDetailDrawer({
       : device.ipAddress
     : '';
 
+  const statusAccentBar = !device
+    ? 'bg-slate-400'
+    : isUnreachableStatus(device.lastStatus)
+      ? 'bg-red-500'
+      : device.lastStatus === 'slow'
+        ? 'bg-amber-500'
+        : isReachableStatus(device.lastStatus)
+          ? 'bg-emerald-500'
+          : 'bg-slate-400';
+
+  const snmpProbeHasError = probeResults.some(
+    (p) => p.probeType === 'snmp' && Boolean(p.errorDetail),
+  );
+  const showInlineSnmpError =
+    Boolean(device) &&
+    device!.snmpStatus !== 'ok' &&
+    device!.snmpStatus !== 'disabled' &&
+    !snmpProbeHasError;
+
+  const upsMissingMessage = device && isUps ? getUpsTelemetryMissingMessage(device) : null;
+
   return (
     <AnimatePresence>
       {device && (
@@ -885,375 +910,393 @@ export function DeviceDetailDrawer({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-slate-900/35 backdrop-blur-[1px] flex justify-end"
+          className="fixed inset-0 z-50 bg-black/35 flex justify-end p-2.5"
         >
           <motion.div
-            initial={{ x: '100%' }}
-            animate={{ x: 0 }}
-            exit={{ x: '100%' }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ x: '100%', opacity: 0.6 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: '100%', opacity: 0.6 }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl bg-white h-full border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-[540px] h-full rounded-2xl liquid-glass-sidebar liquid-glass-sidebar-revealed flex flex-col overflow-hidden"
           >
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs text-slate-500">
-                  <span>{getDeviceCategoryDisplay(device)}</span>
-                  <span aria-hidden="true">·</span>
-                  <button
-                    type="button"
-                    onClick={handleCopyIp}
-                    title="Salin alamat IP"
-                    className="inline-flex items-center gap-1 font-mono hover:text-[#1B6B3A] dark:hover:text-[#4ADE80] transition-colors cursor-pointer"
-                  >
-                    <span>{displayedAddress}</span>
-                    {copiedIp ? (
-                      <Check className="w-3 h-3 text-[#16A34A] dark:text-[#4ADE80]" />
-                    ) : (
-                      <Copy className="w-3 h-3 text-slate-400" />
-                    )}
-                  </button>
-                  {device.location && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate">{device.location}</span>
-                    </>
-                  )}
-                </div>
-                <h3 className="text-base font-display font-bold text-slate-900 mt-0.5 truncate">
-                  {device.name}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
-                aria-label="Tutup panel"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            {/* Semantic 2px solid top hairline */}
+            <div className={`h-[2px] w-full shrink-0 ${statusAccentBar}`} aria-hidden="true" />
 
-            <div className="flex-1 overflow-y-auto smooth-scroll p-6 space-y-6">
-              {/* Status & Quick Actions */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-slate-200">
-                <div className="space-y-1">
+            {/* Liquid Glass Drawer Header */}
+            <div className="px-6 pt-5 pb-4 border-b border-slate-900/[0.08] dark:border-white/[0.09] bg-white/40 dark:bg-white/[0.03] shrink-0 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="px-2 py-0.5 rounded bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 font-medium">
+                      {getDeviceCategoryDisplay(device)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyIp}
+                      title="Salin alamat IP"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/60 dark:bg-white/[0.06] border border-slate-900/[0.09] dark:border-white/[0.12] font-mono text-slate-700 dark:text-slate-200 hover:border-[#0A589C] dark:hover:border-[#3B82F6] transition-colors cursor-pointer"
+                    >
+                      <span>{displayedAddress}</span>
+                      {copiedIp ? (
+                        <Check className="w-3 h-3 text-[#16A34A] dark:text-[#2DD4BF]" />
+                      ) : (
+                        <Copy className="w-3 h-3 text-slate-400" />
+                      )}
+                    </button>
+                    {device.location && (
+                      <span className="inline-flex items-center gap-1 truncate text-slate-500 dark:text-slate-400">
+                        <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
+                        <span className="truncate">{device.location}</span>
+                      </span>
+                    )}
+                  </div>
+                  <h3 className="text-lg font-display font-semibold text-slate-900 dark:text-[#F0F4F8] tracking-tight truncate">
+                    {device.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-[#F0F4F8] hover:bg-slate-900/[0.06] dark:hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
+                  aria-label="Tutup panel"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Status + Action Row */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
                   <DeviceStatusIndicator
                     status={device.lastStatus}
                     upsSnmpStatus={isUps ? device.snmpStatus : undefined}
                   />
-                  <p className="text-xs text-slate-500 tabular-nums">
-                    Cek terakhir: {formatDateTime(device.lastCheckedAt)}
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                    {formatDateTime(device.lastCheckedAt)}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={handleProbe}
                     disabled={probing}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white/60 dark:bg-white/[0.06] border border-slate-900/[0.09] dark:border-white/[0.12] rounded-md hover:bg-white/85 dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 ${probing ? 'animate-spin' : ''}`} />
-                    <span>{probing ? 'Memeriksa...' : 'Cek IP Sekarang'}</span>
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA] ${probing ? 'animate-spin' : ''}`}
+                    />
+                    <span>{probing ? 'Memeriksa...' : 'Cek'}</span>
                   </button>
                   {isRouter && onViewTraffic && (
                     <button
                       type="button"
                       onClick={() => onViewTraffic(device)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1B6B3A] bg-[#EDF7F1] border border-[#A7DFC0] hover:bg-[#DCF2E4] dark:text-[#4ADE80] dark:bg-[#112B20] dark:border-[#276E4A] dark:hover:bg-[#163829] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white/60 dark:bg-white/[0.06] border border-slate-900/[0.09] dark:border-white/[0.12] rounded-md hover:bg-white/85 dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
                     >
-                      <TrendingUp className="w-3.5 h-3.5" />
-                      <span>Grafik Traffic</span>
+                      <TrendingUp className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA]" />
+                      <span>Traffic</span>
                     </button>
                   )}
                   {isUps && onViewUpsTelemetry && (
                     <button
                       type="button"
                       onClick={() => onViewUpsTelemetry(device)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0A589C] bg-[#EFF6FF] border border-[#BFDBFE] hover:bg-[#DBEAFE] dark:text-[#60A5FA] dark:bg-[#10243C] dark:border-[#1E3A5F] dark:hover:bg-[#163150] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white/60 dark:bg-white/[0.06] border border-slate-900/[0.09] dark:border-white/[0.12] rounded-md hover:bg-white/85 dark:hover:bg-white/[0.12] transition-colors cursor-pointer"
                     >
-                      <BatteryCharging className="w-3.5 h-3.5" />
-                      <span>Grafik Voltase</span>
+                      <BatteryCharging className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA]" />
+                      <span>Voltase</span>
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => onCreateTicket(device)}
-                    className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-lg transition-all cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
                   >
-                    Buat Tiket
+                    <TicketPlus className="w-3.5 h-3.5" />
+                    <span>Tiket</span>
                   </button>
                 </div>
               </div>
+            </div>
 
+            <div className="flex-1 overflow-y-auto smooth-scroll p-6 space-y-6">
+              {/* Flat Left-Accent Diagnostic Callout */}
               {device.lastError && (
-                <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
-                  {device.lastError}
+                <div
+                  className={`flex items-start gap-2.5 px-3.5 py-2.5 rounded-md border-l-2 text-xs leading-relaxed ${
+                    isUnreachableStatus(device.lastStatus)
+                      ? 'border-l-[#DC2626] dark:border-l-[#BE123C] bg-[#DC2626]/10 dark:bg-[#BE123C]/10 text-[#DC2626] dark:text-[#E15370] border border-[#DC2626]/20 dark:border-[#BE123C]/20'
+                      : 'border-l-[#D97706] dark:border-l-[#C26D1F] bg-[#D97706]/10 dark:bg-[#C26D1F]/10 text-[#D97706] dark:text-[#D9822B] border border-[#D97706]/20 dark:border-[#C26D1F]/20'
+                  }`}
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{device.lastError}</span>
                 </div>
               )}
 
-              {/* Probe Results */}
+              {/* Flat Hairline Key Telemetry Matrix */}
+              <section className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400">
+                    {isUps ? 'Telemetri UPS' : isRouter ? 'Ringkasan Router' : 'Ringkasan Pemantauan'}
+                  </h4>
+                  {(isRouter || isUps) && (
+                    <div className="flex items-center gap-2">
+                      {isRouter && device.monitorProfile !== 'snmp' ? (
+                        <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          Profil Internet/WAN
+                        </span>
+                      ) : (
+                        <RouterSnmpBadge status={device.snmpStatus} />
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {isUps ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-px bg-slate-900/[0.08] dark:bg-white/[0.09] border border-slate-900/[0.08] dark:border-white/[0.09] rounded-lg overflow-hidden">
+                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Tegangan Baterai
+                        </p>
+                        <p className="mt-1 text-base font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8] tabular-nums">
+                          {isUpsTelemetryMissing(device, 'upsBatteryVoltage')
+                            ? '—'
+                            : device.upsBatteryVoltage ?? '—'}
+                        </p>
+                      </div>
+                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Sumber Daya
+                        </p>
+                        <p className="mt-1 text-base font-display font-bold text-slate-900 dark:text-[#F0F4F8] truncate">
+                          {isUpsTelemetryMissing(device, 'upsOutputSource')
+                            ? '—'
+                            : device.upsOutputSource ?? '—'}
+                        </p>
+                      </div>
+                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Estimasi Backup
+                        </p>
+                        <p className="mt-1 text-base font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8] tabular-nums">
+                          {isUpsTelemetryMissing(device, 'upsBackupMinutes') ||
+                          device.upsBackupMinutes === null
+                            ? '—'
+                            : `${device.upsBackupMinutes} mnt`}
+                        </p>
+                      </div>
+                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Uptime</p>
+                        <p className="mt-1 text-sm font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8] tabular-nums truncate">
+                          {isUpsTelemetryMissing(device, 'sysUpTime')
+                            ? '—'
+                            : device.sysUptime ?? '—'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="pt-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      <span className="tabular-nums">
+                        Latensi:{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">
+                          {device.lastLatencyMs !== null ? `${device.lastLatencyMs} ms` : '—'}
+                        </strong>{' '}
+                        <span className="opacity-70">(batas {device.latencyThresholdMs} ms)</span>
+                      </span>
+                      <span>
+                        SNMP v{device.snmpVersion} · Port {device.snmpPort}
+                        {!isUpsTelemetryMissing(device, 'sysName') && device.sysName
+                          ? ` · ${device.sysName}`
+                          : ''}
+                      </span>
+                    </div>
+
+                    {upsMissingMessage && (
+                      <p className="text-[11px] text-[#D97706] dark:text-[#D9822B]">
+                        {upsMissingMessage}
+                      </p>
+                    )}
+                  </>
+                ) : isRouter ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-px bg-slate-900/[0.08] dark:bg-white/[0.09] border border-slate-900/[0.08] dark:border-white/[0.09] rounded-lg overflow-hidden">
+                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Uptime</p>
+                        <p className="mt-1 text-sm font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8] tabular-nums truncate">
+                          {device.sysUptime ?? '—'}
+                        </p>
+                      </div>
+                      <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">Latensi</p>
+                        <p className="mt-1 text-base font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8] tabular-nums">
+                          {device.lastLatencyMs !== null ? `${device.lastLatencyMs} ms` : '—'}
+                          <span className="ml-1.5 text-[11px] font-normal text-slate-400">
+                            / {device.latencyThresholdMs} ms
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+                    <div className="pt-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      <span className="truncate">
+                        sysName:{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">
+                          {device.snmpStatus === 'ok' ? device.sysName || 'Tidak diatur' : '—'}
+                        </strong>
+                      </span>
+                      <span>
+                        {device.monitorProfile === 'snmp'
+                          ? `SNMP v${device.snmpVersion} · Port ${device.snmpPort}`
+                          : 'SNMP Nonaktif'}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="grid grid-cols-2 gap-px bg-slate-900/[0.08] dark:bg-white/[0.09] border border-slate-900/[0.08] dark:border-white/[0.09] rounded-lg overflow-hidden">
+                    <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">Latensi</p>
+                      <p className="mt-1 text-base font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8] tabular-nums">
+                        {device.lastLatencyMs !== null ? `${device.lastLatencyMs} ms` : '—'}
+                        <span className="ml-1.5 text-[11px] font-normal text-slate-400">
+                          / {device.latencyThresholdMs} ms
+                        </span>
+                      </p>
+                    </div>
+                    <div className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Metode Probe
+                      </p>
+                      <p className="mt-1 text-sm font-display font-bold font-mono text-slate-900 dark:text-[#F0F4F8]">
+                        ICMP · TCP 80/443
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {showInlineSnmpError && (
+                  <p className="text-[11px] text-[#D97706] dark:text-[#D9822B]">
+                    {device.snmpError ?? SNMP_STATUS_LABELS[device.snmpStatus] ?? 'SNMP gagal'}
+                  </p>
+                )}
+              </section>
+
+              {/* Flat Probe Results */}
               {probeResults.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-semibold text-[#1E293B] flex items-center gap-1.5 mb-3">
-                    <Activity className="w-4 h-4 text-[#1B6B3A] dark:text-[#4ADE80]" />
+                <section className="pt-5 border-t border-slate-900/[0.08] dark:border-white/[0.09] space-y-3">
+                  <h4 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA]" />
                     <span>Hasil Probe</span>
                   </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {probeResults.map((probe) => (
-                      <div
-                        key={probe.id}
-                        className="p-3 rounded-lg border border-slate-200 bg-slate-50/60"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold uppercase text-slate-700">
-                            {probe.probeType}
-                          </span>
-                          <span
-                            className={
-                              probe.status === 'ok'
-                                ? 'text-xs font-semibold text-emerald-700'
-                                : probe.status === 'skipped'
-                                  ? 'text-xs text-slate-500'
-                                  : 'text-xs font-semibold text-red-700'
-                            }
-                          >
-                            {probe.status === 'ok'
-                              ? 'OK'
-                              : probe.status === 'skipped'
-                                ? 'Dilewati'
-                                : 'Gagal'}
-                          </span>
-                        </div>
-                        <p className="text-[11px] font-mono text-slate-500 mt-1 break-all">
-                          {probe.target}
-                        </p>
-                        <p className="text-[11px] text-slate-700 mt-1">
-                          {probe.errorDetail
-                            ? probe.errorDetail
-                            : probe.latencyMs !== null
-                              ? `${probe.latencyMs} ms`
-                              : '-'}
-                        </p>
-                        {isUps && probe.probeType === 'icmp' && (
-                          <p className="text-[11px] text-slate-600 mt-1">
-                            ICMP berlaku per IP
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-slate-900/[0.08] dark:bg-white/[0.09] border border-slate-900/[0.08] dark:border-white/[0.09] rounded-lg overflow-hidden">
+                    {probeResults.map((probe) => {
+                      const isOk = probe.status === 'ok';
+                      const isSkipped = probe.status === 'skipped';
+                      return (
+                        <div
+                          key={probe.id}
+                          className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold uppercase text-slate-900 dark:text-[#F0F4F8]">
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  isOk
+                                    ? 'bg-[#16A34A] dark:bg-[#0D9488]'
+                                    : isSkipped
+                                      ? 'bg-slate-400'
+                                      : 'bg-[#DC2626] dark:bg-[#BE123C]'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              {probe.probeType}
+                            </span>
+                            <span
+                              className={`text-[11px] font-mono font-semibold tabular-nums ${
+                                isOk
+                                  ? 'text-[#16A34A] dark:text-[#2DD4BF]'
+                                  : isSkipped
+                                    ? 'text-slate-500 dark:text-slate-400'
+                                    : 'text-[#DC2626] dark:text-[#E15370]'
+                              }`}
+                            >
+                              {isOk
+                                ? probe.latencyMs !== null
+                                  ? `${probe.latencyMs} ms`
+                                  : 'OK'
+                                : isSkipped
+                                  ? 'Dilewati'
+                                  : 'Gagal'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                            {probe.target}
                           </p>
-                        )}
-                      </div>
-                    ))}
+                          {probe.errorDetail && (
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed pt-0.5">
+                              {probe.errorDetail}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                </div>
+                </section>
               )}
 
-              {/* Router/UPS monitoring details or the IP-only summary */}
-              {isRouter ? (
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
-                    <ShieldCheck className="w-4 h-4 text-[#0A589C] dark:text-[#60A5FA]" />
-                    <span>Uptime &amp; Status SNMP Router</span>
-                  </h4>
-                  <dl className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-xs">
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Uptime (sysUpTime)</dt>
-                      <dd className="font-mono font-semibold text-slate-900 text-right tabular-nums">
-                        {device.sysUptime ?? '-'}
-                      </dd>
-                    </div>
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Nama perangkat (sysName)</dt>
-                      <dd className="font-semibold text-slate-900 text-right">
-                        {device.snmpStatus === 'ok'
-                          ? device.sysName
-                            ? `${device.name} (${device.sysName})`
-                            : 'Tidak diatur di perangkat'
-                          : '-'}
-                      </dd>
-                    </div>
-                    <div className="px-4 py-2.5 flex justify-between gap-4 items-center">
-                      <dt className="text-slate-500">Status SNMP (Terpisah)</dt>
-                      <dd className="text-right">
-                        {device.monitorProfile === 'snmp' ? (
-                          <RouterSnmpBadge status={device.snmpStatus} />
-                        ) : (
-                          <span className="text-slate-500">Profil Internet/WAN</span>
-                        )}
-                      </dd>
-                    </div>
-                    {device.snmpStatus !== 'ok' && device.snmpStatus !== 'disabled' && (
-                      <div className="px-4 py-2.5 flex justify-between gap-4 bg-amber-50/70">
-                        <dt className="text-amber-800 shrink-0">Error SNMP</dt>
-                        <dd className="text-amber-900 text-right">
-                          {device.snmpError ??
-                            SNMP_STATUS_LABELS[device.snmpStatus] ??
-                            'SNMP gagal'}
-                        </dd>
-                      </div>
-                    )}
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Konfigurasi SNMP</dt>
-                      <dd className="font-mono text-slate-800 text-right">
-                        {device.monitorProfile === 'snmp'
-                          ? `${device.hasSnmpCommunity ? '****' : 'Belum diatur'} · v${device.snmpVersion} (Port ${device.snmpPort})`
-                          : 'Nonaktif'}
-                      </dd>
-                    </div>
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Latensi &amp; Ambang Lambat</dt>
-                      <dd className="font-mono text-slate-900 text-right tabular-nums">
-                        {device.lastLatencyMs !== null ? `${device.lastLatencyMs} ms` : '-'} (batas{' '}
-                        {device.latencyThresholdMs} ms)
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              ) : isUps ? (
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
-                    <ShieldCheck className="w-4 h-4 text-[#0A589C] dark:text-[#60A5FA]" />
-                    <span>Telemetri SNMP UPS</span>
-                  </h4>
-                  <dl className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-xs">
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Nama perangkat (sysName)</dt>
-                      <dd className="font-semibold text-slate-900 text-right">
-                        {isUpsTelemetryMissing(device, 'sysName') ? '-' : device.sysName ?? '-'}
-                      </dd>
-                    </div>
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Uptime (hari/jam/menit)</dt>
-                      <dd className="font-mono font-semibold text-slate-900 text-right tabular-nums">
-                        {isUpsTelemetryMissing(device, 'sysUpTime') ? '-' : device.sysUptime ?? '-'}
-                      </dd>
-                    </div>
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Tegangan baterai</dt>
-                      <dd className="font-mono font-semibold text-slate-900 text-right">
-                        {isUpsTelemetryMissing(device, 'upsBatteryVoltage')
-                          ? '-'
-                          : device.upsBatteryVoltage ?? '-'}
-                      </dd>
-                    </div>
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Sumber daya</dt>
-                      <dd className="font-semibold text-slate-900 text-right">
-                        {isUpsTelemetryMissing(device, 'upsOutputSource')
-                          ? '-'
-                          : device.upsOutputSource ?? '-'}
-                      </dd>
-                    </div>
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Estimasi backup</dt>
-                      <dd className="font-mono font-semibold text-slate-900 text-right tabular-nums">
-                        {isUpsTelemetryMissing(device, 'upsBackupMinutes') ||
-                        device.upsBackupMinutes === null
-                          ? '-'
-                          : `${device.upsBackupMinutes} menit`}
-                      </dd>
-                    </div>
-                    {getUpsTelemetryMissingMessage(device) && (
-                      <div className="px-4 py-2.5 flex justify-between gap-4 bg-amber-50/70">
-                        <dt className="text-amber-800 shrink-0">Data OID</dt>
-                        <dd className="text-amber-900 text-right">
-                          {getUpsTelemetryMissingMessage(device)}
-                        </dd>
-                      </div>
-                    )}
-                    <div className="px-4 py-2.5 flex justify-between gap-4 items-center">
-                      <dt className="text-slate-500">Status SNMP</dt>
-                      <dd className="text-right">
-                        <RouterSnmpBadge status={device.snmpStatus} />
-                      </dd>
-                    </div>
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Latensi &amp; Ambang Lambat</dt>
-                      <dd className="font-mono text-slate-900 text-right tabular-nums">
-                        {device.lastLatencyMs !== null
-                          ? `${device.lastLatencyMs} ms (${device.snmpStatus === 'ok' ? 'SNMP' : 'ICMP'})`
-                          : '-'}{' '}
-                        (batas {device.latencyThresholdMs} ms, dihitung dari ICMP)
-                      </dd>
-                    </div>
-                    {device.snmpStatus !== 'ok' && device.snmpStatus !== 'disabled' && (
-                      <div className="px-4 py-2.5 flex justify-between gap-4 bg-amber-50/70">
-                        <dt className="text-amber-800 shrink-0">Penyebab</dt>
-                        <dd className="text-amber-900 text-right">
-                          {device.snmpError ??
-                            SNMP_STATUS_LABELS[device.snmpStatus] ??
-                            'SNMP gagal'}
-                        </dd>
-                      </div>
-                    )}
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Konfigurasi SNMP</dt>
-                      <dd className="font-mono text-slate-800 text-right">
-                        {`${device.hasSnmpCommunity ? '****' : 'Belum diatur'} · v${device.snmpVersion} (Port ${device.snmpPort})`}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              ) : (
-                <div>
-                  <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
-                    <ShieldCheck className="w-4 h-4 text-[#0A589C] dark:text-[#60A5FA]" />
-                    <span>Informasi Pemantauan (IP Only)</span>
-                  </h4>
-                  <dl className="divide-y divide-slate-200 border border-slate-200 rounded-lg text-xs">
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Metode Probe</dt>
-                      <dd className="font-mono text-slate-900 text-right">
-                        ICMP (4 paket) + TCP (Port 80/443)
-                      </dd>
-                    </div>
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Uptime</dt>
-                      <dd className="text-slate-500 text-right">-</dd>
-                    </div>
-                    <div className="px-4 py-2.5 flex justify-between gap-4">
-                      <dt className="text-slate-500">Latensi &amp; Ambang Lambat</dt>
-                      <dd className="font-mono text-slate-900 text-right tabular-nums">
-                        {device.lastLatencyMs !== null ? `${device.lastLatencyMs} ms` : '-'} (batas{' '}
-                        {device.latencyThresholdMs} ms)
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              )}
-
-              {/* Status History */}
-              <div>
-                <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5 mb-3">
-                  <Server className="w-4 h-4 text-slate-600" />
+              {/* Vertical Timeline: Riwayat Status */}
+              <section className="pt-5 border-t border-slate-200 dark:border-white/[0.08] space-y-3">
+                <h4 className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-slate-400" />
                   <span>Riwayat Status</span>
                 </h4>
                 {loadingLogs ? (
-                  <p className="text-xs text-slate-500">Memuat riwayat...</p>
-                ) : logs.length === 0 ? (
-                  <p className="text-xs text-slate-500">Belum ada riwayat pemeriksaan.</p>
-                ) : (
-                  <div className="border border-slate-200 rounded-lg divide-y divide-slate-100">
-                    {logs.map((log) => (
+                  <div className="space-y-2.5">
+                    {Array.from({ length: 3 }).map((_, idx) => (
                       <div
-                        key={log.id}
-                        className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/70 transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-slate-800 break-words">
+                        key={idx}
+                        className="h-10 rounded-md bg-slate-100 dark:bg-[#0D1117] animate-pulse"
+                      />
+                    ))}
+                  </div>
+                ) : logs.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+                    Belum ada riwayat pemeriksaan.
+                  </p>
+                ) : (
+                  <ol className="relative border-l border-slate-200 dark:border-white/[0.1] ml-2 space-y-3.5">
+                    {logs.map((log) => {
+                      const dotColor = isUnreachableStatus(log.status)
+                        ? 'bg-[#DC2626] dark:bg-[#BE123C]'
+                        : log.status === 'slow'
+                          ? 'bg-[#D97706] dark:bg-[#C26D1F]'
+                          : isReachableStatus(log.status)
+                            ? 'bg-[#16A34A] dark:bg-[#0D9488]'
+                            : 'bg-slate-400';
+                      return (
+                        <li key={log.id} className="pl-4 relative">
+                          <span
+                            className={`absolute -left-[4.5px] top-1.5 w-2 h-2 rounded-full ring-2 ring-white dark:ring-[#131922] ${dotColor}`}
+                            aria-hidden="true"
+                          />
+                          <p className="text-xs text-slate-800 dark:text-slate-200 leading-snug break-words">
                             {formatDeviceLogMessage(
                               log,
                               device.latencyThresholdMs,
                               isUps,
                             )}
                           </p>
-                          <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                          <p className="text-[11px] font-mono text-slate-400 dark:text-slate-500 tabular-nums mt-0.5">
                             {formatDateTime(log.checkedAt)}
                           </p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
                 )}
-              </div>
+              </section>
             </div>
           </motion.div>
         </motion.div>

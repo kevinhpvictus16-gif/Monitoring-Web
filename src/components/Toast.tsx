@@ -25,24 +25,26 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
           return (
             <motion.div
               key={toast.id}
-              initial={{ opacity: 0, y: 16, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 8, scale: 0.96 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className={`pointer-events-auto flex items-start gap-2.5 px-3.5 py-3 rounded-xl border shadow-lg bg-white text-xs ${
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className={`pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-lg border bg-white dark:bg-[#131922] text-xs ${
                 isErr
-                  ? 'border-red-200 text-red-800'
+                  ? 'border-[#DC2626]/40 dark:border-[#BE123C]/50 text-slate-900 dark:text-[#F0F4F8]'
                   : isSuccess
-                    ? 'border-emerald-200 text-emerald-900'
-                    : 'border-slate-200 text-slate-800'
+                    ? 'border-[#16A34A]/40 dark:border-[#0D9488]/50 text-slate-900 dark:text-[#F0F4F8]'
+                    : 'border-slate-200 dark:border-white/[0.12] text-slate-900 dark:text-[#F0F4F8]'
               }`}
             >
               {isErr ? (
-                <AlertCircle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
+                <AlertCircle className="w-4 h-4 text-[#DC2626] dark:text-[#E15370] shrink-0 mt-0.5" />
               ) : (
                 <CheckCircle2
                   className={`w-4 h-4 shrink-0 mt-0.5 ${
-                    isSuccess ? 'text-[#16A34A]' : 'text-[#0A589C] dark:text-[#60A5FA]'
+                    isSuccess
+                      ? 'text-[#16A34A] dark:text-[#2DD4BF]'
+                      : 'text-[#0A589C] dark:text-[#3B82F6]'
                   }`}
                 />
               )}
@@ -50,7 +52,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
               <button
                 type="button"
                 onClick={() => onDismiss(toast.id)}
-                className="p-0.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer shrink-0"
+                className="p-0.5 text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200 rounded cursor-pointer shrink-0 transition-colors"
                 aria-label="Tutup notifikasi"
               >
                 <X className="w-3.5 h-3.5" />

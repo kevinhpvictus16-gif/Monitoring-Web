@@ -377,14 +377,24 @@ export const BidirectionalTrafficChart = forwardRef<
     const initSpan = Math.max(1, initEnd - initStart);
     const yBounds = computeVisibleYBounds(parsedPoints, initStart, initEnd);
 
-    const inColor = isDark ? '#22C55E' : '#10B981';
-    const outColor = isDark ? '#60A5FA' : '#3B82F6';
-    const axisLabelColor = isDark ? '#94A3B8' : '#64748B';
-    const splitLineColor = isDark ? '#1E2F47' : '#E2E8F0';
-    const zeroLineColor = isDark ? '#475569' : '#94A3B8';
-    const tooltipBg = isDark ? '#0D1A2B' : '#F8FAFC';
-    const tooltipBorder = isDark ? '#2C4364' : '#CBD5E1';
-    const tooltipText = isDark ? '#F1F5F9' : '#0F172A';
+    const inColor = isDark ? '#0D9488' : '#16A34A';
+    const outColor = isDark ? '#2563EB' : '#0A589C';
+    const traceOverlayColor = isDark ? 'rgba(240, 244, 248, 0.22)' : 'rgba(15, 23, 42, 0.14)';
+    const axisLabelColor = isDark ? '#64748B' : '#64748B';
+    const splitLineColor = isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9';
+    const zeroLineColor = isDark ? 'rgba(255, 255, 255, 0.14)' : '#CBD5E1';
+    const tooltipBg = isDark ? '#131922' : '#FFFFFF';
+    const tooltipBorder = isDark ? '#2A3444' : '#E2E8F0';
+    const tooltipText = isDark ? '#F0F4F8' : '#0F172A';
+
+    // Subtle secondary peak-envelope trace (inspired by sleek NOC analytics overlays)
+    const inEnvelopeData: Array<[number, number | null]> = inData.map(([ts, val], idx) => {
+      if (val === null) return [ts, null];
+      const prev = idx > 0 ? inData[idx - 1][1] : val;
+      const next = idx < inData.length - 1 ? inData[idx + 1][1] : val;
+      const peak = Math.max(val, prev ?? val, next ?? val);
+      return [ts, peak];
+    });
 
     chart.setOption(
       {
@@ -519,59 +529,76 @@ export const BidirectionalTrafficChart = forwardRef<
         },
         series: [
           {
+            name: 'Envelope',
+            type: 'line',
+            silent: true,
+            tooltip: { show: false },
+            showSymbol: false,
+            connectNulls: false,
+            smooth: 0.32,
+            lineStyle: {
+              width: 1,
+              color: traceOverlayColor,
+            },
+            data: inEnvelopeData,
+            z: 1,
+          },
+          {
             name: 'IN',
             type: 'line',
             showSymbol: false,
             symbol: 'circle',
-            symbolSize: 5,
+            symbolSize: 6,
             connectNulls: false,
+            smooth: 0.16,
             lineStyle: {
-              width: 1.5,
+              width: 1.75,
               color: inColor,
             },
             itemStyle: {
               color: inColor,
+              borderColor: isDark ? '#0D1117' : '#FFFFFF',
+              borderWidth: 1.5,
             },
             areaStyle: {
-              color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                { offset: 0, color: isDark ? 'rgba(34, 197, 94, 0.34)' : 'rgba(16, 185, 129, 0.30)' },
-                { offset: 1, color: isDark ? 'rgba(34, 197, 94, 0.04)' : 'rgba(16, 185, 129, 0.04)' },
-              ]),
+              color: isDark ? 'rgba(13, 148, 136, 0.16)' : 'rgba(22, 163, 74, 0.12)',
             },
             markLine: {
               silent: true,
               symbol: 'none',
               lineStyle: {
                 color: zeroLineColor,
-                width: 1.25,
+                width: 1.2,
                 type: 'solid',
               },
               label: { show: false },
               data: [{ yAxis: 0 }],
             },
             data: inData,
+            z: 3,
           },
           {
             name: 'OUT',
             type: 'line',
             showSymbol: false,
             symbol: 'circle',
-            symbolSize: 5,
+            symbolSize: 6,
             connectNulls: false,
+            smooth: 0.16,
             lineStyle: {
-              width: 1.5,
+              width: 1.75,
               color: outColor,
             },
             itemStyle: {
               color: outColor,
+              borderColor: isDark ? '#0D1117' : '#FFFFFF',
+              borderWidth: 1.5,
             },
             areaStyle: {
-              color: new echarts.graphic.LinearGradient(0, 1, 0, 0, [
-                { offset: 0, color: isDark ? 'rgba(96, 165, 250, 0.38)' : 'rgba(59, 130, 246, 0.34)' },
-                { offset: 1, color: isDark ? 'rgba(96, 165, 250, 0.05)' : 'rgba(59, 130, 246, 0.05)' },
-              ]),
+              color: isDark ? 'rgba(37, 99, 235, 0.16)' : 'rgba(10, 88, 156, 0.12)',
             },
             data: outData,
+            z: 2,
           },
         ],
       },

@@ -470,14 +470,12 @@ export function TrafficView({
 
   if (routers.length === 0) {
     return (
-      <div className="bg-white border border-[#E2E8F0] rounded-xl p-10 text-center max-w-2xl mx-auto">
-        <div className="w-11 h-11 rounded-xl bg-slate-100 text-[#0A589C] dark:bg-[#182840] dark:text-[#60A5FA] flex items-center justify-center mx-auto mb-3">
-          <Router className="w-5 h-5" />
-        </div>
-        <h2 className="text-base font-display font-bold text-[#1E293B]">
+      <div className="py-16 text-center max-w-md mx-auto">
+        <Router className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
+        <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8]">
           Belum Ada Router Terdaftar
         </h2>
-        <p className="text-xs text-slate-600 mt-1.5 max-w-md mx-auto leading-relaxed">
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
           Grafik traffic antarmuka khusus menampilkan perangkat dengan kategori Router.
           Tambahkan Router dengan profil SNMP atau aktifkan data simulasi lab terlebih dahulu.
         </p>
@@ -485,7 +483,7 @@ export function TrafficView({
           <button
             type="button"
             onClick={onOpenAddModal}
-            className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] rounded-lg transition-colors cursor-pointer"
+            className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
           >
             <span>Tambah Router</span>
           </button>
@@ -508,18 +506,18 @@ export function TrafficView({
       );
 
   return (
-    <div className="space-y-5">
-      {/* Clean Unified Filter Bar */}
+    <div className="space-y-6">
+      {/* Flat Borderless Filter Bar */}
       <section
         aria-label="Filter rentang waktu dan router"
-        className="bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl p-4 sm:p-5 space-y-3.5"
+        className="pb-5 border-b border-slate-200 dark:border-white/[0.08] space-y-3.5"
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-end">
           {/* Router Selector */}
-          <div className="lg:col-span-4 space-y-1.5">
+          <div className="lg:col-span-4 space-y-1">
             <label
               htmlFor="traffic-host-select"
-              className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300"
+              className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.05em] text-slate-500 dark:text-slate-400"
             >
               <Router className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA]" />
               <span>Router</span>
@@ -533,7 +531,7 @@ export function TrafficView({
                   onSelectRouterId(nextId);
                 }
               }}
-              className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-[#E2E8F0] dark:border-[#243854] bg-white dark:bg-[#0D1A2B] text-xs font-semibold text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/25 cursor-pointer"
+              className="w-full min-h-[36px] px-3 py-1.5 rounded-md border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0F141C] text-xs font-medium text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] cursor-pointer"
             >
               {routers.map((router) => (
                 <option key={router.id} value={router.id}>
@@ -544,13 +542,13 @@ export function TrafficView({
           </div>
 
           {/* Segmented Time Range Presets */}
-          <div className="lg:col-span-5 space-y-1.5">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+          <div className="lg:col-span-5 space-y-1">
+            <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.05em] text-slate-500 dark:text-slate-400">
               <Calendar className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA]" />
               <span>Rentang Waktu</span>
             </span>
             <div
-              className="flex flex-wrap items-center gap-1 p-1 bg-[#EEF2F6] dark:bg-[#0D1A2B] border border-[#E2E8F0] dark:border-[#243854] rounded-lg min-h-[40px]"
+              className="flex flex-wrap items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-[#131922] border border-slate-200 dark:border-white/[0.08] rounded-md min-h-[36px]"
               role="group"
               aria-label="Preset rentang waktu"
             >
@@ -572,10 +570,10 @@ export function TrafficView({
                       setShowCustomPicker(false);
                     }}
                     aria-pressed={active}
-                    className={`flex-1 min-w-[54px] px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-[54px] px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[#FFFFFF] dark:bg-[#0A589C] text-[#0A589C] dark:text-white font-semibold shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                        ? 'bg-white dark:bg-[#1A222D] text-[#0A589C] dark:text-[#60A5FA] border border-slate-200 dark:border-white/[0.1] font-semibold'
+                        : 'border border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-[#F0F4F8]'
                     }`}
                   >
                     {opt.label}
@@ -587,10 +585,10 @@ export function TrafficView({
                 onClick={() => setShowCustomPicker((v) => !v)}
                 aria-expanded={showCustomPicker}
                 aria-pressed={preset === 'custom' || showCustomPicker}
-                className={`flex-1 min-w-[64px] px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex-1 min-w-[64px] px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
                   preset === 'custom' || showCustomPicker
-                    ? 'bg-[#FFFFFF] dark:bg-[#0A589C] text-[#0A589C] dark:text-white font-semibold shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    ? 'bg-white dark:bg-[#1A222D] text-[#0A589C] dark:text-[#60A5FA] border border-slate-200 dark:border-white/[0.1] font-semibold'
+                    : 'border border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-[#F0F4F8]'
                 }`}
               >
                 Kustom
@@ -603,7 +601,7 @@ export function TrafficView({
             <button
               type="button"
               onClick={openInterfaceManager}
-              className="flex-1 lg:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-[#1E293B] dark:text-slate-100 bg-white dark:bg-[#182840] border border-[#E2E8F0] dark:border-[#243854] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E314D] transition-colors cursor-pointer whitespace-nowrap"
+              className="flex-1 lg:flex-initial min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] transition-colors cursor-pointer whitespace-nowrap"
             >
               <SlidersHorizontal className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA]" />
               <span>
@@ -614,7 +612,7 @@ export function TrafficView({
               type="button"
               onClick={() => loadTraffic(false)}
               disabled={loading}
-              className="flex-1 lg:flex-initial min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              className="flex-1 lg:flex-initial min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-50 rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Muat Ulang</span>
@@ -623,8 +621,8 @@ export function TrafficView({
         </div>
 
         {/* Quiet Metadata Strip: Active Range + Status */}
-        <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#1E2F47] flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+        <div className="pt-3 border-t border-slate-200/70 dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-mono text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums">
             {displayedRangeText}
           </span>
 
@@ -647,11 +645,11 @@ export function TrafficView({
 
         {/* Custom Date & Time Picker */}
         {showCustomPicker && (
-          <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#1E2F47] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
             <div className="space-y-1">
               <label
                 htmlFor="traffic-from-dt"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
               >
                 Dari Tanggal &amp; Jam
               </label>
@@ -660,13 +658,13 @@ export function TrafficView({
                 type="datetime-local"
                 value={customFrom}
                 onChange={(e) => setCustomFrom(e.target.value)}
-                className="w-full min-h-[38px] px-3 py-1.5 text-xs font-mono border border-[#E2E8F0] dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100"
+                className="w-full min-h-[36px] px-3 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8]"
               />
             </div>
             <div className="space-y-1">
               <label
                 htmlFor="traffic-to-dt"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
               >
                 Sampai Tanggal &amp; Jam
               </label>
@@ -675,21 +673,21 @@ export function TrafficView({
                 type="datetime-local"
                 value={customTo}
                 onChange={(e) => setCustomTo(e.target.value)}
-                className="w-full min-h-[38px] px-3 py-1.5 text-xs font-mono border border-[#E2E8F0] dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100"
+                className="w-full min-h-[36px] px-3 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8]"
               />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={applyCustomRange}
-                className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-white bg-[#1B6B3A] hover:bg-[#15542E] rounded-lg cursor-pointer"
+                className="min-h-[36px] px-4 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md cursor-pointer"
               >
                 Terapkan
               </button>
               <button
                 type="button"
                 onClick={() => setShowCustomPicker(false)}
-                className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-[#182840] border border-[#E2E8F0] dark:border-[#243854] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E314D] cursor-pointer"
+                className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
               >
                 Batal
               </button>
@@ -700,15 +698,15 @@ export function TrafficView({
 
       {/* Error State */}
       {error && (
-        <div className="bg-red-50 border border-red-200 dark:bg-red-950/40 dark:border-red-900 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs text-red-800 dark:text-red-200">
+        <div className="bg-[#DC2626]/10 dark:bg-[#BE123C]/10 border border-[#DC2626]/30 dark:border-[#BE123C]/30 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-[#DC2626] dark:text-[#E15370]">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
           <button
             type="button"
             onClick={() => loadTraffic(false)}
-            className="px-3 py-1.5 text-xs font-semibold text-red-800 bg-white border border-red-300 rounded-lg hover:bg-red-50 dark:bg-[#182840] dark:text-red-200 dark:border-red-800 cursor-pointer"
+            className="px-3 py-1.5 text-xs font-medium text-[#DC2626] dark:text-[#E15370] border border-[#DC2626]/35 dark:border-[#BE123C]/35 rounded-md hover:bg-[#DC2626]/10 cursor-pointer"
           >
             Coba Lagi
           </button>
@@ -717,17 +715,17 @@ export function TrafficView({
 
       {/* Loading Skeleton */}
       {loading && !matchedTrafficData && (
-        <div className="space-y-4" aria-label="Memuat grafik traffic router">
+        <div className="space-y-6" aria-label="Memuat grafik traffic router">
           {[1, 2].map((idx) => (
             <div
               key={idx}
-              className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-4 animate-pulse"
+              className="pb-6 border-b border-slate-200 dark:border-white/[0.08] space-y-4 animate-pulse"
             >
               <div className="flex items-center justify-between gap-4">
-                <div className="h-4 w-56 bg-slate-200 dark:bg-[#1E2F47] rounded" />
-                <div className="h-4 w-44 bg-slate-200 dark:bg-[#1E2F47] rounded" />
+                <div className="h-4 w-56 bg-slate-200 dark:bg-[#131922] rounded" />
+                <div className="h-4 w-44 bg-slate-200 dark:bg-[#131922] rounded" />
               </div>
-              <div className="h-[280px] w-full bg-slate-100 dark:bg-[#0D1A2B] rounded-lg" />
+              <div className="h-[280px] w-full bg-slate-100 dark:bg-[#131922] rounded-md" />
             </div>
           ))}
         </div>
@@ -735,16 +733,14 @@ export function TrafficView({
 
       {/* Empty Interface State */}
       {!loading && activeRouter && matchedTrafficData && monitoredSeries.length === 0 && (
-        <div className="bg-white border border-[#E2E8F0] rounded-xl p-8 text-center space-y-3">
-          <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-[#182840] text-[#0A589C] dark:text-[#60A5FA] flex items-center justify-center mx-auto">
-            <Network className="w-5 h-5" />
-          </div>
-          <h3 className="text-sm font-display font-bold text-[#1E293B]">
+        <div className="py-12 text-center space-y-3">
+          <Network className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+          <h3 className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8]">
             {allInterfaces.length === 0
               ? 'Belum Ada Interface Terdeteksi pada Router Ini'
               : 'Belum Ada Interface yang Dipilih untuk Dipantau'}
           </h3>
-          <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
             {activeRouter.monitorProfile !== 'snmp' &&
             activeRouter.probeMode !== 'simulation'
               ? 'Router ini sedang memakai profil Internet/WAN (SNMP nonaktif). Ubah ke profil SNMP Router di menu Perangkat Jaringan untuk membaca traffic port fisik.'
@@ -760,7 +756,7 @@ export function TrafficView({
                   type="button"
                   onClick={handleDiscoverInterfaces}
                   disabled={discovering}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${discovering ? 'animate-spin' : ''}`} />
                   <span>{discovering ? 'Memindai SNMP...' : 'Scan Interface SNMP'}</span>
@@ -770,7 +766,7 @@ export function TrafficView({
               <button
                 type="button"
                 onClick={openInterfaceManager}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-[#1E293B] bg-white border border-[#E2E8F0] rounded-lg hover:bg-slate-50 dark:bg-[#182840] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>Pilih Interface</span>
@@ -795,49 +791,66 @@ export function TrafficView({
         return (
           <article
             key={`${activeRouter?.id ?? 'none'}-${iface.ifIndex}`}
-            className="bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl overflow-hidden"
+            className="pb-8 border-b border-slate-200 dark:border-white/[0.08] last:border-b-0 space-y-4"
           >
-            {/* Clean Card Header */}
-            <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-[#1E2F47] flex flex-wrap items-center justify-between gap-3">
+            {/* Flat Header with Live Readout */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                <h2 className="text-sm font-display font-bold text-[#1E293B] dark:text-slate-50 truncate">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    isUp
+                      ? 'bg-[#16A34A] dark:bg-[#0D9488]'
+                      : isDown
+                        ? 'bg-[#DC2626] dark:bg-[#BE123C]'
+                        : 'bg-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8] truncate">
                   {iface.displayLabel}
                 </h2>
-                <span
-                  className={`text-[11px] font-semibold uppercase tracking-wide ${
-                    isUp
-                      ? 'text-[#16A34A] dark:text-[#4ADE80]'
-                      : isDown
-                        ? 'text-red-600 dark:text-red-400'
-                        : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {isUp ? 'Link UP' : isDown ? 'Link DOWN' : 'Status ?'}
+                <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-[#131922] border border-slate-200 dark:border-white/[0.08] text-[10.5px] font-mono font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                  {isUp ? 'UP' : isDown ? 'DOWN' : '?'}
+                  {iface.speedMbps
+                    ? ` · ${iface.speedMbps >= 1000 ? `${iface.speedMbps / 1000}G` : `${iface.speedMbps}M`}`
+                    : ''}
                 </span>
-                {iface.speedMbps ? (
-                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    · {iface.speedMbps >= 1000 ? `${iface.speedMbps / 1000} Gbps` : `${iface.speedMbps} Mbps`}
-                  </span>
-                ) : null}
+                <span className="hidden sm:inline text-[11px] font-mono text-slate-400 dark:text-slate-500 tabular-nums">
+                  {activeRouter?.ipAddress}
+                </span>
               </div>
 
-              <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                {activeRouter?.ipAddress}
-              </span>
+              {/* Top-Right Live IN / OUT Readout */}
+              <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#16A34A] dark:bg-[#0D9488]" aria-hidden="true" />
+                  <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400">IN</span>
+                  <strong className="font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                    {formatTrafficMbps(displayedStats.currentInBps)}
+                  </strong>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#0A589C] dark:bg-[#2563EB]" aria-hidden="true" />
+                  <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400">OUT</span>
+                  <strong className="font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                    {formatTrafficMbps(displayedStats.currentOutBps)}
+                  </strong>
+                </span>
+              </div>
             </div>
 
             {/* Chart Area */}
-            <div className="px-3 sm:px-5 pt-3 pb-2">
+            <div>
               {samples.length > 0 && isChartZoomed && zoomState && (
-                <div className="px-1 pb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span className="tabular-nums">
+                <div className="pb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="font-mono tabular-nums">
                     Rentang zoom: {formatZoomWindowLabel(zoomState.startMs, zoomState.endMs)}
                   </span>
                   <div className="flex items-center gap-3">
                     <button
                       type="button"
                       onClick={() => setSyncMetricsToZoom((v) => !v)}
-                      className="text-[11px] font-medium text-slate-500 hover:text-[#1E293B] dark:text-slate-400 dark:hover:text-slate-200 underline-offset-2 hover:underline cursor-pointer"
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-[#F0F4F8] underline-offset-2 hover:underline cursor-pointer"
                     >
                       {syncMetricsToZoom ? 'Metrik: rentang zoom' : 'Metrik: rentang penuh'}
                     </button>
@@ -847,7 +860,7 @@ export function TrafficView({
                     <button
                       type="button"
                       onClick={() => chartRefs.current[iface.ifIndex]?.resetZoom()}
-                      className="px-2.5 py-1 text-[11px] font-medium text-[#1E293B] bg-[#EEF2F6] hover:bg-slate-200 border border-[#E2E8F0] dark:text-slate-200 dark:bg-[#182840] dark:hover:bg-[#1E314D] dark:border-[#2C4364] rounded transition-colors cursor-pointer"
+                      className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 dark:text-slate-200 dark:bg-[#131922] dark:hover:bg-[#1A222D] dark:border-white/[0.1] rounded-md transition-colors cursor-pointer"
                     >
                       Reset Zoom
                     </button>
@@ -856,7 +869,7 @@ export function TrafficView({
               )}
 
               {samples.length === 0 ? (
-                <div className="h-[240px] flex flex-col items-center justify-center text-center px-4">
+                <div className="h-[240px] flex flex-col items-center justify-center text-center px-4 border border-dashed border-slate-200 dark:border-white/[0.08] rounded-md">
                   <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                     Belum ada sampel traffic pada rentang waktu ini
                   </p>
@@ -884,110 +897,104 @@ export function TrafficView({
               )}
 
               {/* Bottom Centered Legend */}
-              <div className="flex flex-wrap items-center justify-center gap-6 py-2 text-xs font-semibold">
-                <span className="inline-flex items-center gap-2 text-[#1E293B] dark:text-slate-100">
-                  <span className="inline-flex items-center" aria-hidden="true">
-                    <span className="w-4 h-0.5 bg-[#10B981] dark:bg-[#22C55E]" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] dark:bg-[#22C55E] -ml-2" />
-                  </span>
+              <div className="flex flex-wrap items-center justify-center gap-6 py-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <span className="inline-flex items-center gap-2">
+                  <span className="w-3 h-0.5 bg-[#16A34A] dark:bg-[#0D9488]" aria-hidden="true" />
                   <span>IN (Download)</span>
                 </span>
-                <span className="inline-flex items-center gap-2 text-[#1E293B] dark:text-slate-100">
-                  <span className="inline-flex items-center" aria-hidden="true">
-                    <span className="w-4 h-0.5 bg-[#3B82F6] dark:bg-[#60A5FA]" />
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#3B82F6] dark:bg-[#60A5FA] -ml-2" />
-                  </span>
+                <span className="inline-flex items-center gap-2">
+                  <span className="w-3 h-0.5 bg-[#0A589C] dark:bg-[#2563EB]" aria-hidden="true" />
                   <span>OUT (Upload)</span>
                 </span>
               </div>
             </div>
 
-            {/* Clean Tabular Summary Metrics */}
-            <div className="border-t border-[#E2E8F0] dark:border-[#1E2F47] overflow-x-auto">
+            {/* Flush Tabular Summary Metrics */}
+            <div className="border-t border-slate-200 dark:border-white/[0.08] overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
-                  <tr className="border-b border-[#E2E8F0] dark:border-[#1E2F47] bg-slate-50/70 dark:bg-[#0D1A2B]/60 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    <th className="px-5 py-2.5">Arah</th>
+                  <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-slate-400">
+                    <th className="py-2.5 pr-4">Arah</th>
                     <th className="px-3.5 py-2.5 text-right">Saat Ini</th>
                     <th className="px-3.5 py-2.5 text-right">Rata-rata</th>
                     <th className="px-3.5 py-2.5 text-right">Maksimum</th>
                     <th className="px-3.5 py-2.5 text-right">95th Percentile</th>
                     <th className="px-3.5 py-2.5 text-right">Total Byte</th>
                     <th className="px-3.5 py-2.5 text-right">Utilisasi</th>
-                    <th className="px-5 py-2.5 text-right">Error</th>
+                    <th className="py-2.5 pl-4 text-right">Error</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E2F47] font-mono tabular-nums">
-                  <tr>
-                    <td className="px-5 py-2.5 font-sans font-semibold text-[#16A34A] dark:text-[#4ADE80]">
+                <tbody className="divide-y divide-slate-200/80 dark:divide-white/[0.06] font-mono tabular-nums">
+                  <tr className="hover:bg-slate-50 dark:hover:bg-white/[0.02]">
+                    <td className="py-2.5 pr-4 font-sans font-semibold text-[#16A34A] dark:text-[#2DD4BF]">
                       IN (Download)
                     </td>
-                    <td className="px-3.5 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                    <td className="px-3.5 py-2.5 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                       {formatTrafficMbps(displayedStats.currentInBps)}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-400">
                       {formatTrafficMbps(displayedStats.avgInBps)}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                    <td className="px-3.5 py-2.5 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                       {formatTrafficMbps(displayedStats.maxInBps)}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-400">
                       {formatTrafficMbps(displayedStats.p95InBps)}
                     </td>
                     <td
-                      className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-300"
+                      className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-400"
                       title={`${displayedStats.totalInBytes.toLocaleString('id-ID')} byte`}
                     >
                       {formatTrafficBytes(displayedStats.totalInBytes)}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-400">
                       {displayedStats.peakUtilInPct !== null
                         ? `${displayedStats.peakUtilInPct.toFixed(1)}%`
                         : '-'}
                     </td>
-                    <td className="px-5 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                    <td className="py-2.5 pl-4 text-right text-slate-600 dark:text-slate-400">
                       {displayedStats.totalInErrors}
                     </td>
                   </tr>
-                  <tr>
-                    <td className="px-5 py-2.5 font-sans font-semibold text-[#0A589C] dark:text-[#60A5FA]">
+                  <tr className="hover:bg-slate-50 dark:hover:bg-white/[0.02]">
+                    <td className="py-2.5 pr-4 font-sans font-semibold text-[#0A589C] dark:text-[#60A5FA]">
                       OUT (Upload)
                     </td>
-                    <td className="px-3.5 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                    <td className="px-3.5 py-2.5 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                       {formatTrafficMbps(displayedStats.currentOutBps)}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-400">
                       {formatTrafficMbps(displayedStats.avgOutBps)}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                    <td className="px-3.5 py-2.5 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                       {formatTrafficMbps(displayedStats.maxOutBps)}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-400">
                       {formatTrafficMbps(displayedStats.p95OutBps)}
                     </td>
                     <td
-                      className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-300"
+                      className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-400"
                       title={`${displayedStats.totalOutBytes.toLocaleString('id-ID')} byte`}
                     >
                       {formatTrafficBytes(displayedStats.totalOutBytes)}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                    <td className="px-3.5 py-2.5 text-right text-slate-600 dark:text-slate-400">
                       {displayedStats.peakUtilOutPct !== null
                         ? `${displayedStats.peakUtilOutPct.toFixed(1)}%`
                         : '-'}
                     </td>
-                    <td className="px-5 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                    <td className="py-2.5 pl-4 text-right text-slate-600 dark:text-slate-400">
                       {displayedStats.totalOutErrors}
                     </td>
                   </tr>
                 </tbody>
               </table>
-              <div className="px-5 py-2 border-t border-[#E2E8F0] dark:border-[#1E2F47] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="pt-2.5 border-t border-slate-200/70 dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                 <span>
                   Pembaruan terakhir: {formatDateTime(iface.lastSampledAt)}
                 </span>
                 {effectiveCounterWidth === '32bit' && (
-                  <span className="text-amber-700 dark:text-amber-400 font-medium">
+                  <span className="text-[#D97706] dark:text-[#D9822B] font-medium">
                     Mode counter 32-bit
                   </span>
                 )}
@@ -997,35 +1004,35 @@ export function TrafficView({
         );
       })}
 
-      {/* Interface Manager Modal */}
+      {/* Flat Interface Manager Modal */}
       {interfaceModalOpen && activeRouter && (
         <div
           onClick={() => setInterfaceModalOpen(false)}
-          className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-labelledby="iface-modal-title"
-            className="w-full max-w-2xl max-h-[85vh] bg-white border border-[#E2E8F0] rounded-2xl shadow-xl flex flex-col overflow-hidden"
+            className="w-full max-w-2xl max-h-[85vh] bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-lg flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between gap-4">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-white/[0.08] flex items-center justify-between gap-4">
               <div>
                 <h3
                   id="iface-modal-title"
-                  className="text-sm font-display font-bold text-[#1E293B]"
+                  className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8]"
                 >
                   Interface Router: {activeRouter.name}
                 </h3>
-                <p className="text-xs text-slate-500 font-mono mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 font-mono mt-0.5">
                   {activeRouter.ipAddress} · Pilih port fisik yang ingin direkam grafiknya
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setInterfaceModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:hover:text-slate-200 dark:hover:bg-white/[0.05] cursor-pointer"
                 aria-label="Tutup daftar interface"
               >
                 <X className="w-4 h-4" />
@@ -1035,14 +1042,14 @@ export function TrafficView({
             <div className="p-5 flex-1 overflow-y-auto smooth-scroll space-y-3">
               {userRole === 'admin' && (
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
-                  <span className="text-xs text-slate-600">
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
                     Centang interface yang ingin dipantau setiap 60 detik.
                   </span>
                   <button
                     type="button"
                     onClick={handleDiscoverInterfaces}
                     disabled={discovering}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0A589C] bg-white border border-[#E2E8F0] rounded-lg hover:bg-slate-50 dark:bg-[#182840] dark:text-[#60A5FA] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0A589C] dark:text-[#60A5FA] bg-white dark:bg-[#0F141C] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${discovering ? 'animate-spin' : ''}`} />
                     <span>{discovering ? 'Memindai...' : 'Scan Ulang SNMP'}</span>
@@ -1051,11 +1058,11 @@ export function TrafficView({
               )}
 
               {allInterfaces.length === 0 ? (
-                <p className="text-xs text-slate-500 py-6 text-center">
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
                   Belum ada interface yang tersimpan. Klik Scan Ulang SNMP untuk membaca port router.
                 </p>
               ) : (
-                <div className="border border-[#E2E8F0] rounded-xl divide-y divide-[#E2E8F0]">
+                <div className="border border-slate-200 dark:border-white/[0.08] rounded-md divide-y divide-slate-200 dark:divide-white/[0.06]">
                   {allInterfaces.map((iface) => {
                     const checked = draftMonitored.has(iface.ifIndex);
                     return (
@@ -1063,7 +1070,7 @@ export function TrafficView({
                         key={iface.ifIndex}
                         className={`px-4 py-3 flex items-center justify-between gap-3 text-xs ${
                           userRole === 'admin'
-                            ? 'cursor-pointer hover:bg-slate-50/70 dark:hover:bg-[#182840]/60'
+                            ? 'cursor-pointer hover:bg-slate-50 dark:hover:bg-white/[0.03]'
                             : 'cursor-default'
                         }`}
                       >
@@ -1081,24 +1088,24 @@ export function TrafficView({
                                 return next;
                               });
                             }}
-                            className="w-4 h-4 rounded border-slate-300 text-[#0A589C] focus:ring-[#0A589C]"
+                            className="w-4 h-4 rounded border-slate-300 dark:border-white/[0.2] text-[#0A589C] dark:text-[#3B82F6] focus:ring-[#0A589C] dark:focus:ring-[#3B82F6]"
                           />
                           <div className="min-w-0">
-                            <p className="font-semibold text-[#1E293B] truncate">
+                            <p className="font-semibold text-slate-900 dark:text-[#F0F4F8] truncate">
                               {iface.displayLabel}
                             </p>
-                            <p className="text-[11px] font-mono text-slate-500">
+                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                               ifIndex {iface.ifIndex} · ifType {iface.ifType}
                               {iface.speedMbps ? ` · ${iface.speedMbps} Mbps` : ''}
                             </p>
                           </div>
                         </div>
                         <span
-                          className={`text-[11px] font-semibold uppercase shrink-0 ${
+                          className={`text-[11px] font-mono font-semibold uppercase shrink-0 ${
                             iface.operStatus === 'up'
-                              ? 'text-[#16A34A] dark:text-[#4ADE80]'
+                              ? 'text-[#16A34A] dark:text-[#2DD4BF]'
                               : iface.operStatus === 'down'
-                                ? 'text-red-600 dark:text-red-400'
+                                ? 'text-[#DC2626] dark:text-[#E15370]'
                                 : 'text-slate-500'
                           }`}
                         >
@@ -1115,11 +1122,11 @@ export function TrafficView({
               )}
             </div>
 
-            <div className="px-5 py-3.5 border-t border-[#E2E8F0] bg-slate-50/60 dark:bg-[#0D1A2B]/60 flex items-center justify-end gap-2">
+            <div className="px-5 py-3 border-t border-slate-200 dark:border-white/[0.08] bg-[#F8FAFC] dark:bg-[#0F141C] flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setInterfaceModalOpen(false)}
-                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-[#E2E8F0] rounded-lg hover:bg-slate-50 dark:bg-[#182840] cursor-pointer"
+                className="px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
               >
                 Tutup
               </button>
@@ -1128,7 +1135,7 @@ export function TrafficView({
                   type="button"
                   onClick={handleSaveMonitoredInterfaces}
                   disabled={savingInterfaces || !matchedTrafficData}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] disabled:opacity-60 rounded-lg cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-50 rounded-md cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>{savingInterfaces ? 'Menyimpan...' : 'Simpan Pilihan'}</span>

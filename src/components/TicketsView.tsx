@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -12,16 +13,20 @@ import {
   FileText,
   ImagePlus,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
 import { authFetch } from '../lib/api';
 import {
+  CATEGORY_LABELS,
   formatDateTime,
   formatFileSize,
+  normalizeDeviceCategory,
   PRIORITY_LABELS,
   type Device,
+  type DeviceCategory,
   type Ticket,
   type TicketAction,
   type TicketAttachment,
@@ -35,7 +40,7 @@ import { AuthedImage, useAuthedBlobUrl } from './AuthedImage';
 function AttachmentDownloadLink({ url, fileName }: { url: string; fileName: string }) {
   const blobUrl = useAuthedBlobUrl(url);
   const className =
-    'h-24 bg-slate-50 flex items-center justify-center gap-2 text-xs font-medium text-[#0A589C] dark:text-[#60A5FA] hover:bg-slate-100 transition-colors';
+    'h-24 bg-[#F8FAFC] dark:bg-[#0F141C] flex items-center justify-center gap-2 text-xs font-medium text-[#0A589C] dark:text-[#60A5FA] hover:bg-slate-100 dark:hover:bg-[#1A222D] transition-colors';
   if (!blobUrl) {
     return (
       <span className={className}>
@@ -68,6 +73,8 @@ export function CreateTicketModal({
   preselectedDevice,
 }: CreateTicketModalProps) {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
+  const [locationFilter, setLocationFilter] = useState<string>('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [manualName, setManualName] = useState('');
   const [manualIp, setManualIp] = useState('');
   const [title, setTitle] = useState('');
@@ -78,6 +85,46 @@ export function CreateTicketModal({
   const [error, setError] = useState<string | null>(null);
   const devicesRef = useRef(devices);
   devicesRef.current = devices;
+
+  const locationOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const d of devices) {
+      const loc = (d.location || '').trim();
+      if (!loc) continue;
+      counts.set(loc, (counts.get(loc) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0].localeCompare(b[0], 'id'))
+      .map(([location, count]) => ({ location, count }));
+  }, [devices]);
+
+  const categoryCounts = useMemo(() => {
+    const locNorm = locationFilter.trim().toLowerCase();
+    const counts: Record<DeviceCategory, number> = {
+      router: 0,
+      switch: 0,
+      ap: 0,
+      ups: 0,
+    };
+    for (const d of devices) {
+      if (locNorm && (d.location || '').trim().toLowerCase() !== locNorm) continue;
+      counts[normalizeDeviceCategory(d.category)] += 1;
+    }
+    return counts;
+  }, [devices, locationFilter]);
+
+  const filteredDevices = useMemo(() => {
+    const locNorm = locationFilter.trim().toLowerCase();
+    return devices.filter((d) => {
+      if (locNorm && (d.location || '').trim().toLowerCase() !== locNorm) {
+        return false;
+      }
+      if (categoryFilter !== 'all' && normalizeDeviceCategory(d.category) !== categoryFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [devices, locationFilter, categoryFilter]);
 
   const prevOpenRef = useRef(false);
   const prevPreselectedIdRef = useRef<number | null>(null);
@@ -94,6 +141,8 @@ export function CreateTicketModal({
 
     const currentDevices = devicesRef.current;
     if (preselectedDevice) {
+      setLocationFilter((preselectedDevice.location || '').trim());
+      setCategoryFilter(normalizeDeviceCategory(preselectedDevice.category));
       setSelectedDeviceId(String(preselectedDevice.id));
       setManualName(preselectedDevice.name);
       setManualIp(preselectedDevice.ipAddress);
@@ -104,6 +153,8 @@ export function CreateTicketModal({
       );
       setCause(preselectedDevice.lastError ?? '');
     } else {
+      setLocationFilter('');
+      setCategoryFilter('all');
       setSelectedDeviceId(currentDevices[0] ? String(currentDevices[0].id) : '');
       setManualName('');
       setManualIp('');
@@ -123,6 +174,29 @@ export function CreateTicketModal({
     }
   }, [open, preselectedDevice, selectedDeviceId, devices]);
 
+  const syncSelectedAfterFilter = (nextLoc: string, nextCat: string) => {
+    if (selectedDeviceId === 'manual') return;
+    const locNorm = nextLoc.trim().toLowerCase();
+    const nextList = devices.filter((d) => {
+      if (locNorm && (d.location || '').trim().toLowerCase() !== locNorm) return false;
+      if (nextCat !== 'all' && normalizeDeviceCategory(d.category) !== nextCat) return false;
+      return true;
+    });
+    if (!nextList.some((d) => String(d.id) === selectedDeviceId)) {
+      setSelectedDeviceId(nextList[0] ? String(nextList[0].id) : '');
+    }
+  };
+
+  const handleLocationFilterChange = (nextLoc: string) => {
+    setLocationFilter(nextLoc);
+    syncSelectedAfterFilter(nextLoc, categoryFilter);
+  };
+
+  const handleCategoryFilterChange = (nextCat: string) => {
+    setCategoryFilter(nextCat);
+    syncSelectedAfterFilter(locationFilter, nextCat);
+  };
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -137,6 +211,12 @@ export function CreateTicketModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!isManual && !selectedDeviceId) {
+      setError(
+        'Pilih perangkat terkait terlebih dahulu, ubah filter, atau gunakan Input Perangkat Manual.',
+      );
+      return;
+    }
     setSubmitting(true);
     try {
       const payload = isManual
@@ -183,29 +263,29 @@ export function CreateTicketModal({
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
           onClick={onClose}
-          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
+            initial={{ opacity: 0, scale: 0.97, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            exit={{ opacity: 0, scale: 0.97, y: 8 }}
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg max-h-[90vh] bg-white border border-slate-200 rounded-xl shadow-lg overflow-hidden flex flex-col"
+            className="w-full max-w-lg max-h-[90vh] bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-lg overflow-hidden flex flex-col"
           >
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+            <div className="px-6 py-4 border-b border-slate-200 dark:border-white/[0.08] bg-[#F8FAFC] dark:bg-[#0F141C] flex items-center justify-between shrink-0">
               <div>
-                <h3 className="text-base font-display font-bold text-slate-900">
+                <h3 className="text-sm font-display font-bold text-slate-900 dark:text-[#F0F4F8]">
                   Buat Tiket Baru
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                   Isi detail gangguan dan perangkat terkait.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A222D] transition-colors cursor-pointer"
                 aria-label="Tutup modal"
               >
                 <X className="w-4 h-4" />
@@ -217,33 +297,88 @@ export function CreateTicketModal({
               className="p-6 space-y-4 overflow-y-auto smooth-scroll"
             >
               {error && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                <div className="p-3 rounded-md bg-[#DC2626]/[0.07] dark:bg-[#BE123C]/[0.1] border border-[#DC2626]/25 dark:border-[#BE123C]/25 text-xs text-[#DC2626] dark:text-[#E15370]">
                   {error}
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
-                  Pilih Perangkat Terkait
-                </label>
-                <select
-                  value={selectedDeviceId}
-                  onChange={(e) => setSelectedDeviceId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                >
-                  {devices.map((d) => (
-                    <option key={d.id} value={String(d.id)}>
-                      {d.name} ({d.ipAddress})
-                    </option>
-                  ))}
-                  <option value="manual">Input Perangkat Manual...</option>
-                </select>
+              <div className="space-y-3">
+                {devices.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Filter Lokasi
+                      </label>
+                      <select
+                        value={locationFilter}
+                        onChange={(e) => handleLocationFilterChange(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                      >
+                        <option value="">Semua Lokasi ({devices.length})</option>
+                        {locationOptions.map((opt) => (
+                          <option key={opt.location} value={opt.location}>
+                            {opt.location} ({opt.count})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Filter Perangkat
+                      </label>
+                      <select
+                        value={categoryFilter}
+                        onChange={(e) => handleCategoryFilterChange(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                      >
+                        <option value="all">Semua Perangkat</option>
+                        {(Object.keys(CATEGORY_LABELS) as DeviceCategory[]).map((cat) => (
+                          <option key={cat} value={cat}>
+                            {CATEGORY_LABELS[cat]} ({categoryCounts[cat]})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Pilih Perangkat Terkait
+                    </label>
+                    {devices.length > 0 && (
+                      <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 tabular-nums">
+                        {filteredDevices.length} perangkat
+                      </span>
+                    )}
+                  </div>
+                  <select
+                    value={selectedDeviceId}
+                    onChange={(e) => setSelectedDeviceId(e.target.value)}
+                    required={!isManual}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+                  >
+                    {filteredDevices.length === 0 && devices.length > 0 && (
+                      <option value="" disabled>
+                        Tidak ada perangkat cocok dengan filter
+                      </option>
+                    )}
+                    {filteredDevices.map((d) => (
+                      <option key={d.id} value={String(d.id)}>
+                        {d.name} ({d.ipAddress})
+                        {d.location ? ` · ${d.location}` : ''}
+                      </option>
+                    ))}
+                    <option value="manual">Input Perangkat Manual...</option>
+                  </select>
+                </div>
               </div>
 
               {isManual && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                       Nama Perangkat
                     </label>
                     <input
@@ -252,11 +387,11 @@ export function CreateTicketModal({
                       value={manualName}
                       onChange={(e) => setManualName(e.target.value)}
                       placeholder="Switch Ruang Rapat"
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                      className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                       IP Perangkat
                     </label>
                     <input
@@ -265,7 +400,7 @@ export function CreateTicketModal({
                       value={manualIp}
                       onChange={(e) => setManualIp(e.target.value)}
                       placeholder="10.10.2.50"
-                      className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg"
+                      className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                     />
                   </div>
                 </div>
@@ -273,7 +408,7 @@ export function CreateTicketModal({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     Judul Keluhan / Gangguan
                   </label>
                   <input
@@ -282,17 +417,17 @@ export function CreateTicketModal({
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="Contoh: Koneksi Switch Lt. 2 terputus"
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     Prioritas
                   </label>
                   <select
                     value={priority}
                     onChange={(e) => setPriority(e.target.value as TicketPriority)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                   >
                     {Object.entries(PRIORITY_LABELS).map(([k, v]) => (
                       <option key={k} value={k}>
@@ -304,7 +439,7 @@ export function CreateTicketModal({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Penyebab Awal
                 </label>
                 <textarea
@@ -312,12 +447,12 @@ export function CreateTicketModal({
                   value={cause}
                   onChange={(e) => setCause(e.target.value)}
                   placeholder="Contoh: Kabel UTP uplink longgar / adaptor PoE rusak"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Tindakan Awal (Opsional)
                 </label>
                 <textarea
@@ -325,22 +460,22 @@ export function CreateTicketModal({
                   value={initialAction}
                   onChange={(e) => setInitialAction(e.target.value)}
                   placeholder="Contoh: Teknisi menuju lokasi untuk pengecekan fisik"
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                 />
               </div>
 
-              <div className="pt-2 flex justify-end gap-2.5">
+              <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 active:scale-[0.98] transition-all cursor-pointer"
+                  className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-60 rounded-md transition-colors cursor-pointer"
                 >
                   {submitting ? 'Membuat Tiket...' : 'Simpan Tiket'}
                 </button>
@@ -362,7 +497,7 @@ interface TicketsViewProps {
 }
 
 export function TicketsView({
-  devices: _devices,
+  devices,
   userRole = 'technician',
   refreshKey = 0,
   onOpenCreateModal,
@@ -372,7 +507,50 @@ export function TicketsView({
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [locationFilter, setLocationFilter] = useState<string>('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+
+  const deviceLookup = useMemo(() => {
+    const byId = new Map<number, Device>();
+    const byIp = new Map<string, Device>();
+    for (const d of devices) {
+      byId.set(d.id, d);
+      if (d.ipAddress) byIp.set(d.ipAddress, d);
+    }
+    return { byId, byIp };
+  }, [devices]);
+
+  const locationOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of devices) {
+      const loc = (d.location || '').trim();
+      if (loc) set.add(loc);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [devices]);
+
+  const filteredTickets = useMemo(() => {
+    const locNorm = locationFilter.trim().toLowerCase();
+    return tickets.filter((t) => {
+      const matchedDevice =
+        (t.deviceId !== null ? deviceLookup.byId.get(t.deviceId) : undefined) ??
+        deviceLookup.byIp.get(t.deviceIp);
+      if (locNorm) {
+        const ticketLoc = (matchedDevice?.location || '').trim().toLowerCase();
+        if (ticketLoc !== locNorm) return false;
+      }
+      if (categoryFilter !== 'all') {
+        const ticketCat = normalizeDeviceCategory(
+          matchedDevice?.category ?? t.deviceCategory,
+        );
+        if (ticketCat !== categoryFilter) return false;
+      }
+      return true;
+    });
+  }, [tickets, locationFilter, categoryFilter, deviceLookup]);
+
+  const hasExtraFilters = Boolean(locationFilter) || categoryFilter !== 'all';
 
   // Selected ticket workspace drawer
   const [activeTicket, setActiveTicket] = useState<Ticket | null>(null);
@@ -649,11 +827,11 @@ export function TicketsView({
 
   return (
     <div className="space-y-5">
-      {/* Main Ticket Table Card */}
-      <div className="bg-white border border-[#E2E8F0] shadow-xs rounded-xl overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      {/* Borderless Flush Ticket Table Section */}
+      <div>
+        <div className="pb-3.5 border-b border-slate-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            <div className="flex flex-wrap items-center gap-0.5 p-0.5 bg-[#F8FAFC] dark:bg-[#0F141C] border border-slate-200 dark:border-white/[0.1] rounded-md">
               {[
                 { id: 'all', label: 'Semua' },
                 { id: 'open', label: 'Terbuka' },
@@ -666,15 +844,17 @@ export function TicketsView({
                     key={tab.id}
                     type="button"
                     onClick={() => setStatusFilter(tab.id)}
-                    className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                      active ? 'text-[#0A589C] dark:text-white font-semibold' : 'text-slate-600 hover:text-slate-900'
+                    className={`relative px-3 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                     }`}
                   >
                     {active && (
                       <motion.span
                         layoutId="ticketStatusPill"
-                        transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                        className="absolute inset-0 bg-white dark:bg-[#0A589C] rounded-md shadow-xs"
+                        transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                        className="absolute inset-0 bg-white dark:bg-[#1A222D] rounded"
                         aria-hidden="true"
                       />
                     )}
@@ -686,120 +866,177 @@ export function TicketsView({
             <button
               type="button"
               onClick={onOpenCreateModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] shadow-xs active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Buat Tiket</span>
             </button>
           </div>
 
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nomor tiket, IP, cause..."
-              className="pl-8 pr-7 py-1.5 text-xs border border-slate-300 rounded-lg w-60 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
-            />
-            {search && (
+          <div className="flex flex-wrap items-center gap-2">
+            {locationOptions.length > 0 && (
+              <select
+                value={locationFilter}
+                onChange={(e) => setLocationFilter(e.target.value)}
+                aria-label="Filter tiket berdasarkan lokasi"
+                className="px-2.5 py-1.5 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-700 dark:text-slate-200 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] cursor-pointer max-w-44"
+              >
+                <option value="">Semua Lokasi</option>
+                {locationOptions.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              aria-label="Filter tiket berdasarkan jenis perangkat"
+              className="px-2.5 py-1.5 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-700 dark:text-slate-200 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] cursor-pointer"
+            >
+              <option value="all">Semua Perangkat</option>
+              {(Object.keys(CATEGORY_LABELS) as DeviceCategory[]).map((cat) => (
+                <option key={cat} value={cat}>
+                  {CATEGORY_LABELS[cat]}
+                </option>
+              ))}
+            </select>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari nomor tiket, IP, cause..."
+                className="pl-8 pr-7 py-1.5 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 w-56 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded cursor-pointer"
+                  aria-label="Hapus pencarian"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {hasExtraFilters && (
               <button
                 type="button"
-                onClick={() => setSearch('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
-                aria-label="Hapus pencarian"
+                onClick={() => {
+                  setLocationFilter('');
+                  setCategoryFilter('all');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-[#F0F4F8] bg-slate-100 dark:bg-[#1A222D] rounded-md transition-colors cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset</span>
               </button>
             )}
           </div>
         </div>
 
         {loading ? (
-          <div className="p-6 space-y-3">
+          <div className="py-6 space-y-3">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-10 bg-slate-100 rounded animate-pulse" />
+              <div
+                key={i}
+                className="h-10 bg-slate-100 dark:bg-white/[0.04] rounded-md animate-pulse"
+              />
             ))}
           </div>
-        ) : tickets.length === 0 ? (
-          <div className="p-12 text-center">
-            <ClipboardList className="w-9 h-9 text-slate-300 mx-auto" />
-            <h3 className="mt-3 text-sm font-display font-semibold text-slate-900">
-              Belum ada tiket gangguan
+        ) : filteredTickets.length === 0 ? (
+          <div className="py-14 text-center border-b border-slate-200 dark:border-white/[0.08]">
+            <ClipboardList className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+            <h3 className="mt-3 text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8]">
+              {hasExtraFilters
+                ? 'Tidak ada tiket sesuai filter lokasi/perangkat'
+                : 'Belum ada tiket gangguan'}
             </h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Klik "Buat Tiket Baru" untuk mencatat gangguan perangkat.
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {hasExtraFilters
+                ? 'Ubah atau reset filter lokasi dan perangkat untuk melihat tiket lainnya.'
+                : 'Klik "Buat Tiket" untuk mencatat gangguan perangkat.'}
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto smooth-scroll">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
-                  <th className="py-3 px-4">Nomor Tiket</th>
-                  <th className="py-3 px-4">Perangkat & IP</th>
+                <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  <th className="py-3 pr-4">Nomor Tiket</th>
+                  <th className="py-3 px-4">Perangkat &amp; IP</th>
                   <th className="py-3 px-4">Penyebab</th>
                   <th className="py-3 px-4">Tindakan Terbaru</th>
                   <th className="py-3 px-4">Dokumentasi</th>
                   <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Kelola</th>
+                  <th className="py-3 pl-4 text-right">Kelola</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 text-xs">
-                {tickets.map((ticket) => (
+              <tbody className="divide-y divide-slate-200/80 dark:divide-white/[0.06] text-xs">
+                {filteredTickets.map((ticket) => (
                   <tr
                     key={ticket.id}
                     onClick={() => openTicketDetail(ticket.id)}
-                    className="hover:bg-[#EFF6FF]/75 dark:hover:bg-[#182840] transition-colors cursor-pointer"
+                    className="group hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer"
                   >
-                    <td className="py-3 px-4 whitespace-nowrap">
+                    <td className="py-3 pr-4 whitespace-nowrap">
                       <p className="font-mono font-semibold text-[#0A589C] dark:text-[#60A5FA] tabular-nums">
                         {ticket.ticketNumber}
                       </p>
-                      <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
                         {formatDateTime(ticket.createdAt)}
                       </p>
                     </td>
                     <td className="py-3 px-4">
-                      <p className="font-semibold text-slate-900">{ticket.deviceName}</p>
-                      <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                      <p className="font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                        {ticket.deviceName}
+                      </p>
+                      <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
                         {ticket.deviceIp}
                       </p>
                     </td>
                     <td className="py-3 px-4 max-w-[220px]">
-                      <p className="text-slate-700 line-clamp-2">
+                      <p className="text-slate-700 dark:text-slate-300 line-clamp-2">
                         {ticket.cause || (
-                          <span className="text-slate-400 italic">Belum diisi</span>
+                          <span className="text-slate-400 dark:text-slate-500 italic">
+                            Belum diisi
+                          </span>
                         )}
                       </p>
                     </td>
                     <td className="py-3 px-4 max-w-[240px]">
-                      <p className="text-slate-800 line-clamp-2">
+                      <p className="text-slate-800 dark:text-slate-200 line-clamp-2">
                         {ticket.actionSummary || '-'}
                       </p>
-                      <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                         {ticket.actionsCount ?? 0} tindakan
                       </p>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1.5 text-slate-700 tabular-nums">
-                        <ImagePlus className="w-3.5 h-3.5 text-slate-400" />
+                      <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 tabular-nums">
+                        <ImagePlus className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
                         <span>{ticket.attachmentsCount ?? 0} file/foto</span>
                       </span>
                     </td>
                     <td className="py-3 px-4">
                       <TicketStatusIndicator status={ticket.status} />
                     </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                    <td className="py-3 pl-4 text-right whitespace-nowrap">
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           openTicketDetail(ticket.id);
                         }}
-                        className="px-3 py-1.5 text-[11px] font-semibold text-[#0A589C] bg-[#FEF9E7] border border-[#E5980A]/65 rounded-md hover:bg-[#FDF1C4] dark:text-[#F2B705] dark:bg-[#262011] dark:border-[#8A6212] dark:hover:bg-[#332A15] active:scale-[0.97] transition-all cursor-pointer"
+                        className="px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:border-[#0A589C]/50 dark:hover:border-[#3B82F6]/50 hover:text-[#0A589C] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
                       >
-                        Buka & + Foto
+                        Buka &amp; + Foto
                       </button>
                     </td>
                   </tr>
@@ -817,31 +1054,31 @@ export function TicketsView({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
+            transition={{ duration: 0.16 }}
             onClick={() => closeTicketDetail()}
-            className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex justify-end"
+            className="fixed inset-0 z-50 bg-black/35 flex justify-end p-2.5"
           >
             <motion.div
-              initial={{ x: '100%' }}
-              animate={{ x: 0 }}
-              exit={{ x: '100%' }}
+              initial={{ x: '100%', opacity: 0.6 }}
+              animate={{ x: 0, opacity: 1 }}
+              exit={{ x: '100%', opacity: 0.6 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-3xl bg-white h-full border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden"
+              className="w-full max-w-3xl h-full rounded-2xl liquid-glass-sidebar liquid-glass-sidebar-revealed flex flex-col overflow-hidden"
             >
               {/* Drawer Header */}
-              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
+              <div className="px-6 py-4 border-b border-slate-900/[0.08] dark:border-white/[0.09] bg-white/40 dark:bg-white/[0.03] flex items-center justify-between gap-4 shrink-0">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-xs text-slate-500">
-                    <span className="font-mono font-bold text-[#0A589C] dark:text-[#60A5FA]">
+                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-mono font-bold text-[#0A589C] dark:text-[#60A5FA] tabular-nums">
                       {activeTicket.ticketNumber}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span className="font-mono">{activeTicket.deviceIp}</span>
+                    <span className="font-mono tabular-nums">{activeTicket.deviceIp}</span>
                     <span aria-hidden="true">·</span>
                     <span className="truncate">{activeTicket.deviceName}</span>
                   </div>
-                  <h3 className="text-base font-display font-bold text-slate-900 mt-0.5 truncate">
+                  <h3 className="text-sm font-display font-bold text-slate-900 dark:text-[#F0F4F8] mt-0.5 truncate">
                     {activeTicket.title}
                   </h3>
                 </div>
@@ -851,7 +1088,7 @@ export function TicketsView({
                     <button
                       type="button"
                       onClick={() => setDeleteConfirmOpen(true)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-red-600 dark:text-red-400 bg-red-50/70 dark:bg-red-500/10 border border-red-200/80 dark:border-red-500/25 rounded-lg hover:bg-red-100 dark:hover:bg-red-500/20 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[#DC2626] dark:text-[#E15370] bg-[#DC2626]/[0.07] dark:bg-[#BE123C]/[0.1] border border-[#DC2626]/25 dark:border-[#BE123C]/25 rounded-md hover:bg-[#DC2626]/15 dark:hover:bg-[#BE123C]/20 transition-colors cursor-pointer"
                       title="Hapus tiket (khusus Admin)"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -861,7 +1098,7 @@ export function TicketsView({
                   <button
                     type="button"
                     onClick={() => closeTicketDetail()}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1A222D] transition-colors cursor-pointer"
                     aria-label="Tutup drawer tiket"
                   >
                     <X className="w-4 h-4" />
@@ -870,20 +1107,22 @@ export function TicketsView({
               </div>
 
               {loadingDetail ? (
-                <div className="p-6 text-xs text-slate-500">Memuat detail tiket...</div>
+                <div className="p-6 text-xs text-slate-500 dark:text-slate-400">
+                  Memuat detail tiket...
+                </div>
               ) : (
                 <div className="flex-1 overflow-y-auto smooth-scroll p-6 space-y-6">
                   {/* Cause Section */}
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
+                  <div className="pb-6 border-b border-slate-200 dark:border-white/[0.08] space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold text-slate-900">
+                      <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         Penyebab Gangguan
                       </label>
                       <button
                         type="button"
                         onClick={handleSaveCause}
                         disabled={savingCause}
-                        className="px-3 py-1 text-[11px] font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-md transition-all cursor-pointer"
+                        className="px-3 py-1 text-[11px] font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
                       >
                         {savingCause ? 'Menyimpan...' : 'Simpan'}
                       </button>
@@ -893,58 +1132,61 @@ export function TicketsView({
                       value={causeDraft}
                       onChange={(e) => setCauseDraft(e.target.value)}
                       placeholder="Jelaskan akar penyebab gangguan (contoh: modul SFP port 4 rusak / PLN padam)"
-                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6] transition-colors"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-white/[0.1] rounded-md focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                     />
                   </div>
 
                   {/* Riwayat Tindakan */}
-                  <div className="space-y-3">
+                  <div className="space-y-4">
                     <div className="flex items-center justify-between">
-                      <h4 className="text-sm font-display font-bold text-slate-900">
+                      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                         Riwayat Tindakan
                       </h4>
-                      <span className="text-xs text-slate-500 tabular-nums">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                         {actions.length} tindakan
                       </span>
                     </div>
 
-                    <div className="border border-slate-200 rounded-xl overflow-x-auto smooth-scroll">
+                    <div className="border-y border-slate-200 dark:border-white/[0.08] overflow-x-auto smooth-scroll">
                       <table className="w-full text-left border-collapse">
                         <thead>
-                          <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
-                            <th className="py-2.5 px-3 w-10">No</th>
+                          <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            <th className="py-2.5 pr-3 w-10">No</th>
                             <th className="py-2.5 px-3">Tindakan</th>
                             <th className="py-2.5 px-3">Teknisi</th>
                             <th className="py-2.5 px-3">Status</th>
-                            <th className="py-2.5 px-3">Waktu</th>
+                            <th className="py-2.5 pl-3 text-right">Waktu</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-200 text-xs">
+                        <tbody className="divide-y divide-slate-200/80 dark:divide-white/[0.06] text-xs">
                           {actions.length === 0 ? (
                             <tr>
                               <td
                                 colSpan={5}
-                                className="py-6 text-center text-slate-400"
+                                className="py-6 text-center text-slate-400 dark:text-slate-500"
                               >
                                 Belum ada tindakan. Tambahkan tindakan pertama di bawah.
                               </td>
                             </tr>
                           ) : (
                             actions.map((act) => (
-                              <tr key={act.id} className="hover:bg-slate-50/60 transition-colors">
-                                <td className="py-2.5 px-3 font-mono text-slate-500 tabular-nums">
+                              <tr
+                                key={act.id}
+                                className="hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors"
+                              >
+                                <td className="py-2.5 pr-3 font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                                   {act.stepNumber}
                                 </td>
-                                <td className="py-2.5 px-3 text-slate-800">
+                                <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200">
                                   {act.actionNote}
                                 </td>
-                                <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                                <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400 whitespace-nowrap">
                                   {act.technicianName}
                                 </td>
                                 <td className="py-2.5 px-3">
                                   <TicketStatusIndicator status={act.statusAfter} />
                                 </td>
-                                <td className="py-2.5 px-3 text-[11px] text-slate-400 tabular-nums whitespace-nowrap">
+                                <td className="py-2.5 pl-3 text-right text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
                                   {formatDateTime(act.createdAt)}
                                 </td>
                               </tr>
@@ -955,14 +1197,11 @@ export function TicketsView({
                     </div>
 
                     {/* Form Tambah Baris Tabel Action */}
-                    <form
-                      onSubmit={handleAddAction}
-                      className="p-4 rounded-xl border border-slate-200 bg-white space-y-3"
-                    >
-                      <p className="text-xs font-semibold text-slate-800">
+                    <form onSubmit={handleAddAction} className="space-y-3 pt-1">
+                      <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
                         Tambah Tindakan
                       </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
                         <div className="sm:col-span-3">
                           <input
                             type="text"
@@ -970,13 +1209,13 @@ export function TicketsView({
                             value={actionNote}
                             onChange={(e) => setActionNote(e.target.value)}
                             placeholder="Tulis tindakan teknisi (misal: Ganti patch cord FO dan uji ping)"
-                            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                            className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                           />
                         </div>
                         <select
                           value={statusAfter}
                           onChange={(e) => setStatusAfter(e.target.value as TicketStatus)}
-                          className="px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                          className="px-3 py-2 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors"
                         >
                           <option value="open">Status: Terbuka</option>
                           <option value="in_progress">Status: Ditangani</option>
@@ -987,7 +1226,7 @@ export function TicketsView({
                         <button
                           type="submit"
                           disabled={addingAction || !actionNote.trim()}
-                          className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] disabled:opacity-50 rounded-lg transition-all cursor-pointer"
+                          className="px-4 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-50 rounded-md transition-colors cursor-pointer"
                         >
                           {addingAction ? 'Menyimpan...' : 'Simpan Tindakan'}
                         </button>
@@ -996,20 +1235,20 @@ export function TicketsView({
                   </div>
 
                   {/* Dokumentasi / Foto Section */}
-                  <div className="space-y-3 pt-2 border-t border-slate-200">
+                  <div className="space-y-3 pt-6 border-t border-slate-200 dark:border-white/[0.08]">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <h4 className="text-sm font-display font-bold text-slate-900">
+                        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                           Dokumentasi Lapangan
                         </h4>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                           JPG, PNG, WEBP, atau PDF (maks. 5 MB)
                         </p>
                       </div>
                     </div>
 
                     {uploadError && (
-                      <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+                      <div className="p-3 rounded-md bg-[#DC2626]/[0.07] dark:bg-[#BE123C]/[0.1] border border-[#DC2626]/25 dark:border-[#BE123C]/25 text-xs text-[#DC2626] dark:text-[#E15370]">
                         {uploadError}
                       </div>
                     )}
@@ -1018,10 +1257,10 @@ export function TicketsView({
                       onDragOver={handleDragOver}
                       onDragLeave={handleDragLeave}
                       onDrop={handleDrop}
-                      className={`flex flex-wrap items-center gap-2.5 p-3.5 rounded-xl border border-dashed transition-colors ${
+                      className={`flex flex-wrap items-center gap-2.5 p-3.5 rounded-md border border-dashed transition-colors ${
                         dragActive
-                          ? 'border-[#1B6B3A] bg-[#EDF7F1] dark:border-[#276E4A] dark:bg-[#112B20]'
-                          : 'border-slate-300 bg-slate-50/70'
+                          ? 'border-[#0A589C] bg-[#0A589C]/[0.06] dark:border-[#3B82F6] dark:bg-[#2563EB]/[0.08]'
+                          : 'border-slate-300 dark:border-white/[0.14] bg-[#F8FAFC] dark:bg-[#0F141C]'
                       }`}
                     >
                       <input
@@ -1029,7 +1268,7 @@ export function TicketsView({
                         value={uploadCaption}
                         onChange={(e) => setUploadCaption(e.target.value)}
                         placeholder="Keterangan foto (opsional, misal: Kondisi rak sesudah dirapikan)"
-                        className="flex-1 min-w-[200px] px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
+                        className="flex-1 min-w-[200px] px-3 py-1.5 text-xs bg-white dark:bg-[#131922] text-slate-900 dark:text-[#F0F4F8] placeholder:text-slate-400 dark:placeholder:text-slate-500 border border-slate-200 dark:border-white/[0.1] rounded-md focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
                       />
                       <input
                         ref={fileInputRef}
@@ -1042,7 +1281,7 @@ export function TicketsView({
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={uploading}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>
@@ -1056,7 +1295,7 @@ export function TicketsView({
                     </div>
 
                     {attachments.length === 0 ? (
-                      <p className="text-xs text-slate-400 py-2">
+                      <p className="text-xs text-slate-400 dark:text-slate-500 py-2">
                         Belum ada foto atau file dokumentasi yang dilampirkan.
                       </p>
                     ) : (
@@ -1066,13 +1305,13 @@ export function TicketsView({
                           return (
                             <div
                               key={att.id}
-                              className="border border-slate-200 rounded-xl overflow-hidden bg-white flex flex-col hover:border-slate-300 transition-colors"
+                              className="border border-slate-200 dark:border-white/[0.08] rounded-md overflow-hidden bg-white dark:bg-[#0F141C] flex flex-col hover:border-slate-300 dark:hover:border-white/[0.16] transition-colors"
                             >
                               {isImage ? (
                                 <button
                                   type="button"
                                   onClick={() => setPreviewUrl(att.fileUrl)}
-                                  className="block w-full h-40 bg-slate-100 overflow-hidden cursor-pointer"
+                                  className="block w-full h-40 bg-slate-100 dark:bg-[#0D1117] overflow-hidden cursor-pointer"
                                 >
                                   <AuthedImage
                                     src={att.fileUrl}
@@ -1084,19 +1323,19 @@ export function TicketsView({
                               ) : (
                                 <AttachmentDownloadLink url={att.fileUrl} fileName={att.originalName} />
                               )}
-                              <div className="p-3 flex items-start justify-between gap-2">
+                              <div className="p-3 flex items-start justify-between gap-2 border-t border-slate-200 dark:border-white/[0.08]">
                                 <div className="min-w-0">
-                                  <p className="text-xs font-semibold text-slate-800 truncate">
+                                  <p className="text-xs font-semibold text-slate-800 dark:text-[#F0F4F8] truncate">
                                     {att.caption || att.originalName}
                                   </p>
-                                  <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                                     {att.uploadedByName} · {formatFileSize(att.fileSize)}
                                   </p>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteAttachment(att.id)}
-                                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-md hover:bg-red-50 transition-colors cursor-pointer shrink-0"
+                                  className="p-1.5 text-slate-400 hover:text-[#DC2626] dark:hover:text-[#E15370] rounded-md hover:bg-[#DC2626]/10 dark:hover:bg-[#BE123C]/10 transition-colors cursor-pointer shrink-0"
                                   title="Hapus lampiran"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -1124,34 +1363,34 @@ export function TicketsView({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={() => !deletingTicket && setDeleteConfirmOpen(false)}
-            className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+            className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              initial={{ opacity: 0, scale: 0.97, y: 8 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 6 }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              exit={{ opacity: 0, scale: 0.97, y: 6 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               onClick={(e) => e.stopPropagation()}
               role="dialog"
               aria-modal="true"
               aria-labelledby="delete-ticket-dialog-title"
-              className="w-full max-w-sm bg-white dark:bg-[#132033] border border-slate-200 dark:border-[#1E2F47] rounded-xl shadow-xl overflow-hidden"
+              className="w-full max-w-sm bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-lg overflow-hidden"
             >
               <div className="p-5 space-y-2.5">
                 <div className="flex items-start gap-3">
-                  <div className="w-9 h-9 rounded-lg bg-red-50 dark:bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                  <div className="w-8 h-8 rounded-md bg-[#DC2626]/10 dark:bg-[#BE123C]/15 text-[#DC2626] dark:text-[#E15370] flex items-center justify-center shrink-0">
                     <Trash2 className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
                     <h3
                       id="delete-ticket-dialog-title"
-                      className="text-sm font-display font-bold text-slate-900 dark:text-slate-50"
+                      className="text-sm font-display font-bold text-slate-900 dark:text-[#F0F4F8]"
                     >
                       Hapus Tiket Permanen?
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                       Tiket{' '}
-                      <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
                         {activeTicket.ticketNumber}
                       </span>{' '}
                       ({activeTicket.title}) beserta seluruh catatan tindakan dan file lampirannya akan dihapus permanen.
@@ -1159,12 +1398,12 @@ export function TicketsView({
                   </div>
                 </div>
               </div>
-              <div className="px-5 py-3.5 bg-slate-50 dark:bg-[#0D1A2B] border-t border-slate-200 dark:border-[#1E2F47] flex items-center justify-end gap-2">
+              <div className="px-5 py-3.5 bg-[#F8FAFC] dark:bg-[#0F141C] border-t border-slate-200 dark:border-white/[0.08] flex items-center justify-end gap-2">
                 <button
                   type="button"
                   disabled={deletingTicket}
                   onClick={() => setDeleteConfirmOpen(false)}
-                  className="px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#182840] border border-slate-200 dark:border-[#1E2F47] rounded-lg hover:bg-slate-100 dark:hover:bg-[#1E314D] disabled:opacity-60 transition-colors cursor-pointer"
+                  className="px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] disabled:opacity-60 transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
@@ -1172,7 +1411,7 @@ export function TicketsView({
                   type="button"
                   disabled={deletingTicket}
                   onClick={handleDeleteTicket}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 active:scale-[0.98] disabled:opacity-60 rounded-lg transition-all cursor-pointer"
+                  className="px-3.5 py-1.5 text-xs font-semibold text-white bg-[#DC2626] hover:bg-[#B91C1C] dark:bg-[#BE123C] dark:hover:bg-[#9F1239] disabled:opacity-60 rounded-md transition-colors cursor-pointer"
                 >
                   {deletingTicket ? 'Menghapus...' : 'Ya, Hapus Tiket'}
                 </button>
@@ -1191,20 +1430,20 @@ export function TicketsView({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={() => setPreviewUrl(null)}
-            className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-[2px] flex items-center justify-center p-6"
+            className="fixed inset-0 z-[60] bg-black/85 flex items-center justify-center p-6"
           >
             <motion.div
-              initial={{ opacity: 0, scale: 0.94 }}
+              initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.94 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
               onClick={(e) => e.stopPropagation()}
-              className="relative max-w-4xl max-h-[85vh] bg-white rounded-xl overflow-hidden shadow-2xl"
+              className="relative max-w-4xl max-h-[85vh] bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.12] rounded-lg overflow-hidden"
             >
               <button
                 type="button"
                 onClick={() => setPreviewUrl(null)}
-                className="absolute top-3 right-3 p-2 rounded-full bg-slate-900/70 text-white hover:bg-slate-900 transition-colors cursor-pointer"
+                className="absolute top-3 right-3 p-1.5 rounded-md bg-black/75 text-white hover:bg-black transition-colors cursor-pointer"
                 aria-label="Tutup pratinjau"
               >
                 <X className="w-4 h-4" />

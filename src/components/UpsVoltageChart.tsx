@@ -164,16 +164,17 @@ export function UpsVoltageChart({
     }
 
     const batteryAreas = buildBatteryMarkAreas(samples);
-    const axisLabelColor = isDark ? '#94A3B8' : '#64748B';
-    const splitLineColor = isDark ? '#1E2F47' : '#E2E8F0';
-    const tooltipBg = isDark ? '#0D1A2B' : '#F8FAFC';
-    const tooltipBorder = isDark ? '#2C4364' : '#CBD5E1';
-    const tooltipText = isDark ? '#F1F5F9' : '#0F172A';
+    const axisLabelColor = isDark ? '#64748B' : '#64748B';
+    const splitLineColor = isDark ? 'rgba(255, 255, 255, 0.06)' : '#F1F5F9';
+    const tooltipBg = isDark ? '#131922' : '#FFFFFF';
+    const tooltipBorder = isDark ? '#2A3444' : '#E2E8F0';
+    const tooltipText = isDark ? '#F0F4F8' : '#0F172A';
 
-    const inputColor = isDark ? '#60A5FA' : '#0A589C';
-    const outputColor = isDark ? '#4ADE80' : '#16A34A';
-    const batteryColor = isDark ? '#FBBF24' : '#D97706';
-    const zoneColor = isDark ? 'rgba(245, 158, 11, 0.14)' : 'rgba(245, 158, 11, 0.12)';
+    const inputColor = isDark ? '#2563EB' : '#0A589C';
+    const outputColor = isDark ? '#0D9488' : '#16A34A';
+    const batteryColor = isDark ? '#C26D1F' : '#D97706';
+    const whiteTraceColor = isDark ? 'rgba(240, 244, 248, 0.22)' : 'rgba(15, 23, 42, 0.14)';
+    const zoneColor = isDark ? 'rgba(194, 109, 31, 0.13)' : 'rgba(245, 158, 11, 0.10)';
 
     const seriesList: echarts.SeriesOption[] =
       mode === 'ac'
@@ -183,21 +184,20 @@ export function UpsVoltageChart({
               type: 'line',
               showSymbol: false,
               symbol: 'circle',
-              symbolSize: 5,
+              symbolSize: 6,
               connectNulls: false,
-              lineStyle: { width: 1.8, color: inputColor },
-              itemStyle: { color: inputColor },
+              smooth: 0.18,
+              lineStyle: {
+                width: 1.75,
+                color: inputColor,
+              },
+              itemStyle: {
+                color: inputColor,
+                borderColor: isDark ? '#0D1117' : '#FFFFFF',
+                borderWidth: 1.5,
+              },
               areaStyle: {
-                color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                  {
-                    offset: 0,
-                    color: isDark ? 'rgba(96, 165, 250, 0.22)' : 'rgba(10, 88, 156, 0.18)',
-                  },
-                  {
-                    offset: 1,
-                    color: isDark ? 'rgba(96, 165, 250, 0.02)' : 'rgba(10, 88, 156, 0.02)',
-                  },
-                ]),
+                color: isDark ? 'rgba(37, 99, 235, 0.14)' : 'rgba(10, 88, 156, 0.10)',
               },
               markArea:
                 batteryAreas.length > 0
@@ -211,7 +211,7 @@ export function UpsVoltageChart({
                 silent: true,
                 symbol: 'none',
                 lineStyle: {
-                  color: isDark ? '#334155' : '#CBD5E1',
+                  color: isDark ? 'rgba(248, 250, 252, 0.18)' : '#CBD5E1',
                   type: 'dashed',
                   width: 1,
                 },
@@ -220,6 +220,7 @@ export function UpsVoltageChart({
                   position: 'insideEndTop',
                   formatter: '220 V',
                   fontSize: 10,
+                  fontFamily: 'JetBrains Mono, monospace',
                   color: axisLabelColor,
                 },
                 data: [{ yAxis: 220 }],
@@ -231,10 +232,18 @@ export function UpsVoltageChart({
               type: 'line',
               showSymbol: false,
               symbol: 'circle',
-              symbolSize: 5,
+              symbolSize: 6,
               connectNulls: false,
-              lineStyle: { width: 1.8, color: outputColor },
-              itemStyle: { color: outputColor },
+              smooth: 0.18,
+              lineStyle: {
+                width: 1.75,
+                color: outputColor,
+              },
+              itemStyle: {
+                color: outputColor,
+                borderColor: isDark ? '#0D1117' : '#FFFFFF',
+                borderWidth: 1.5,
+              },
               data: outputData,
             },
           ]
@@ -244,21 +253,20 @@ export function UpsVoltageChart({
               type: 'line',
               showSymbol: false,
               symbol: 'circle',
-              symbolSize: 5,
+              symbolSize: 6,
               connectNulls: false,
-              lineStyle: { width: 2, color: batteryColor },
-              itemStyle: { color: batteryColor },
+              smooth: 0.2,
+              lineStyle: {
+                width: 1.75,
+                color: batteryColor,
+              },
+              itemStyle: {
+                color: batteryColor,
+                borderColor: isDark ? '#0D1117' : '#FFFFFF',
+                borderWidth: 1.5,
+              },
               areaStyle: {
-                color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                  {
-                    offset: 0,
-                    color: isDark ? 'rgba(251, 191, 36, 0.28)' : 'rgba(217, 119, 6, 0.22)',
-                  },
-                  {
-                    offset: 1,
-                    color: isDark ? 'rgba(251, 191, 36, 0.03)' : 'rgba(217, 119, 6, 0.02)',
-                  },
-                ]),
+                color: isDark ? 'rgba(194, 109, 31, 0.14)' : 'rgba(217, 119, 6, 0.10)',
               },
               markArea:
                 batteryAreas.length > 0
@@ -269,6 +277,22 @@ export function UpsVoltageChart({
                     }
                   : undefined,
               data: batteryData,
+              z: 2,
+            },
+            {
+              name: 'Highlight',
+              type: 'line',
+              silent: true,
+              tooltip: { show: false },
+              showSymbol: false,
+              connectNulls: false,
+              smooth: 0.2,
+              lineStyle: {
+                width: 0.9,
+                color: whiteTraceColor,
+              },
+              data: batteryData,
+              z: 3,
             },
           ];
 

@@ -616,17 +616,6 @@ export interface DashboardTrendPoint {
   slow: number;
 }
 
-export interface DashboardSlowestDevice {
-  id: number;
-  name: string;
-  ipAddress: string;
-  location: string;
-  category: string;
-  lastStatus: string;
-  lastLatencyMs: number;
-  latencyThresholdMs: number;
-}
-
 export interface DashboardChartsResponse {
   range: DashboardChartRange;
   trends: DashboardTrendPoint[];
@@ -636,7 +625,6 @@ export interface DashboardChartsResponse {
   };
   totalUnits: number;
   categoryDistribution: DashboardCategoryItem[];
-  slowestDevices?: DashboardSlowestDevice[];
 }
 
 export type UpDownEventType = 'UP' | 'DOWN' | 'SNMP_UP' | 'SNMP_DOWN';

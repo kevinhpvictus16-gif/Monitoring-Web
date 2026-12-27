@@ -1,12 +1,29 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { BarChart3, CheckCircle2, PieChart, RotateCcw } from 'lucide-react';
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpRight,
+  BarChart3,
+  CheckCircle2,
+  ClipboardList,
+  PieChart,
+  RotateCcw,
+} from 'lucide-react';
+import { authFetch } from '../lib/api';
 import { useMountEaseOut } from '../lib/useMountEaseOut';
-import type {
-  DashboardCategoryItem,
-  DashboardChartRange,
-  DashboardChartsResponse,
-  DashboardDonutCategoryKey,
+import {
+  formatDurationCompact,
+  formatIsoDateTimeWib,
+  TICKET_STATUS_LABELS,
+  type DashboardCategoryItem,
+  type DashboardChartRange,
+  type DashboardChartsResponse,
+  type DashboardDonutCategoryKey,
+  type Ticket,
+  type UpDownEventItem,
+  type UpDownEventsResponse,
 } from '../types/monitoring';
 
 interface IncidentHistoryCardProps {
@@ -16,6 +33,17 @@ interface IncidentHistoryCardProps {
   range: DashboardChartRange;
   onRangeChange: (nextRange: DashboardChartRange) => void;
   onRetry: () => void;
+}
+
+interface RecentUpDownActivityCardProps {
+  refreshKey?: number;
+  onOpenUpDown?: () => void;
+  onSelectEvent?: (event: UpDownEventItem) => void;
+}
+
+interface RecentTicketsActivityCardProps {
+  refreshKey?: number;
+  onOpenTickets?: () => void;
 }
 
 interface DeviceCompositionCardProps {
@@ -48,10 +76,10 @@ const DONUT_CATEGORY_META: Record<
   DashboardDonutCategoryKey,
   { label: string; lightColor: string; darkColor: string }
 > = {
-  router: { label: 'Router', lightColor: '#0A589C', darkColor: '#3B82F6' },
-  switch: { label: 'Switch', lightColor: '#0D9488', darkColor: '#2DD4BF' },
-  ap: { label: 'Access Point', lightColor: '#16A34A', darkColor: '#4ADE80' },
-  ups: { label: 'UPS', lightColor: '#E5980A', darkColor: '#FBBF24' },
+  router: { label: 'Router', lightColor: '#0A589C', darkColor: '#1D4ED8' },
+  switch: { label: 'Switch', lightColor: '#0D9488', darkColor: '#0F766E' },
+  ap: { label: 'Access Point', lightColor: '#16A34A', darkColor: '#6D28D9' },
+  ups: { label: 'UPS', lightColor: '#E5980A', darkColor: '#B45309' },
 };
 
 const DONUT_ORDER: DashboardDonutCategoryKey[] = [
@@ -78,8 +106,10 @@ const IncidentBarChart = memo(function IncidentBarChart({
 }) {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  const redColor = isDark ? '#F87171' : '#DC2626';
-  const amberColor = isDark ? '#FBBF24' : '#F59E0B';
+  const redColor = isDark ? '#BE123C' : '#DC2626';
+  const amberColor = isDark ? '#C26D1F' : '#F59E0B';
+  const redTextColor = isDark ? '#E15370' : '#DC2626';
+  const amberTextColor = isDark ? '#D9822B' : '#D97706';
 
   const { maxVal, yTicks } = useMemo(() => {
     const rawMax = trends.reduce(
@@ -112,17 +142,17 @@ const IncidentBarChart = memo(function IncidentBarChart({
   }, [trends]);
 
   const hoveredPoint = hoveredIdx !== null ? trends[hoveredIdx] ?? null : null;
-  const barWidthClass = range === '24h' ? 'max-w-[14px]' : 'max-w-[26px]';
+  const barWidthClass = range === '24h' ? 'max-w-[10px]' : 'max-w-[18px]';
 
   return (
     <div
-      className="relative w-full flex-1 min-h-[240px] lg:min-h-[300px] pt-4 pb-6 pl-8 pr-2 select-none flex flex-col"
+      className="relative w-full h-[132px] pt-2.5 pb-5 pl-8 pr-2 select-none flex flex-col"
       aria-label="Grafik batang riwayat gangguan"
       onMouseLeave={() => setHoveredIdx(null)}
     >
       {/* Plot Area */}
       <div className="relative w-full flex-1">
-        {/* Horizontal dashed gridlines & Y-axis labels */}
+        {/* Crisp subtle horizontal gridlines & Y-axis labels */}
         {yTicks.map((tick) => {
           const bottomPct = maxVal > 0 ? (tick / maxVal) * 100 : 0;
           return (
@@ -131,28 +161,28 @@ const IncidentBarChart = memo(function IncidentBarChart({
               className="pointer-events-none absolute inset-x-0 h-0"
               style={{ bottom: `${bottomPct}%` }}
             >
-              <span className="absolute -left-8 top-0 -translate-y-1/2 w-6 text-right text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 leading-none">
+              <span className="absolute -left-8 top-0 -translate-y-1/2 w-6 text-right text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 leading-none">
                 {tick}
               </span>
               <div
                 className={`w-full ${
                   tick === 0
-                    ? 'border-b border-slate-200 dark:border-[#1E2F47]'
-                    : 'border-b border-dashed border-slate-200 dark:border-[#1E2F47]'
+                    ? 'border-b border-slate-200 dark:border-white/[0.12]'
+                    : 'border-b border-slate-100 dark:border-white/[0.05]'
                 }`}
               />
             </div>
           );
         })}
 
-        {/* Bars aligned to baseline y = 0 */}
+        {/* Slim rounded-pill bars aligned to baseline y = 0 */}
         <div className="absolute inset-0 z-10 flex items-stretch justify-between">
           {trends.map((pt, idx) => {
             const total = pt.unreachable + pt.slow;
             const redPct = maxVal > 0 ? (pt.unreachable / maxVal) * 100 : 0;
             const yellowPct = maxVal > 0 ? (pt.slow / maxVal) * 100 : 0;
             const order = barOrderByIndex[idx] ?? 0;
-            const delaySec = Math.min(0.12 + order * 0.1, 0.72);
+            const delaySec = Math.min(0.1 + order * 0.09, 0.68);
             const showLabel =
               range === '7d' ? true : idx % 4 === 0 && idx < trends.length - 1;
             const isHovered = hoveredIdx === idx;
@@ -166,58 +196,44 @@ const IncidentBarChart = memo(function IncidentBarChart({
                 {/* Hover column highlight */}
                 {isHovered && (
                   <div
-                    className="pointer-events-none absolute inset-x-0.5 inset-y-0 rounded-t-sm bg-slate-900/[0.04] dark:bg-slate-400/[0.08]"
+                    className="pointer-events-none absolute inset-x-0.5 inset-y-0 rounded-md bg-slate-900/[0.03] dark:bg-white/[0.03]"
                     aria-hidden="true"
                   />
                 )}
 
-                {/* Stacked bar container anchored at bottom (y = 0) */}
+                {/* Stacked pill-bar container anchored at bottom (y = 0) */}
                 <div
-                  className={`relative w-[68%] ${barWidthClass} h-full flex flex-col justify-end items-stretch`}
+                  className={`relative w-[56%] ${barWidthClass} h-full flex flex-col justify-end items-stretch`}
                 >
                   {total > 0 && (
                     <div className="w-full h-full flex flex-col justify-end">
-                      {/* Yellow (lambat) segment on top */}
+                      {/* Yellow (lambat) pill cap on top */}
                       {pt.slow > 0 && (
                         <motion.div
                           initial={{ height: '0%' }}
                           animate={{ height: `${yellowPct}%` }}
                           transition={{
-                            duration: 0.72,
-                            delay: pt.unreachable > 0 ? delaySec + 0.1 : delaySec,
+                            duration: 0.68,
+                            delay: pt.unreachable > 0 ? delaySec + 0.08 : delaySec,
                             ease: [0.22, 1, 0.36, 1],
                           }}
                           style={{ backgroundColor: amberColor }}
-                          className={`w-full rounded-t-[3px] transition-shadow duration-150 ${
-                            isHovered
-                              ? isDark
-                                ? 'shadow-[0_0_12px_rgba(251,191,36,0.45)]'
-                                : 'shadow-[0_0_10px_rgba(245,158,11,0.35)]'
-                              : ''
-                          }`}
+                          className="w-full rounded-t-sm"
                         />
                       )}
 
-                      {/* Red (tidak terjangkau) segment at base */}
+                      {/* Red (tidak terjangkau) base segment */}
                       {pt.unreachable > 0 && (
                         <motion.div
                           initial={{ height: '0%' }}
                           animate={{ height: `${redPct}%` }}
                           transition={{
-                            duration: 0.72,
+                            duration: 0.68,
                             delay: delaySec,
                             ease: [0.22, 1, 0.36, 1],
                           }}
                           style={{ backgroundColor: redColor }}
-                          className={`w-full transition-shadow duration-150 ${
-                            pt.slow === 0 ? 'rounded-t-[3px]' : ''
-                          } ${
-                            isHovered
-                              ? isDark
-                                ? 'shadow-[0_0_12px_rgba(248,113,113,0.45)]'
-                                : 'shadow-[0_0_10px_rgba(220,38,38,0.35)]'
-                              : ''
-                          }`}
+                          className={`w-full ${pt.slow === 0 ? 'rounded-t-sm' : ''}`}
                         />
                       )}
                     </div>
@@ -226,7 +242,7 @@ const IncidentBarChart = memo(function IncidentBarChart({
 
                 {/* X-axis tick label */}
                 {showLabel && (
-                  <span className="pointer-events-none absolute -bottom-5 left-1/2 -translate-x-1/2 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap leading-none">
+                  <span className="pointer-events-none absolute -bottom-5 left-1/2 -translate-x-1/2 text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 whitespace-nowrap leading-none">
                     {pt.label}
                   </span>
                 )}
@@ -245,25 +261,25 @@ const IncidentBarChart = memo(function IncidentBarChart({
                 Math.max(12, ((hoveredIdx + 0.5) / Math.max(1, trends.length)) * 100),
               )}%`,
             }}
-            className="pointer-events-none absolute -top-2 -translate-x-1/2 -translate-y-full z-20 px-2.5 py-2 rounded-lg bg-[#0D1A2B] dark:bg-[#08101C] border border-[#2C4364] text-slate-100 shadow-lg whitespace-nowrap text-[11px] min-w-[155px]"
+            className="pointer-events-none absolute -top-2 -translate-x-1/2 -translate-y-full z-20 px-2.5 py-2 rounded-md bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.12] text-slate-900 dark:text-[#F0F4F8] whitespace-nowrap text-[11px] min-w-[155px]"
           >
-            <div className="font-semibold mb-1 text-slate-100">
+            <div className="font-semibold mb-1 text-slate-900 dark:text-[#F0F4F8]">
               {hoveredPoint.fullLabel}
             </div>
             <div className="flex items-center justify-between gap-4">
-              <span className="text-slate-300">Tidak terjangkau</span>
+              <span className="text-slate-500 dark:text-slate-400">Tidak terjangkau</span>
               <strong
                 className="font-mono tabular-nums"
-                style={{ color: redColor }}
+                style={{ color: redTextColor }}
               >
                 {hoveredPoint.unreachable}
               </strong>
             </div>
             <div className="flex items-center justify-between gap-4">
-              <span className="text-slate-300">Lambat</span>
+              <span className="text-slate-500 dark:text-slate-400">Lambat</span>
               <strong
                 className="font-mono tabular-nums"
-                style={{ color: amberColor }}
+                style={{ color: amberTextColor }}
               >
                 {hoveredPoint.slow}
               </strong>
@@ -294,28 +310,28 @@ export function IncidentHistoryCard({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
-      className="w-full flex-1 bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl p-5 sm:p-6 flex flex-col"
+      transition={{ duration: 0.3, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+      className="w-full py-5 lg:pl-6 flex flex-col"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 shrink-0">
         <div>
-          <h2 className="text-sm font-display font-bold text-[#1E293B] dark:text-slate-50">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-slate-500 dark:text-slate-400">
             Riwayat Gangguan
           </h2>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
             {error ? (
               'Gagal memuat riwayat gangguan'
             ) : hasTrendIncidents ? (
               <>
-                <span className="text-[#DC2626] dark:text-[#F87171] font-medium">
+                <span className="text-[#DC2626] dark:text-[#E15370] font-mono font-semibold">
                   {animatedUnreachable} tidak terjangkau
                 </span>
                 <span className="mx-1.5 text-slate-300 dark:text-slate-600" aria-hidden="true">
                   ·
                 </span>
-                <span className="text-[#D97706] dark:text-[#FBBF24] font-medium">
+                <span className="text-[#D97706] dark:text-[#D9822B] font-mono font-semibold">
                   {animatedSlow} lambat
                 </span>
               </>
@@ -326,9 +342,9 @@ export function IncidentHistoryCard({
         </div>
 
         <div
-          className="inline-flex items-center gap-1 p-0.5 bg-slate-100 dark:bg-[#0D1A2B] rounded-lg"
+          className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-[#131922] border border-slate-200 dark:border-white/[0.08] rounded-md"
           role="group"
-          aria-label="Rentang waktu riwayat gangguan"
+          aria-label="Rentang waktu grafik dashboard"
         >
           {[
             { id: '24h' as const, label: '24 Jam' },
@@ -341,17 +357,17 @@ export function IncidentHistoryCard({
                 type="button"
                 onClick={() => onRangeChange(opt.id)}
                 aria-pressed={active}
-                className={`relative px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                className={`relative px-2.5 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
                   active
-                    ? 'text-[#0A589C] dark:text-white font-semibold'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    ? 'text-[#0A589C] dark:text-[#60A5FA] font-semibold'
+                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-[#F0F4F8]'
                 }`}
               >
                 {active && (
                   <motion.span
                     layoutId="incidentRangePill"
-                    transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute inset-0 bg-white dark:bg-[#0A589C] rounded-md shadow-xs"
+                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute inset-0 bg-white dark:bg-[#1A222D] border border-slate-200 dark:border-white/[0.1] rounded"
                     aria-hidden="true"
                   />
                 )}
@@ -362,7 +378,7 @@ export function IncidentHistoryCard({
         </div>
       </div>
 
-      <div className="mt-4 flex-1 flex flex-col">
+      <div className="mt-3">
         <AnimatePresence mode="wait">
           {loading && !data ? (
             <motion.div
@@ -370,24 +386,24 @@ export function IncidentHistoryCard({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              className="flex-1 min-h-[240px] lg:min-h-[300px] bg-slate-100/70 dark:bg-[#182840] rounded-lg animate-pulse"
+              transition={{ duration: 0.16 }}
+              className="h-[132px] bg-slate-100/70 dark:bg-[#131922] rounded-md animate-pulse"
             />
           ) : error ? (
             <motion.div
               key="trend-error"
-              initial={{ opacity: 0, y: 6 }}
+              initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="flex-1 min-h-[240px] lg:min-h-[300px] flex flex-col items-center justify-center text-center gap-2 px-4"
+              transition={{ duration: 0.18 }}
+              className="h-[132px] flex flex-col items-center justify-center text-center gap-2 px-4"
             >
-              <BarChart3 className="w-7 h-7 text-slate-300 dark:text-slate-600" />
+              <BarChart3 className="w-6 h-6 text-slate-300 dark:text-slate-600" />
               <p className="text-xs text-slate-500 dark:text-slate-400">{error}</p>
               <button
                 type="button"
                 onClick={onRetry}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#182840] border border-slate-300 dark:border-[#243854] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E314D] cursor-pointer"
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Coba Lagi</span>
@@ -396,14 +412,14 @@ export function IncidentHistoryCard({
           ) : !hasTrendIncidents ? (
             <motion.div
               key={`trend-empty-${range}`}
-              initial={{ opacity: 0, y: 6 }}
+              initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="flex-1 min-h-[240px] lg:min-h-[300px] flex flex-col items-center justify-center text-center gap-1.5 px-4"
+              transition={{ duration: 0.18 }}
+              className="h-[132px] flex flex-col items-center justify-center text-center gap-1.5 px-4"
             >
-              <CheckCircle2 className="w-7 h-7 text-[#16A34A] dark:text-[#4ADE80]" />
-              <p className="text-xs font-semibold text-[#1E293B] dark:text-slate-100">
+              <CheckCircle2 className="w-5 h-5 text-[#16A34A] dark:text-[#2DD4BF]" />
+              <p className="text-xs font-semibold text-slate-900 dark:text-[#F0F4F8]">
                 Tidak ada gangguan tercatat
               </p>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -414,17 +430,567 @@ export function IncidentHistoryCard({
           ) : (
             <motion.div
               key={`trend-chart-${range}`}
-              initial={{ opacity: 0, y: 6 }}
+              initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              className="flex-1 flex flex-col"
+              transition={{ duration: 0.2 }}
             >
               <IncidentBarChart
                 trends={trends}
                 range={range}
                 isDark={isDark}
               />
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="w-2.5 h-1.5 rounded-xs bg-[#DC2626] dark:bg-[#BE123C]"
+                    aria-hidden="true"
+                  />
+                  <span>Tidak Terjangkau</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className="w-2.5 h-1.5 rounded-xs bg-[#F59E0B] dark:bg-[#C26D1F]"
+                    aria-hidden="true"
+                  />
+                  <span>Lambat</span>
+                </span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </motion.div>
+  );
+}
+
+function formatShortWibTime(isoValue: string): string {
+  const date = new Date(isoValue);
+  if (Number.isNaN(date.getTime())) return '-';
+  const wibMs = date.getTime() + 7 * 60 * 60 * 1000;
+  const wib = new Date(wibMs);
+  const nowWib = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const hh = String(wib.getUTCHours()).padStart(2, '0');
+  const mi = String(wib.getUTCMinutes()).padStart(2, '0');
+  const sameDay =
+    wib.getUTCFullYear() === nowWib.getUTCFullYear() &&
+    wib.getUTCMonth() === nowWib.getUTCMonth() &&
+    wib.getUTCDate() === nowWib.getUTCDate();
+  if (sameDay) return `${hh}:${mi}`;
+  const dd = String(wib.getUTCDate()).padStart(2, '0');
+  const mm = String(wib.getUTCMonth() + 1).padStart(2, '0');
+  return `${dd}/${mm} ${hh}:${mi}`;
+}
+
+export function RecentUpDownActivityCard({
+  refreshKey = 0,
+  onOpenUpDown,
+  onSelectEvent,
+}: RecentUpDownActivityCardProps) {
+  const [data, setData] = useState<UpDownEventsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const dataRef = useRef<UpDownEventsResponse | null>(null);
+
+  const loadRecent = useCallback(async (silent = false) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
+
+    try {
+      const res = await authFetch(
+        '/api/updown-events?page=1&pageSize=10&sortBy=occurredAt&sortDir=desc',
+        { signal: controller.signal },
+      );
+      const payload = await res.json().catch(() => ({}));
+      if (controller.signal.aborted) return;
+      if (!res.ok) {
+        if (!silent || !dataRef.current) {
+          setError(payload.error ?? 'Gagal memuat aktivitas Up/Down terbaru.');
+        }
+        return;
+      }
+      setError(null);
+      dataRef.current = payload as UpDownEventsResponse;
+      setData(payload as UpDownEventsResponse);
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        return;
+      }
+      if (!silent || !dataRef.current) {
+        setError('Gagal terhubung ke server saat memuat aktivitas Up/Down.');
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    loadRecent(false);
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [loadRecent]);
+
+  const seenRefreshKeyRef = useRef(refreshKey);
+  useEffect(() => {
+    if (refreshKey === seenRefreshKeyRef.current) return;
+    seenRefreshKeyRef.current = refreshKey;
+    loadRecent(true);
+  }, [refreshKey, loadRecent]);
+
+  const events = data?.events ?? [];
+  const summary = data?.summary;
+  const activeDownCount = summary?.activeDownCount ?? 0;
+  const activeSnmpDownCount = summary?.activeSnmpDownCount ?? 0;
+  const totalEvents = summary?.totalEvents ?? 0;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.3, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
+      className="min-w-0 pt-5 pb-5 md:pr-5 md:border-r border-slate-200 dark:border-white/[0.08] flex flex-col justify-between"
+    >
+      <div className="flex items-start justify-between gap-2 shrink-0">
+        <div className="min-w-0">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-slate-500 dark:text-slate-400 truncate">
+            Aktivitas Up/Down
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
+            {error ? (
+              'Gagal memuat aktivitas'
+            ) : summary ? (
+              <>
+                {activeDownCount > 0 ? (
+                  <span className="text-[#DC2626] dark:text-[#E15370] font-mono font-semibold">
+                    {activeDownCount} down
+                  </span>
+                ) : (
+                  <span className="text-[#1B6B3A] dark:text-[#2DD4BF] font-mono font-semibold">
+                    0 down
+                  </span>
+                )}
+                {activeSnmpDownCount > 0 && (
+                  <>
+                    <span className="mx-1 text-slate-300 dark:text-slate-600" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-[#D97706] dark:text-[#D9822B] font-mono font-semibold">
+                      {activeSnmpDownCount} SNMP
+                    </span>
+                  </>
+                )}
+                <span className="mx-1 text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-mono">{totalEvents} event</span>
+              </>
+            ) : (
+              'Perubahan status otomatis'
+            )}
+          </p>
+        </div>
+
+        {onOpenUpDown && (
+          <button
+            type="button"
+            onClick={onOpenUpDown}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-[#0A589C] dark:text-slate-400 dark:hover:text-[#60A5FA] border border-slate-200 dark:border-white/[0.1] hover:bg-slate-50 dark:hover:bg-white/[0.04] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <span>Semua</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+
+      <div className="mt-3">
+        <AnimatePresence mode="wait">
+          {loading && !data ? (
+            <motion.div
+              key="updown-loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="h-[136px] flex flex-col justify-between py-1"
+            >
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-7 bg-slate-100/70 dark:bg-[#131922] rounded animate-pulse"
+                />
+              ))}
+            </motion.div>
+          ) : error ? (
+            <motion.div
+              key="updown-error"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18 }}
+              className="h-[136px] flex flex-col items-center justify-center text-center gap-2 px-3"
+            >
+              <Activity className="w-5 h-5 text-slate-300 dark:text-slate-600" />
+              <p className="text-xs text-slate-500 dark:text-slate-400">{error}</p>
+              <button
+                type="button"
+                onClick={() => loadRecent(false)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Coba Lagi</span>
+              </button>
+            </motion.div>
+          ) : events.length === 0 ? (
+            <motion.div
+              key="updown-empty"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18 }}
+              className="h-[136px] flex flex-col items-center justify-center text-center gap-1.5 px-3"
+            >
+              <CheckCircle2 className="w-5 h-5 text-[#16A34A] dark:text-[#2DD4BF]" />
+              <p className="text-xs font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                Belum ada event Up/Down
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Perubahan status perangkat akan muncul otomatis.
+              </p>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="updown-list"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18 }}
+              className="h-[136px] overflow-y-auto overflow-x-hidden smooth-scroll pr-1 divide-y divide-slate-200/80 dark:divide-white/[0.06] border-t border-slate-200/70 dark:border-white/[0.06]"
+            >
+              {events.map((ev) => {
+                const isDown = ev.eventType === 'DOWN';
+                const isUp = ev.eventType === 'UP';
+                const isSnmpDown = ev.eventType === 'SNMP_DOWN';
+                const badgeClass = isDown
+                  ? 'text-[#DC2626] dark:text-[#E15370] bg-[#DC2626]/[0.08] dark:bg-[#BE123C]/15 border-[#DC2626]/25 dark:border-[#BE123C]/35'
+                  : isUp
+                    ? 'text-[#1B6B3A] dark:text-[#2DD4BF] bg-[#16A34A]/[0.08] dark:bg-[#0D9488]/15 border-[#16A34A]/25 dark:border-[#0D9488]/35'
+                    : isSnmpDown
+                      ? 'text-[#D97706] dark:text-[#D9822B] bg-[#D97706]/[0.08] dark:bg-[#C26D1F]/15 border-[#D97706]/25 dark:border-[#C26D1F]/35'
+                      : 'text-[#0A589C] dark:text-[#60A5FA] bg-[#0A589C]/[0.08] dark:bg-[#1D4ED8]/15 border-[#0A589C]/25 dark:border-[#3B82F6]/35';
+
+                const badgeLabel = isDown
+                  ? 'DOWN'
+                  : isUp
+                    ? 'UP'
+                    : isSnmpDown
+                      ? 'SNMP DOWN'
+                      : 'SNMP UP';
+
+                const isOngoing = Boolean(ev.isOngoingDown || ev.isOngoingSnmpDown);
+                const durationLabel = isOngoing
+                  ? 'Aktif'
+                  : ev.durationSeconds !== null
+                    ? formatDurationCompact(ev.durationSeconds)
+                    : null;
+
+                return (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => (onSelectEvent ? onSelectEvent(ev) : onOpenUpDown?.())}
+                    title={`${ev.deviceName} · ${ev.location || ev.host} · ${formatIsoDateTimeWib(ev.occurredAt)} WIB`}
+                    className="w-full h-[34px] px-1 flex items-center justify-between gap-2 text-left rounded hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`inline-flex items-center justify-center gap-1 w-[84px] px-1.5 py-0.5 text-[10px] font-mono font-semibold border rounded shrink-0 whitespace-nowrap ${badgeClass}`}
+                      >
+                        {isDown || isSnmpDown ? (
+                          <ArrowDown className="w-2.5 h-2.5 shrink-0" />
+                        ) : (
+                          <ArrowUp className="w-2.5 h-2.5 shrink-0" />
+                        )}
+                        <span>{badgeLabel}</span>
+                      </span>
+                      <p className="text-xs font-medium text-slate-900 dark:text-[#F0F4F8] group-hover:text-[#0A589C] dark:group-hover:text-[#60A5FA] truncate transition-colors">
+                        {ev.deviceName}
+                      </p>
+                      <span className="hidden 2xl:inline text-[11px] font-mono text-slate-400 dark:text-slate-500 truncate max-w-[90px] shrink-0">
+                        {ev.location || ev.host}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 font-mono text-[11px] tabular-nums">
+                      {durationLabel && (
+                        <span
+                          className={
+                            isOngoing
+                              ? isSnmpDown
+                                ? 'text-[#D97706] dark:text-[#D9822B] font-semibold'
+                                : 'text-[#DC2626] dark:text-[#E15370] font-semibold'
+                              : 'text-slate-500 dark:text-slate-400'
+                          }
+                        >
+                          {durationLabel}
+                        </span>
+                      )}
+                      <span className="text-slate-400 dark:text-slate-500">
+                        {formatShortWibTime(ev.occurredAt)}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </motion.div>
+  );
+}
+
+export function RecentTicketsActivityCard({
+  refreshKey = 0,
+  onOpenTickets,
+}: RecentTicketsActivityCardProps) {
+  const [tickets, setTickets] = useState<Ticket[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const ticketsRef = useRef<Ticket[] | null>(null);
+
+  const loadTickets = useCallback(async (silent = false) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
+
+    try {
+      const res = await authFetch('/api/tickets', { signal: controller.signal });
+      const payload = await res.json().catch(() => ({}));
+      if (controller.signal.aborted) return;
+      if (!res.ok || !Array.isArray(payload.tickets)) {
+        if (!silent || !ticketsRef.current) {
+          setError(payload.error ?? 'Gagal memuat riwayat tiket.');
+        }
+        return;
+      }
+      setError(null);
+      ticketsRef.current = payload.tickets as Ticket[];
+      setTickets(payload.tickets as Ticket[]);
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        return;
+      }
+      if (!silent || !ticketsRef.current) {
+        setError('Gagal terhubung ke server saat memuat tiket.');
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    loadTickets(false);
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [loadTickets]);
+
+  const seenRefreshKeyRef = useRef(refreshKey);
+  useEffect(() => {
+    if (refreshKey === seenRefreshKeyRef.current) return;
+    seenRefreshKeyRef.current = refreshKey;
+    loadTickets(true);
+  }, [refreshKey, loadTickets]);
+
+  const list = tickets ?? [];
+  const recentTickets = list.slice(0, 15);
+  const openCount = list.filter((t) => t.status === 'open').length;
+  const inProgressCount = list.filter((t) => t.status === 'in_progress').length;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.3, delay: 0.14, ease: [0.22, 1, 0.36, 1] }}
+      className="min-w-0 pt-5 pb-5 md:pl-5 border-t md:border-t-0 border-slate-200 dark:border-white/[0.08] flex flex-col justify-between"
+    >
+      <div className="flex items-start justify-between gap-2 shrink-0">
+        <div className="min-w-0">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-slate-500 dark:text-slate-400 truncate">
+            Riwayat Tiket
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
+            {error ? (
+              'Gagal memuat tiket'
+            ) : tickets ? (
+              <>
+                <span
+                  className={`font-mono font-semibold ${
+                    openCount > 0
+                      ? 'text-[#D97706] dark:text-[#D9822B]'
+                      : 'text-[#1B6B3A] dark:text-[#2DD4BF]'
+                  }`}
+                >
+                  {openCount} terbuka
+                </span>
+                {inProgressCount > 0 && (
+                  <>
+                    <span className="mx-1 text-slate-300 dark:text-slate-600" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="text-[#0A589C] dark:text-[#60A5FA] font-mono font-semibold">
+                      {inProgressCount} ditangani
+                    </span>
+                  </>
+                )}
+                <span className="mx-1 text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-mono">{list.length} total</span>
+              </>
+            ) : (
+              'Catatan gangguan & tindak lanjut'
+            )}
+          </p>
+        </div>
+
+        {onOpenTickets && (
+          <button
+            type="button"
+            onClick={onOpenTickets}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-[#0A589C] dark:text-slate-400 dark:hover:text-[#60A5FA] border border-slate-200 dark:border-white/[0.1] hover:bg-slate-50 dark:hover:bg-white/[0.04] rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <span>Semua</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+
+      <div className="mt-3">
+        <AnimatePresence mode="wait">
+          {loading && !tickets ? (
+            <motion.div
+              key="tickets-loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              className="h-[136px] flex flex-col justify-between py-1"
+            >
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div
+                  key={i}
+                  className="h-7 bg-slate-100/70 dark:bg-[#131922] rounded animate-pulse"
+                />
+              ))}
+            </motion.div>
+          ) : error ? (
+            <motion.div
+              key="tickets-error"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18 }}
+              className="h-[136px] flex flex-col items-center justify-center text-center gap-2 px-3"
+            >
+              <ClipboardList className="w-5 h-5 text-slate-300 dark:text-slate-600" />
+              <p className="text-xs text-slate-500 dark:text-slate-400">{error}</p>
+              <button
+                type="button"
+                onClick={() => loadTickets(false)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Coba Lagi</span>
+              </button>
+            </motion.div>
+          ) : recentTickets.length === 0 ? (
+            <motion.div
+              key="tickets-empty"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18 }}
+              className="h-[136px] flex flex-col items-center justify-center text-center gap-1.5 px-3"
+            >
+              <ClipboardList className="w-5 h-5 text-slate-300 dark:text-slate-600" />
+              <p className="text-xs font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                Belum ada tiket gangguan
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Tiket gangguan yang dibuat akan tampil di sini.
+              </p>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="tickets-list"
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18 }}
+              className="h-[136px] overflow-y-auto overflow-x-hidden smooth-scroll pr-1 divide-y divide-slate-200/80 dark:divide-white/[0.06] border-t border-slate-200/70 dark:border-white/[0.06]"
+            >
+              {recentTickets.map((ticket) => {
+                const isResolved = ticket.status === 'resolved';
+                const isInProgress = ticket.status === 'in_progress';
+                const badgeClass = isResolved
+                  ? 'text-[#1B6B3A] dark:text-[#2DD4BF] bg-[#16A34A]/[0.08] dark:bg-[#0D9488]/15 border-[#16A34A]/25 dark:border-[#0D9488]/35'
+                  : isInProgress
+                    ? 'text-[#0A589C] dark:text-[#60A5FA] bg-[#0A589C]/[0.08] dark:bg-[#1D4ED8]/15 border-[#0A589C]/25 dark:border-[#3B82F6]/35'
+                    : 'text-[#D97706] dark:text-[#D9822B] bg-[#D97706]/[0.08] dark:bg-[#C26D1F]/15 border-[#D97706]/25 dark:border-[#C26D1F]/35';
+
+                const badgeLabel = TICKET_STATUS_LABELS[ticket.status] ?? ticket.status;
+                const timeIso = ticket.updatedAt || ticket.createdAt;
+
+                return (
+                  <button
+                    key={ticket.id}
+                    type="button"
+                    onClick={() => onOpenTickets?.()}
+                    title={`${ticket.ticketNumber} · ${ticket.deviceName} (${ticket.deviceIp}) · ${ticket.title} · ${formatIsoDateTimeWib(timeIso)} WIB`}
+                    className="w-full h-[34px] px-1 flex items-center justify-between gap-2 text-left rounded hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`inline-flex items-center justify-center w-[74px] px-1.5 py-0.5 text-[10px] font-mono font-semibold uppercase border rounded shrink-0 whitespace-nowrap ${badgeClass}`}
+                      >
+                        {badgeLabel}
+                      </span>
+                      <p className="text-xs font-medium text-slate-900 dark:text-[#F0F4F8] group-hover:text-[#0A589C] dark:group-hover:text-[#60A5FA] truncate transition-colors">
+                        {ticket.title || ticket.deviceName}
+                      </p>
+                    </div>
+
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
+                      {formatShortWibTime(timeIso)}
+                    </span>
+                  </button>
+                );
+              })}
             </motion.div>
           )}
         </AnimatePresence>
@@ -461,13 +1027,20 @@ export function DeviceCompositionCard({
   }, [data?.totalUnits, categories]);
 
   const hasDonutData = Boolean(data) && totalUnits > 0;
-  const donutProgress = useMountEaseOut(hasDonutData, 720, 200);
+  const donutProgress = useMountEaseOut(hasDonutData, 760, 180);
   const animatedTotalUnits = Math.round(totalUnits * donutProgress);
+  const activeCategoryCount = useMemo(
+    () => categories.filter((c) => c.count > 0).length,
+    [categories],
+  );
 
-  const donutSize = 144;
+  // Futuristic HUD Orbital Donut geometry
+  const donutSize = 158;
   const donutCenter = donutSize / 2;
-  const donutRadius = 54;
-  const donutStroke = 16;
+  const outerOrbitalRadius = 72;
+  const donutRadius = 56;
+  const innerCoreRadius = 41;
+  const donutStroke = 13;
   const donutCircumference = 2 * Math.PI * donutRadius;
 
   const donutSlices = useMemo(() => {
@@ -481,14 +1054,14 @@ export function DeviceCompositionCard({
       cumulativeFrac += frac;
       const offsetPx = startFrac * donutCircumference;
       const fullLen = frac * donutCircumference;
-      const gapPx = active.length > 1 ? Math.min(2, fullLen * 0.25) : 0;
+      const gapPx = active.length > 1 ? Math.min(5, fullLen * 0.22) : 0;
       const visibleLen = Math.max(0, fullLen - gapPx);
       const meta = DONUT_CATEGORY_META[item.key];
 
       return {
         ...item,
         color: isDark ? meta.darkColor : meta.lightColor,
-        offsetPx,
+        offsetPx: offsetPx + gapPx / 2,
         visibleLen,
         pctLabel: formatPctLabel(item.count, totalUnits),
       };
@@ -511,52 +1084,57 @@ export function DeviceCompositionCard({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10 }}
+      initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-      className="flex-1 bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl p-5 sm:p-6 flex flex-col justify-between relative"
+      transition={{ duration: 0.3, delay: 0.05, ease: [0.22, 1, 0.36, 1] }}
+      className="pt-5 pb-5 lg:pr-6 border-t border-slate-200 dark:border-white/[0.08] flex flex-col justify-between"
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-2">
         <div>
-          <h2 className="text-sm font-display font-bold text-[#1E293B] dark:text-slate-50">
-            Komposisi Jenis Perangkat
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-slate-500 dark:text-slate-400">
+            Komposisi Perangkat
           </h2>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Sebaran unit berdasarkan kategori
           </p>
         </div>
+        {totalUnits > 0 && (
+          <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#131922] border border-slate-200 dark:border-white/[0.08] text-[10.5px] font-mono font-medium text-slate-600 dark:text-slate-400 tabular-nums shrink-0">
+            {activeCategoryCount}/{categories.length} aktif
+          </span>
+        )}
       </div>
 
-      <div className="mt-4 flex-1 flex items-center">
+      <div className="mt-4">
         {loading && !data ? (
-          <div className="w-full min-h-[168px] flex items-center justify-center gap-6">
-            <div className="w-32 h-32 rounded-full bg-slate-100/70 dark:bg-[#182840] animate-pulse shrink-0" />
+          <div className="w-full min-h-[158px] flex items-center justify-center gap-5">
+            <div className="w-36 h-36 rounded-full bg-slate-100 dark:bg-[#131922] animate-pulse shrink-0" />
             <div className="flex-1 space-y-2.5">
               {Array.from({ length: 4 }).map((_, i) => (
                 <div
                   key={i}
-                  className="h-4 bg-slate-100/70 dark:bg-[#182840] rounded animate-pulse"
+                  className="h-5 bg-slate-100 dark:bg-[#131922] rounded animate-pulse"
                 />
               ))}
             </div>
           </div>
         ) : error ? (
-          <div className="w-full min-h-[168px] flex flex-col items-center justify-center text-center gap-2 px-4">
-            <PieChart className="w-7 h-7 text-slate-300 dark:text-slate-600" />
+          <div className="w-full min-h-[158px] flex flex-col items-center justify-center text-center gap-2 px-4">
+            <PieChart className="w-6 h-6 text-slate-300 dark:text-slate-600" />
             <p className="text-xs text-slate-500 dark:text-slate-400">{error}</p>
             <button
               type="button"
               onClick={onRetry}
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#182840] border border-slate-300 dark:border-[#243854] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E314D] cursor-pointer"
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Coba Lagi</span>
             </button>
           </div>
         ) : totalUnits === 0 ? (
-          <div className="w-full min-h-[168px] flex flex-col items-center justify-center text-center gap-1.5 px-4">
-            <PieChart className="w-7 h-7 text-slate-300 dark:text-slate-600" />
-            <p className="text-xs font-semibold text-[#1E293B] dark:text-slate-100">
+          <div className="w-full min-h-[158px] flex flex-col items-center justify-center text-center gap-1.5 px-4">
+            <PieChart className="w-6 h-6 text-slate-300 dark:text-slate-600" />
+            <p className="text-xs font-semibold text-slate-900 dark:text-[#F0F4F8]">
               Belum ada perangkat terdaftar
             </p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -564,10 +1142,10 @@ export function DeviceCompositionCard({
             </p>
           </div>
         ) : (
-          <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-5">
-            {/* Donut Ring + Center Count-Up */}
+          <div className="w-full flex flex-col sm:flex-row items-center gap-5">
+            {/* Precision Flat Orbital Donut (zero blur, zero glow, zero gradient) */}
             <div
-              className="relative w-[144px] h-[144px] shrink-0 flex items-center justify-center"
+              className="relative w-[158px] h-[158px] shrink-0 flex items-center justify-center"
               onMouseLeave={() => setHoveredCategory(null)}
             >
               <svg
@@ -576,16 +1154,59 @@ export function DeviceCompositionCard({
                 viewBox={`0 0 ${donutSize} ${donutSize}`}
                 role="img"
                 aria-label={`Diagram donat komposisi jenis perangkat, total ${totalUnits} unit`}
-                className="overflow-visible"
+                className="overflow-visible relative z-10"
               >
+                {/* Outer precision dashed calibration ring */}
+                <circle
+                  cx={donutCenter}
+                  cy={donutCenter}
+                  r={outerOrbitalRadius}
+                  fill="none"
+                  stroke={isDark ? 'rgba(255,255,255,0.1)' : '#CBD5E1'}
+                  strokeWidth="1"
+                  strokeDasharray="2 5"
+                />
+
+                {/* 12 precision tick marks */}
+                {Array.from({ length: 12 }).map((_, i) => {
+                  const angle = (i * 30 * Math.PI) / 180;
+                  const r1 = outerOrbitalRadius - 3;
+                  const r2 = outerOrbitalRadius + 1;
+                  return (
+                    <line
+                      key={i}
+                      x1={donutCenter + r1 * Math.cos(angle)}
+                      y1={donutCenter + r1 * Math.sin(angle)}
+                      x2={donutCenter + r2 * Math.cos(angle)}
+                      y2={donutCenter + r2 * Math.sin(angle)}
+                      stroke={isDark ? 'rgba(255,255,255,0.16)' : '#CBD5E1'}
+                      strokeWidth="1"
+                      opacity={i % 3 === 0 ? 1 : 0.45}
+                    />
+                  );
+                })}
+
+                {/* Flat recessed track */}
                 <circle
                   cx={donutCenter}
                   cy={donutCenter}
                   r={donutRadius}
                   fill="none"
-                  stroke={isDark ? '#1E2F47' : '#E2E8F0'}
+                  stroke={isDark ? '#1A222D' : '#F1F5F9'}
                   strokeWidth={donutStroke}
                 />
+
+                {/* Inner hairline ring */}
+                <circle
+                  cx={donutCenter}
+                  cy={donutCenter}
+                  r={innerCoreRadius}
+                  fill="none"
+                  stroke={isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0'}
+                  strokeWidth="1"
+                />
+
+                {/* Flat solid segmented slices */}
                 <g transform={`rotate(-90 ${donutCenter} ${donutCenter})`}>
                   {donutSlices.map((slice) => {
                     const drawLen =
@@ -606,11 +1227,11 @@ export function DeviceCompositionCard({
                         r={donutRadius}
                         fill="none"
                         stroke={slice.color}
-                        strokeWidth={isHovered ? donutStroke + 3 : donutStroke}
+                        strokeWidth={isHovered ? donutStroke + 2.5 : donutStroke}
                         strokeDasharray={`${drawLen} ${donutCircumference}`}
                         strokeDashoffset={-slice.offsetPx}
                         strokeLinecap="butt"
-                        opacity={isDimmed ? 0.35 : 1}
+                        opacity={isDimmed ? 0.28 : 1}
                         tabIndex={0}
                         aria-label={`${slice.label}: ${slice.count} unit (${slice.pctLabel})`}
                         onMouseEnter={() => setHoveredCategory(slice.key)}
@@ -623,43 +1244,48 @@ export function DeviceCompositionCard({
                 </g>
               </svg>
 
-              {/* Center Label & Count-Up */}
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-2">
-                <span className="text-2xl font-display font-bold text-[#1E293B] dark:text-slate-50 tabular-nums leading-none tracking-tight">
-                  {animatedTotalUnits}
-                </span>
-                <span className="mt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400 leading-none">
-                  Total Unit
-                </span>
+              {/* Dynamic Center HUD Readout */}
+              <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-5">
+                {hoveredInfo ? (
+                  <>
+                    <span
+                      className="text-[9.5px] font-semibold uppercase tracking-[0.08em] truncate max-w-[74px]"
+                      style={{ color: hoveredInfo.color }}
+                    >
+                      {hoveredInfo.label}
+                    </span>
+                    <span className="mt-0.5 text-xl font-display font-bold text-slate-900 dark:text-[#F0F4F8] tabular-nums leading-none">
+                      {hoveredInfo.count}
+                    </span>
+                    <span className="mt-0.5 text-[10px] font-mono font-medium text-slate-500 dark:text-slate-400 tabular-nums leading-none">
+                      {hoveredInfo.pctLabel}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-[9px] font-mono uppercase tracking-[0.12em] text-slate-400 dark:text-slate-500 leading-none">
+                      TOTAL
+                    </span>
+                    <span className="mt-1 text-2xl font-display font-bold text-slate-900 dark:text-[#F0F4F8] tabular-nums leading-none">
+                      {animatedTotalUnits}
+                    </span>
+                    <span className="mt-1 text-[10px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                      Unit
+                    </span>
+                  </>
+                )}
               </div>
-
-              {/* Smooth Hover Tooltip */}
-              {hoveredInfo && (
-                <div
-                  role="status"
-                  className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 -translate-y-full z-20 px-2.5 py-1.5 rounded-lg bg-[#0D1A2B] dark:bg-[#08101C] border border-[#2C4364] text-slate-100 shadow-md whitespace-nowrap text-[11px] flex items-center gap-2"
-                >
-                  <span
-                    className="w-2 h-2 rounded-xs shrink-0"
-                    style={{ backgroundColor: hoveredInfo.color }}
-                    aria-hidden="true"
-                  />
-                  <span className="font-medium">{hoveredInfo.label}:</span>
-                  <span className="font-mono font-semibold tabular-nums">
-                    {hoveredInfo.count} unit ({hoveredInfo.pctLabel})
-                  </span>
-                </div>
-              )}
             </div>
 
-            {/* Clean Minimalist Legend */}
+            {/* Clean Borderless Breakdown List */}
             <ul
-              className="flex-1 w-full space-y-1.5"
+              className="flex-1 w-full space-y-2.5"
               aria-label="Legenda komposisi jenis perangkat"
             >
               {categories.map((item) => {
                 const meta = DONUT_CATEGORY_META[item.key];
                 const swatchColor = isDark ? meta.darkColor : meta.lightColor;
+                const pct = totalUnits > 0 ? (item.count / totalUnits) * 100 : 0;
                 const pctLabel = formatPctLabel(item.count, totalUnits);
                 const isHovered = hoveredCategory === item.key;
                 const isZero = item.count === 0;
@@ -672,30 +1298,44 @@ export function DeviceCompositionCard({
                       onMouseLeave={() => setHoveredCategory(null)}
                       onFocus={() => setHoveredCategory(item.key)}
                       onBlur={() => setHoveredCategory(null)}
-                      className={`w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left transition-colors cursor-pointer ${
+                      className={`w-full rounded-md px-2 py-1 text-left transition-colors duration-150 cursor-pointer ${
                         isHovered
-                          ? 'bg-slate-100 dark:bg-[#1E314D]'
-                          : 'hover:bg-slate-50 dark:hover:bg-[#182840]'
-                      } ${isZero ? 'opacity-55' : ''}`}
+                          ? 'bg-slate-100 dark:bg-white/[0.05]'
+                          : 'bg-transparent hover:bg-slate-50 dark:hover:bg-white/[0.03]'
+                      } ${isZero ? 'opacity-45' : ''}`}
                     >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="w-2 h-2 rounded-xs shrink-0"
-                          style={{ backgroundColor: swatchColor }}
-                          aria-hidden="true"
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: swatchColor }}
+                            aria-hidden="true"
+                          />
+                          <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
+                            {item.label}
+                          </span>
+                        </span>
+                        <span className="flex items-baseline gap-2 shrink-0 tabular-nums font-mono">
+                          <span className="text-xs font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                            {item.count}
+                          </span>
+                          <span className="text-[10.5px] text-slate-500 dark:text-slate-400 w-9 text-right">
+                            {pctLabel}
+                          </span>
+                        </span>
+                      </div>
+                      <div
+                        className="mt-1.5 h-[2px] w-full rounded-full bg-slate-200/80 dark:bg-white/[0.07] overflow-hidden"
+                        aria-hidden="true"
+                      >
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{
+                            width: `${pct * donutProgress}%`,
+                            backgroundColor: swatchColor,
+                          }}
                         />
-                        <span className="text-xs font-medium text-slate-700 dark:text-slate-200 truncate">
-                          {item.label}
-                        </span>
-                      </span>
-                      <span className="flex items-center gap-2 shrink-0 tabular-nums">
-                        <span className="font-mono text-xs font-semibold text-[#1E293B] dark:text-slate-100">
-                          {item.count}
-                        </span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 w-10 text-right">
-                          {pctLabel}
-                        </span>
-                      </span>
+                      </div>
                     </button>
                   </li>
                 );

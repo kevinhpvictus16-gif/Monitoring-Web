@@ -3,9 +3,11 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Calendar,
   Check,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
   Download,
   RotateCcw,
@@ -23,6 +25,62 @@ import {
 } from '../types/monitoring';
 
 type UpDownSortBy = 'host' | 'deviceName' | 'occurredAt' | 'eventType';
+type TimePresetKey = 'all' | '1h' | '6h' | '24h' | 'today' | 'yesterday' | '7d' | '30d' | 'custom';
+
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+function toWibDateAndTime(ms: number): { date: string; time: string } {
+  const d = new Date(ms + WIB_OFFSET_MS);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    date: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`,
+    time: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`,
+  };
+}
+
+function combineDateTimeParam(date: string, time: string): string {
+  const d = date.trim();
+  if (!d) return '';
+  const t = time.trim();
+  return t ? `${d}T${t}` : d;
+}
+
+function formatRangeBadgeLabel(fromParam: string, toParam: string): string {
+  const fmt = (raw: string, fallbackTime: string) => {
+    if (!raw) return null;
+    const hasTime = raw.includes('T');
+    const dt = new Date(
+      hasTime ? `${raw}:00+07:00` : `${raw}T${fallbackTime}:00+07:00`,
+    );
+    if (Number.isNaN(dt.getTime())) return raw;
+    return dt.toLocaleString('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  };
+  const a = fmt(fromParam, '00:00');
+  const b = fmt(toParam, '23:59');
+  if (a && b) return `${a} – ${b} WIB`;
+  if (a) return `Sejak ${a} WIB`;
+  if (b) return `Hingga ${b} WIB`;
+  return 'Semua waktu';
+}
+
+const TIME_PRESETS: Array<{ id: Exclude<TimePresetKey, 'custom'>; label: string }> = [
+  { id: 'all', label: 'Semua' },
+  { id: '1h', label: '1 Jam' },
+  { id: '6h', label: '6 Jam' },
+  { id: '24h', label: '24 Jam' },
+  { id: 'today', label: 'Hari Ini' },
+  { id: 'yesterday', label: 'Kemarin' },
+  { id: '7d', label: '7 Hari' },
+  { id: '30d', label: '30 Hari' },
+];
 
 interface UpDownViewProps {
   devices: Device[];
@@ -58,13 +116,13 @@ function getPageNumbers(current: number, total: number): Array<number | 'ellipsi
 function getEventMeta(eventType: UpDownEventType): { label: string; textClass: string } {
   switch (eventType) {
     case 'DOWN':
-      return { label: 'DOWN', textClass: 'text-[#DC2626] dark:text-[#F87171]' };
+      return { label: 'DOWN', textClass: 'text-[#DC2626] dark:text-[#E15370]' };
     case 'SNMP_DOWN':
-      return { label: 'SNMP DOWN', textClass: 'text-[#EA580C] dark:text-[#FB923C]' };
+      return { label: 'SNMP DOWN', textClass: 'text-[#D97706] dark:text-[#D9822B]' };
     case 'SNMP_UP':
-      return { label: 'SNMP UP', textClass: 'text-[#0F766E] dark:text-[#2DD4BF]' };
+      return { label: 'SNMP UP', textClass: 'text-[#0A589C] dark:text-[#60A5FA]' };
     default:
-      return { label: 'UP', textClass: 'text-[#16A34A] dark:text-[#4ADE80]' };
+      return { label: 'UP', textClass: 'text-[#16A34A] dark:text-[#2DD4BF]' };
   }
 }
 
@@ -95,12 +153,14 @@ export function UpDownView({
   onInspectDevice,
   onNotify,
 }: UpDownViewProps) {
-  // Draft inputs for the Submit filter bar
+  // Flexible date + time draft inputs
+  const [activePreset, setActivePreset] = useState<TimePresetKey>('all');
   const [draftFromDate, setDraftFromDate] = useState('');
+  const [draftFromTime, setDraftFromTime] = useState('');
   const [draftToDate, setDraftToDate] = useState('');
-  const [draftStatus, setDraftStatus] = useState<'all' | UpDownEventType>('all');
+  const [draftToTime, setDraftToTime] = useState('');
 
-  // Applied filters
+  // Applied filters (fromDate / toDate accept YYYY-MM-DD or YYYY-MM-DDTHH:mm WIB)
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | UpDownEventType>('all');
@@ -240,22 +300,119 @@ export function UpDownView({
     loadEvents(true);
   }, [refreshKey, loadEvents]);
 
-  const handleSubmitFilters = (e: FormEvent) => {
-    e.preventDefault();
-    if (draftFromDate && draftToDate && draftFromDate > draftToDate) {
-      onNotify?.('Tanggal awal tidak boleh lebih besar dari tanggal akhir.', 'error');
+  const applyPreset = (preset: Exclude<TimePresetKey, 'custom'>) => {
+    setActivePreset(preset);
+    if (preset === 'all') {
+      setDraftFromDate('');
+      setDraftFromTime('');
+      setDraftToDate('');
+      setDraftToTime('');
+      setFromDate('');
+      setToDate('');
+      setPage(1);
       return;
     }
-    setFromDate(draftFromDate);
-    setToDate(draftToDate);
-    setStatusFilter(draftStatus);
+
+    const now = Date.now();
+    let startMs = now;
+    let endMs = now;
+    let includeTime = true;
+
+    if (preset === '1h') {
+      startMs = now - 60 * 60 * 1000;
+    } else if (preset === '6h') {
+      startMs = now - 6 * 60 * 60 * 1000;
+    } else if (preset === '24h') {
+      startMs = now - 24 * 60 * 60 * 1000;
+    } else if (preset === 'today') {
+      const wibToday = toWibDateAndTime(now);
+      setDraftFromDate(wibToday.date);
+      setDraftFromTime('00:00');
+      setDraftToDate(wibToday.date);
+      setDraftToTime('');
+      setFromDate(`${wibToday.date}T00:00`);
+      setToDate(wibToday.date);
+      setPage(1);
+      return;
+    } else if (preset === 'yesterday') {
+      const wibYesterday = toWibDateAndTime(now - 24 * 60 * 60 * 1000);
+      setDraftFromDate(wibYesterday.date);
+      setDraftFromTime('00:00');
+      setDraftToDate(wibYesterday.date);
+      setDraftToTime('23:59');
+      setFromDate(`${wibYesterday.date}T00:00`);
+      setToDate(`${wibYesterday.date}T23:59`);
+      setPage(1);
+      return;
+    } else if (preset === '7d') {
+      startMs = now - 7 * 24 * 60 * 60 * 1000;
+      includeTime = true;
+    } else if (preset === '30d') {
+      startMs = now - 30 * 24 * 60 * 60 * 1000;
+      includeTime = false;
+    }
+
+    const fromParts = toWibDateAndTime(startMs);
+    const toParts = toWibDateAndTime(endMs);
+    const nextFromTime = includeTime ? fromParts.time : '';
+    const nextToTime = includeTime ? toParts.time : '';
+
+    setDraftFromDate(fromParts.date);
+    setDraftFromTime(nextFromTime);
+    setDraftToDate(toParts.date);
+    setDraftToTime(nextToTime);
+    setFromDate(combineDateTimeParam(fromParts.date, nextFromTime));
+    setToDate(combineDateTimeParam(toParts.date, nextToTime));
     setPage(1);
   };
 
+  const applyCustomDateRange = (
+    nextFromD: string,
+    nextFromT: string,
+    nextToD: string,
+    nextToT: string,
+  ) => {
+    const nextFrom = combineDateTimeParam(nextFromD, nextFromT);
+    const nextTo = combineDateTimeParam(nextToD, nextToT);
+
+    if (nextFrom && nextTo) {
+      const fromCheck = new Date(
+        nextFrom.includes('T') ? `${nextFrom}:00+07:00` : `${nextFrom}T00:00:00+07:00`,
+      ).getTime();
+      const toCheck = new Date(
+        nextTo.includes('T') ? `${nextTo}:59+07:00` : `${nextTo}T23:59:59+07:00`,
+      ).getTime();
+      if (Number.isFinite(fromCheck) && Number.isFinite(toCheck) && fromCheck > toCheck) {
+        onNotify?.('Waktu awal tidak boleh lebih besar dari waktu akhir.', 'error');
+        return;
+      }
+    }
+
+    setActivePreset(nextFrom || nextTo ? 'custom' : 'all');
+    setFromDate(nextFrom);
+    setToDate(nextTo);
+    setPage(1);
+  };
+
+  const handleSubmitFilters = (e: FormEvent) => {
+    e.preventDefault();
+    applyCustomDateRange(draftFromDate, draftFromTime, draftToDate, draftToTime);
+  };
+
+  const handleSetToNow = () => {
+    const nowParts = toWibDateAndTime(Date.now());
+    setDraftToDate(nowParts.date);
+    setDraftToTime(nowParts.time);
+    setActivePreset('custom');
+    applyCustomDateRange(draftFromDate, draftFromTime, nowParts.date, nowParts.time);
+  };
+
   const handleResetFilters = () => {
+    setActivePreset('all');
     setDraftFromDate('');
+    setDraftFromTime('');
     setDraftToDate('');
-    setDraftStatus('all');
+    setDraftToTime('');
     setFromDate('');
     setToDate('');
     setStatusFilter('all');
@@ -425,147 +582,195 @@ export function UpDownView({
   const pageNumbers = getPageNumbers(pagination.page, pagination.totalPages);
 
   return (
-    <div className="space-y-5">
-      {/* Compact live summary strip (page title already in top bar) */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-2xl sm:rounded-full border border-slate-200 dark:border-[#243854] bg-white dark:bg-[#132033] px-4 py-2 shadow-xs text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                summary.activeDownCount > 0 ? 'bg-[#DC2626] dark:bg-[#F87171]' : 'bg-[#16A34A] dark:bg-[#4ADE80]'
-              }`}
-              aria-hidden="true"
-            />
-            Down aktif
-            <strong
-              className={`font-mono font-bold ${
-                summary.activeDownCount > 0
-                  ? 'text-[#DC2626] dark:text-[#F87171]'
-                  : 'text-[#16A34A] dark:text-[#4ADE80]'
-              }`}
-            >
-              {summary.activeDownCount}
-            </strong>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span
-              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                summary.activeSnmpDownCount > 0
-                  ? 'bg-[#EA580C] dark:bg-[#FB923C]'
-                  : 'bg-slate-400 dark:bg-slate-500'
-              }`}
-              aria-hidden="true"
-            />
-            SNMP Down aktif
-            <strong
-              className={`font-mono font-bold ${
-                summary.activeSnmpDownCount > 0
-                  ? 'text-[#EA580C] dark:text-[#FB923C]'
-                  : 'text-[#1E293B] dark:text-slate-100'
-              }`}
-            >
-              {summary.activeSnmpDownCount}
-            </strong>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500 shrink-0" aria-hidden="true" />
-            Total event
-            <strong className="font-mono font-bold text-[#1E293B] dark:text-slate-100">
-              {summary.totalEvents.toLocaleString('id-ID')}
-            </strong>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <ArrowDown className="w-3 h-3 text-[#DC2626] dark:text-[#F87171] shrink-0" aria-hidden="true" />
-            DOWN
-            <strong className="font-mono font-bold text-[#DC2626] dark:text-[#F87171]">
-              {summary.downCount.toLocaleString('id-ID')}
-            </strong>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <ArrowUp className="w-3 h-3 text-[#16A34A] dark:text-[#4ADE80] shrink-0" aria-hidden="true" />
-            UP
-            <strong className="font-mono font-bold text-[#16A34A] dark:text-[#4ADE80]">
-              {summary.upCount.toLocaleString('id-ID')}
-            </strong>
-          </span>
-        </div>
-      </div>
+    <div className="space-y-6">
+      {/* Flat Hairline KPI Summary Strip (Zero Cards, Zero Gradients) */}
+      <section
+        aria-label="Ringkasan status UP/Down"
+        className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 border-b border-slate-200 dark:border-white/[0.08] pb-5 gap-y-4 sm:gap-y-0 sm:divide-x divide-slate-200 dark:divide-white/[0.08]"
+      >
+        {[
+          {
+            id: 'active-down',
+            label: 'Down Aktif',
+            value: summary.activeDownCount,
+            filterTarget: 'DOWN' as const,
+            tone: summary.activeDownCount > 0 ? ('danger' as const) : ('healthy' as const),
+            pulse: summary.activeDownCount > 0,
+            icon: null as 'down' | 'up' | null,
+          },
+          {
+            id: 'active-snmp',
+            label: 'SNMP Down Aktif',
+            value: summary.activeSnmpDownCount,
+            filterTarget: 'SNMP_DOWN' as const,
+            tone: summary.activeSnmpDownCount > 0 ? ('warning' as const) : ('neutral' as const),
+            pulse: summary.activeSnmpDownCount > 0,
+            icon: null as 'down' | 'up' | null,
+          },
+          {
+            id: 'total-events',
+            label: 'Total Event',
+            value: summary.totalEvents,
+            filterTarget: 'all' as const,
+            tone: 'info' as const,
+            pulse: false,
+            icon: null as 'down' | 'up' | null,
+          },
+          {
+            id: 'count-down',
+            label: 'Riwayat DOWN',
+            value: summary.downCount,
+            filterTarget: 'DOWN' as const,
+            tone: 'danger' as const,
+            pulse: false,
+            icon: 'down' as const,
+          },
+          {
+            id: 'count-up',
+            label: 'Riwayat UP',
+            value: summary.upCount,
+            filterTarget: 'UP' as const,
+            tone: 'healthy' as const,
+            pulse: false,
+            icon: 'up' as const,
+          },
+        ].map((card, idx) => {
+          const isSelected =
+            card.id !== 'active-down' &&
+            ((card.filterTarget === 'all' && statusFilter === 'all') ||
+              (card.filterTarget !== 'all' && statusFilter === card.filterTarget));
 
-      {/* Filter Form Bar */}
+          const dotClass =
+            card.tone === 'danger'
+              ? 'bg-[#DC2626] dark:bg-[#BE123C]'
+              : card.tone === 'warning'
+                ? 'bg-[#D97706] dark:bg-[#C26D1F]'
+                : card.tone === 'healthy'
+                  ? 'bg-[#16A34A] dark:bg-[#0D9488]'
+                  : card.tone === 'info'
+                    ? 'bg-[#0A589C] dark:bg-[#2563EB]'
+                    : 'bg-slate-400 dark:bg-slate-500';
+
+          const valueClass =
+            card.tone === 'danger'
+              ? 'text-[#DC2626] dark:text-[#E15370]'
+              : card.tone === 'warning'
+                ? 'text-[#D97706] dark:text-[#D9822B]'
+                : card.tone === 'healthy'
+                  ? 'text-[#16A34A] dark:text-[#2DD4BF]'
+                  : 'text-slate-900 dark:text-[#F0F4F8]';
+
+          return (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => {
+                setStatusFilter((prev) =>
+                  card.filterTarget === 'all'
+                    ? 'all'
+                    : prev === card.filterTarget
+                      ? 'all'
+                      : card.filterTarget,
+                );
+                setPage(1);
+              }}
+              aria-pressed={isSelected}
+              className={`relative py-1.5 text-left transition-colors cursor-pointer ${
+                idx === 0 ? 'pr-4' : 'sm:px-4'
+              } ${
+                isSelected && card.filterTarget !== 'all'
+                  ? 'bg-[#0A589C]/[0.07] dark:bg-[#2563EB]/[0.08] rounded-md'
+                  : 'hover:bg-slate-50 dark:hover:bg-white/[0.03] rounded-md'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                {card.icon === 'down' ? (
+                  <ArrowDown className="w-3 h-3 text-[#DC2626] dark:text-[#E15370] shrink-0" aria-hidden="true" />
+                ) : card.icon === 'up' ? (
+                  <ArrowUp className="w-3 h-3 text-[#16A34A] dark:text-[#2DD4BF] shrink-0" aria-hidden="true" />
+                ) : (
+                  <span className="relative flex h-1.5 w-1.5 shrink-0" aria-hidden="true">
+                    {card.pulse && (
+                      <span
+                        className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-60 ${dotClass}`}
+                      />
+                    )}
+                    <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${dotClass}`} />
+                  </span>
+                )}
+                <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-slate-500 dark:text-slate-400 truncate">
+                  {card.label}
+                </span>
+              </div>
+              <p className={`mt-1.5 text-2xl font-display font-bold font-mono tabular-nums leading-none ${valueClass}`}>
+                {card.value.toLocaleString('id-ID')}
+              </p>
+            </button>
+          );
+        })}
+      </section>
+
+      {/* Flat Borderless Date/Time & Status Filter Section */}
       <form
         onSubmit={handleSubmitFilters}
-        className="bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl p-4 shadow-xs"
+        className="pb-6 border-b border-slate-200 dark:border-white/[0.08] space-y-4"
       >
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-          <div className="lg:col-span-3">
-            <label
-              htmlFor="updown-from-date"
-              className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"
-            >
-              From Date
-            </label>
-            <input
-              id="updown-from-date"
-              type="date"
-              value={draftFromDate}
-              onChange={(e) => setDraftFromDate(e.target.value)}
-              className="w-full min-h-[40px] px-3 py-2 text-xs font-mono border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6]"
-            />
+        {/* Row 1: 1-Click Quick Time Presets + Instant Status Selector */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            className="flex flex-wrap items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-[#131922] border border-slate-200 dark:border-white/[0.08]"
+            role="group"
+            aria-label="Preset rentang waktu cepat"
+          >
+            {TIME_PRESETS.map((preset) => {
+              const active = activePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset.id)}
+                  aria-pressed={active}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-white dark:bg-[#1A222D] text-[#0A589C] dark:text-[#60A5FA] border border-slate-200 dark:border-white/[0.1] font-semibold'
+                      : 'border border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-[#F0F4F8]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            {activePreset === 'custom' && (
+              <span className="px-2.5 py-1 text-[11px] font-semibold rounded bg-white dark:bg-[#1A222D] text-[#0A589C] dark:text-[#60A5FA] border border-slate-200 dark:border-white/[0.1] whitespace-nowrap">
+                Kustom
+              </span>
+            )}
           </div>
 
-          <div className="lg:col-span-3">
-            <label
-              htmlFor="updown-to-date"
-              className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"
-            >
-              To Date
-            </label>
-            <input
-              id="updown-to-date"
-              type="date"
-              value={draftToDate}
-              onChange={(e) => setDraftToDate(e.target.value)}
-              className="w-full min-h-[40px] px-3 py-2 text-xs font-mono border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6]"
-            />
-          </div>
-
-          <div className="lg:col-span-3">
-            <label
-              htmlFor="updown-status-filter"
-              className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"
-            >
-              Status
-            </label>
+          <div className="flex flex-wrap items-center gap-2">
             <select
               id="updown-status-filter"
-              value={draftStatus}
-              onChange={(e) => setDraftStatus(e.target.value as 'all' | UpDownEventType)}
-              className="w-full min-h-[40px] px-3 py-2 text-xs border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6]"
+              aria-label="Filter status event"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as 'all' | UpDownEventType);
+                setPage(1);
+              }}
+              className="min-h-[34px] px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-800 dark:text-[#F0F4F8] cursor-pointer focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
             >
-              <option value="all">Semua Status (All)</option>
-              <option value="UP">UP</option>
-              <option value="DOWN">DOWN</option>
+              <option value="all">Semua Status</option>
+              <option value="UP">UP (Pulih)</option>
+              <option value="DOWN">DOWN (Terputus)</option>
               <option value="SNMP_DOWN">SNMP Down / Timeout</option>
               <option value="SNMP_UP">SNMP Pulih</option>
             </select>
-          </div>
 
-          <div className="lg:col-span-3 flex items-center gap-2">
-            <button
-              type="submit"
-              className="flex-1 min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#0A589C] dark:hover:bg-[#0D6BBD] active:scale-[0.98] rounded-lg transition-all cursor-pointer whitespace-nowrap"
-            >
-              Submit
-            </button>
-            {(hasActiveFilters ||
-              draftFromDate ||
-              draftToDate ||
-              draftStatus !== 'all') && (
+            {(hasActiveFilters || draftFromDate || draftToDate || draftFromTime || draftToTime) && (
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-[#182840] border border-slate-300 dark:border-[#243854] hover:bg-slate-50 dark:hover:bg-[#1E314D] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                title="Reset filter"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] hover:bg-slate-50 dark:hover:bg-[#1A222D] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                title="Reset semua filter"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset</span>
@@ -573,29 +778,148 @@ export function UpDownView({
             )}
           </div>
         </div>
+
+        {/* Row 2: Flexible Custom Date + Optional Time (WIB) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
+          {/* Dari (Tanggal + Jam opsional) */}
+          <div className="lg:col-span-5">
+            <div className="flex items-center justify-between mb-1">
+              <label
+                htmlFor="updown-from-date"
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400"
+              >
+                <Calendar className="w-3 h-3" />
+                <span>Dari (Tanggal &amp; Jam WIB)</span>
+              </label>
+              {(draftFromDate || draftFromTime) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftFromDate('');
+                    setDraftFromTime('');
+                    applyCustomDateRange('', '', draftToDate, draftToTime);
+                  }}
+                  className="text-[10.5px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  Hapus
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-12 gap-1.5">
+              <input
+                id="updown-from-date"
+                type="date"
+                value={draftFromDate}
+                onChange={(e) => {
+                  setDraftFromDate(e.target.value);
+                  setActivePreset('custom');
+                }}
+                className="col-span-7 min-h-[36px] px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
+              />
+              <div className="col-span-5 relative">
+                <Clock className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="updown-from-time"
+                  type="time"
+                  aria-label="Jam awal (WIB)"
+                  value={draftFromTime}
+                  disabled={!draftFromDate}
+                  onChange={(e) => {
+                    setDraftFromTime(e.target.value);
+                    setActivePreset('custom');
+                  }}
+                  title={draftFromDate ? 'Opsional: jam mulai (default 00:00)' : 'Pilih tanggal awal terlebih dahulu'}
+                  className="w-full min-h-[36px] pl-7 pr-2 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Sampai (Tanggal + Jam opsional + shortcut Sekarang) */}
+          <div className="lg:col-span-5">
+            <div className="flex items-center justify-between mb-1">
+              <label
+                htmlFor="updown-to-date"
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400"
+              >
+                <Calendar className="w-3 h-3" />
+                <span>Sampai (Tanggal &amp; Jam WIB)</span>
+              </label>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleSetToNow}
+                  className="text-[10.5px] font-medium text-[#0A589C] hover:underline dark:text-[#60A5FA] cursor-pointer"
+                >
+                  Sekarang
+                </button>
+                {(draftToDate || draftToTime) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftToDate('');
+                      setDraftToTime('');
+                      applyCustomDateRange(draftFromDate, draftFromTime, '', '');
+                    }}
+                    className="text-[10.5px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="grid grid-cols-12 gap-1.5">
+              <input
+                id="updown-to-date"
+                type="date"
+                value={draftToDate}
+                onChange={(e) => {
+                  setDraftToDate(e.target.value);
+                  setActivePreset('custom');
+                }}
+                className="col-span-7 min-h-[36px] px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
+              />
+              <div className="col-span-5 relative">
+                <Clock className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="updown-to-time"
+                  type="time"
+                  aria-label="Jam akhir (WIB)"
+                  value={draftToTime}
+                  disabled={!draftToDate}
+                  onChange={(e) => {
+                    setDraftToTime(e.target.value);
+                    setActivePreset('custom');
+                  }}
+                  title={draftToDate ? 'Opsional: jam selesai (default 23:59)' : 'Pilih tanggal akhir terlebih dahulu'}
+                  className="w-full min-h-[36px] pl-7 pr-2 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-2">
+            <button
+              type="submit"
+              className="w-full min-h-[36px] px-4 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Terapkan
+            </button>
+          </div>
+        </div>
       </form>
 
-      {/* UP/Down Report Table Card */}
+      {/* Flush Full-Width UP/Down Report Table (No Outer Card Box) */}
       <div
         ref={tableCardRef}
-        className="bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] shadow-xs rounded-xl overflow-hidden scroll-mt-20"
+        className="scroll-mt-20"
       >
-        {/* Card Header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200/80 dark:border-[#1E2F47] flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-display font-bold text-[#1E293B] dark:text-slate-50">
-            UP/Down Report
-          </h3>
-          <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-            Waktu WIB (UTC+7)
-          </span>
-        </div>
-
-        {/* Table Controls: Show entries + Search | Copy / CSV */}
-        <div className="p-4 border-b border-slate-200/80 dark:border-[#1E2F47] flex flex-col md:flex-row md:items-center justify-between gap-3">
+        {/* Section Header + Controls */}
+        <div className="pb-4 border-b border-slate-200 dark:border-white/[0.08] flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
               <label htmlFor="updown-page-size" className="whitespace-nowrap">
-                Show
+                Tampilkan
               </label>
               <select
                 id="updown-page-size"
@@ -604,25 +928,25 @@ export function UpDownView({
                   setPageSize(Number(e.target.value));
                   setPage(1);
                 }}
-                className="min-h-[38px] px-2.5 py-1.5 text-xs font-mono tabular-nums border border-slate-300 dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 cursor-pointer"
+                className="min-h-[34px] px-2.5 py-1 text-xs font-mono tabular-nums border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-800 dark:text-[#F0F4F8] cursor-pointer"
               >
                 <option value={10}>10</option>
                 <option value={25}>25</option>
                 <option value={50}>50</option>
                 <option value={100}>100</option>
               </select>
-              <span>entries</span>
+              <span>baris</span>
             </div>
 
             <div className="relative flex-1 min-w-[210px] sm:flex-initial">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Cari host, nama, atau lokasi..."
                 aria-label="Cari riwayat UP/Down"
-                className="min-h-[38px] pl-8 pr-7 py-1.5 text-xs border border-slate-300 dark:border-[#243854] rounded-lg w-full sm:w-64 bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/20 focus:border-[#0A589C] dark:focus:ring-[#3B82F6]/25 dark:focus:border-[#3B82F6]"
+                className="min-h-[34px] pl-8 pr-7 py-1 text-xs border border-slate-200 dark:border-white/[0.1] rounded-md w-full sm:w-64 bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
               />
               {searchInput && (
                 <button
@@ -635,52 +959,64 @@ export function UpDownView({
                 </button>
               )}
             </div>
+
+            <span className="hidden lg:inline text-[11px] font-mono text-slate-400 dark:text-slate-500 tabular-nums">
+              {formatRangeBadgeLabel(fromDate, toDate)}
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div
+            role="group"
+            aria-label="Ekspor data laporan UP/Down"
+            className="inline-flex items-center self-start md:self-auto gap-1.5 shrink-0"
+          >
             <button
               type="button"
               onClick={handleCopyTable}
               disabled={copying || loading}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-100 bg-slate-100 hover:bg-slate-200 dark:bg-[#182840] dark:hover:bg-[#1E314D] border border-slate-200 dark:border-[#243854] disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed ${
+                copiedDone
+                  ? 'border-[#16A34A]/35 dark:border-[#0D9488]/35 bg-[#16A34A]/10 dark:bg-[#0D9488]/10 text-[#16A34A] dark:text-[#2DD4BF]'
+                  : 'border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#131922] text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#1A222D]'
+              }`}
             >
               {copiedDone ? (
-                <Check className="w-3.5 h-3.5 text-[#16A34A] dark:text-[#4ADE80]" />
+                <Check className="w-3.5 h-3.5 shrink-0" />
               ) : (
-                <Copy className="w-3.5 h-3.5" />
+                <Copy className="w-3.5 h-3.5 shrink-0" />
               )}
-              <span>{copying ? 'Menyalin...' : copiedDone ? 'Disalin' : 'Copy'}</span>
+              <span>{copying ? 'Menyalin...' : copiedDone ? 'Disalin' : 'Salin'}</span>
             </button>
 
             <button
               type="button"
               onClick={handleExportCsv}
               disabled={exportingCsv || loading}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#1B6B3A] hover:bg-[#15552E] dark:bg-[#1B6B3A] dark:hover:bg-[#228448] disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#131922] text-slate-700 dark:text-[#F0F4F8] hover:bg-slate-50 dark:hover:bg-[#1A222D] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>{exportingCsv ? 'Mengekspor...' : 'CSV'}</span>
+              <Download className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA] shrink-0" />
+              <span>{exportingCsv ? 'Mengekspor...' : 'Ekspor CSV'}</span>
             </button>
           </div>
         </div>
 
         {/* Loading / Error / Empty / Table States */}
         {loading && !data ? (
-          <div className="px-6 py-14 text-center">
-            <div className="w-6 h-6 border-2 border-[#0A589C] border-t-transparent dark:border-[#60A5FA] dark:border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+          <div className="py-14 text-center">
+            <div className="w-5 h-5 border-2 border-[#0A589C] border-t-transparent dark:border-[#3B82F6] dark:border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Memuat riwayat event UP/Down...
             </p>
           </div>
         ) : error && !data ? (
-          <div className="px-6 py-12 text-center space-y-3">
-            <p className="text-xs font-medium text-[#DC2626] dark:text-[#F87171]">
+          <div className="py-12 text-center space-y-3">
+            <p className="text-xs font-medium text-[#DC2626] dark:text-[#E15370]">
               {error}
             </p>
             <button
               type="button"
               onClick={() => loadEvents(false)}
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] rounded-lg transition-colors cursor-pointer"
+              className="px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
             >
               Coba Lagi
             </button>
@@ -701,7 +1037,7 @@ export function UpDownView({
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0A589C] dark:text-[#60A5FA] bg-slate-100 dark:bg-[#182840] hover:bg-slate-200 dark:hover:bg-[#1E314D] rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#0A589C] dark:text-[#60A5FA] bg-[#F8FAFC] dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] hover:bg-slate-100 dark:hover:bg-[#1A222D] rounded-md transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Reset Filter</span>
@@ -722,16 +1058,16 @@ export function UpDownView({
                 </button>
               </div>
             )}
-            {/* Desktop Table */}
+            {/* Desktop Flush Table */}
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-50/90 dark:bg-[#0D1A2B] border-b border-slate-200 dark:border-[#1E2F47] text-[11px] font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                    <th className="py-3 px-4">
+                  <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-[0.05em]">
+                    <th className="py-3 pr-4">
                       <button
                         type="button"
                         onClick={() => toggleSort('host')}
-                        className="inline-flex items-center gap-1.5 hover:text-[#0A589C] dark:hover:text-[#60A5FA] cursor-pointer"
+                        className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-[#F0F4F8] cursor-pointer"
                       >
                         <span>HOST</span>
                         {renderSortIcon('host')}
@@ -741,7 +1077,7 @@ export function UpDownView({
                       <button
                         type="button"
                         onClick={() => toggleSort('deviceName')}
-                        className="inline-flex items-center gap-1.5 hover:text-[#0A589C] dark:hover:text-[#60A5FA] cursor-pointer"
+                        className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-[#F0F4F8] cursor-pointer"
                       >
                         <span>NAME</span>
                         {renderSortIcon('deviceName')}
@@ -752,7 +1088,7 @@ export function UpDownView({
                       <button
                         type="button"
                         onClick={() => toggleSort('occurredAt')}
-                        className="inline-flex items-center gap-1.5 hover:text-[#0A589C] dark:hover:text-[#60A5FA] cursor-pointer"
+                        className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-[#F0F4F8] cursor-pointer"
                       >
                         <span>DATE/TIME</span>
                         {renderSortIcon('occurredAt')}
@@ -762,32 +1098,28 @@ export function UpDownView({
                       <button
                         type="button"
                         onClick={() => toggleSort('eventType')}
-                        className="inline-flex items-center gap-1.5 hover:text-[#0A589C] dark:hover:text-[#60A5FA] cursor-pointer"
+                        className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-[#F0F4F8] cursor-pointer"
                       >
                         <span>UP/DOWN</span>
                         {renderSortIcon('eventType')}
                       </button>
                     </th>
-                    <th className="py-3 px-4">DURASI</th>
+                    <th className="py-3 pl-4">DURASI</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-[#1A2B44] text-xs">
-                  {events.map((ev, idx) => {
+                <tbody className="divide-y divide-slate-200/80 dark:divide-white/[0.06] text-xs">
+                  {events.map((ev) => {
                     const linkedDevice = ev.deviceId ? deviceById.get(ev.deviceId) : undefined;
                     const meta = getEventMeta(ev.eventType);
                     return (
                       <tr
                         key={ev.id}
-                        className={`transition-colors ${
-                          idx % 2 === 1
-                            ? 'bg-slate-50/40 dark:bg-[#0F1B2C]/50'
-                            : 'bg-white dark:bg-[#132033]'
-                        } hover:bg-slate-100/70 dark:hover:bg-[#182840]/80`}
+                        className="transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03]"
                       >
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                        <td className="py-3 pr-4 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
                           {ev.host}
                         </td>
-                        <td className="py-3 px-4 font-medium text-[#1E293B] dark:text-slate-100">
+                        <td className="py-3 px-4 font-medium text-slate-900 dark:text-[#F0F4F8]">
                           {linkedDevice && onInspectDevice ? (
                             <button
                               type="button"
@@ -801,10 +1133,10 @@ export function UpDownView({
                             <span>{ev.deviceName}</span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
+                        <td className="py-3 px-4 text-slate-600 dark:text-slate-400">
                           {ev.location || '-'}
                         </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        <td className="py-3 px-4 font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
                           {formatIsoDateTimeWib(ev.occurredAt)}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap">
@@ -815,13 +1147,13 @@ export function UpDownView({
                             <span>{meta.label}</span>
                           </span>
                         </td>
-                        <td className="py-3 px-4 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        <td className="py-3 pl-4 font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           <span
                             className={
                               ev.isOngoingDown
-                                ? 'text-[#DC2626] dark:text-[#F87171] font-medium'
+                                ? 'text-[#DC2626] dark:text-[#E15370] font-medium'
                                 : ev.isOngoingSnmpDown
-                                  ? 'text-[#EA580C] dark:text-[#FB923C] font-medium'
+                                  ? 'text-[#D97706] dark:text-[#D9822B] font-medium'
                                   : undefined
                             }
                           >
@@ -835,25 +1167,25 @@ export function UpDownView({
               </table>
             </div>
 
-            {/* Mobile Card List */}
-            <div className="md:hidden divide-y divide-slate-100 dark:divide-[#1A2B44]">
+            {/* Mobile Flat List */}
+            <div className="md:hidden divide-y divide-slate-200 dark:divide-white/[0.08]">
               {events.map((ev) => {
                 const linkedDevice = ev.deviceId ? deviceById.get(ev.deviceId) : undefined;
                 const meta = getEventMeta(ev.eventType);
                 return (
-                  <div key={ev.id} className="p-4 space-y-1.5">
+                  <div key={ev.id} className="py-3.5 space-y-1.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         {linkedDevice && onInspectDevice ? (
                           <button
                             type="button"
                             onClick={() => onInspectDevice(linkedDevice)}
-                            className="text-left text-xs font-semibold text-[#1E293B] dark:text-slate-100 hover:underline cursor-pointer truncate block"
+                            className="text-left text-xs font-semibold text-slate-900 dark:text-[#F0F4F8] hover:underline cursor-pointer truncate block"
                           >
                             {ev.deviceName}
                           </button>
                         ) : (
-                          <p className="text-xs font-semibold text-[#1E293B] dark:text-slate-100 truncate">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-[#F0F4F8] truncate">
                             {ev.deviceName}
                           </p>
                         )}
@@ -874,9 +1206,9 @@ export function UpDownView({
                       <span
                         className={
                           ev.isOngoingDown
-                            ? 'text-[#DC2626] dark:text-[#F87171] font-medium'
+                            ? 'text-[#DC2626] dark:text-[#E15370] font-medium'
                             : ev.isOngoingSnmpDown
-                              ? 'text-[#EA580C] dark:text-[#FB923C] font-medium'
+                              ? 'text-[#D97706] dark:text-[#D9822B] font-medium'
                               : undefined
                         }
                       >
@@ -890,70 +1222,95 @@ export function UpDownView({
           </>
         )}
 
-        {/* Pagination Footer */}
-        <div className="px-4 py-3.5 border-t border-slate-200/80 dark:border-[#1E2F47] bg-slate-50/60 dark:bg-[#0D1A2B]/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600 dark:text-slate-400">
-          <div className="tabular-nums">
-            Showing{' '}
-            <strong className="font-mono text-[#1E293B] dark:text-slate-200">
-              {startEntry.toLocaleString('id-ID')}
-            </strong>{' '}
-            to{' '}
-            <strong className="font-mono text-[#1E293B] dark:text-slate-200">
-              {endEntry.toLocaleString('id-ID')}
-            </strong>{' '}
-            of{' '}
-            <strong className="font-mono text-[#1E293B] dark:text-slate-200">
-              {pagination.total.toLocaleString('id-ID')}
-            </strong>{' '}
-            entries
+        {/* Flat Unified Pagination Footer */}
+        <div className="pt-4 mt-1 border-t border-slate-200 dark:border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-center gap-2.5 font-mono text-[11.5px] tabular-nums">
+            <span>
+              <strong className="font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                {startEntry.toLocaleString('id-ID')}–{endEntry.toLocaleString('id-ID')}
+              </strong>{' '}
+              dari{' '}
+              <strong className="font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                {pagination.total.toLocaleString('id-ID')}
+              </strong>{' '}
+              entri
+            </span>
+            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+              ·
+            </span>
+            <span>
+              Hal{' '}
+              <strong className="font-semibold text-[#0A589C] dark:text-[#60A5FA]">
+                {pagination.page}
+              </strong>
+              /{pagination.totalPages}
+            </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
+          <nav
+            aria-label="Navigasi halaman laporan UP/Down"
+            className="inline-flex items-center self-start sm:self-auto gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-[#131922] border border-slate-200 dark:border-white/[0.08]"
+          >
             <button
               type="button"
               disabled={pagination.page <= 1}
               onClick={() => handlePageNav(pagination.page - 1)}
-              className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#243854] bg-white dark:bg-[#132033] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E314D] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              aria-label="Halaman sebelumnya"
+              className="h-7 inline-flex items-center gap-1 px-2 text-[11.5px] font-medium rounded text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-[#1A222D] hover:text-slate-900 dark:hover:text-[#F0F4F8] disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer transition-colors"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              <span>Previous</span>
+              <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Sebelumnya</span>
             </button>
 
-            {pageNumbers.map((item, index) =>
-              item === 'ellipsis' ? (
-                <span
-                  key={`ellipsis-${index}`}
-                  className="px-2 py-1 text-xs text-slate-400 dark:text-slate-500 select-none"
-                >
-                  ...
-                </span>
-              ) : (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => handlePageNav(item)}
-                  aria-current={item === pagination.page ? 'page' : undefined}
-                  className={`min-h-[36px] min-w-[36px] px-2.5 py-1.5 text-xs font-mono tabular-nums rounded-lg border transition-colors cursor-pointer ${
-                    item === pagination.page
-                      ? 'bg-[#0A589C] border-[#0A589C] text-white font-semibold dark:bg-[#0A589C] dark:border-[#2574BD]'
-                      : 'bg-white dark:bg-[#132033] border-slate-200 dark:border-[#243854] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E314D]'
-                  }`}
-                >
-                  {item}
-                </button>
-              ),
-            )}
+            <span
+              className="h-3.5 w-px bg-slate-200 dark:bg-white/[0.08] mx-0.5 shrink-0"
+              aria-hidden="true"
+            />
+
+            <div className="flex items-center gap-0.5">
+              {pageNumbers.map((item, index) =>
+                item === 'ellipsis' ? (
+                  <span
+                    key={`ellipsis-${index}`}
+                    className="w-6 text-center text-[11px] font-mono text-slate-400 dark:text-slate-600 select-none"
+                    aria-hidden="true"
+                  >
+                    ···
+                  </span>
+                ) : (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() => handlePageNav(item)}
+                    aria-current={item === pagination.page ? 'page' : undefined}
+                    className={`h-7 min-w-[28px] px-2 text-xs font-mono tabular-nums rounded transition-colors cursor-pointer ${
+                      item === pagination.page
+                        ? 'bg-white text-[#0A589C] border border-slate-200 font-semibold dark:bg-[#1A222D] dark:text-[#60A5FA] dark:border-white/[0.12]'
+                        : 'border border-transparent text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-[#1A222D] hover:text-slate-900 dark:hover:text-[#F0F4F8]'
+                    }`}
+                  >
+                    {item}
+                  </button>
+                ),
+              )}
+            </div>
+
+            <span
+              className="h-3.5 w-px bg-slate-200 dark:bg-white/[0.08] mx-0.5 shrink-0"
+              aria-hidden="true"
+            />
 
             <button
               type="button"
               disabled={pagination.page >= pagination.totalPages}
               onClick={() => handlePageNav(pagination.page + 1)}
-              className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#243854] bg-white dark:bg-[#132033] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E314D] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              aria-label="Halaman berikutnya"
+              className="h-7 inline-flex items-center gap-1 px-2 text-[11.5px] font-medium rounded text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-[#1A222D] hover:text-slate-900 dark:hover:text-[#F0F4F8] disabled:opacity-35 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer transition-colors"
             >
-              <span>Next</span>
-              <ChevronRight className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Berikutnya</span>
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
             </button>
-          </div>
+          </nav>
         </div>
       </div>
     </div>

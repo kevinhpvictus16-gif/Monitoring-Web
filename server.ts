@@ -32,7 +32,9 @@ import {
 import {
   clearSessionCookie,
   hashPassword,
+  isValidPasswordLength,
   isValidUsername,
+  MAX_PASSWORD_LENGTH,
   normalizeUsername,
   requireAdmin,
   requireAuth,
@@ -625,8 +627,10 @@ async function startServer() {
         res.status(400).json({ error: 'Nama lengkap wajib diisi (maks. 80 karakter).' });
         return;
       }
-      if (password.length < 6) {
-        res.status(400).json({ error: 'Password minimal 6 karakter.' });
+      if (!isValidPasswordLength(password)) {
+        res.status(400).json({
+          error: `Password harus 6–${MAX_PASSWORD_LENGTH} karakter.`,
+        });
         return;
       }
 
@@ -663,7 +667,11 @@ async function startServer() {
         return;
       }
 
-      const token = signSessionToken({ id: created.id, username: created.username });
+      const token = signSessionToken({
+        id: created.id,
+        username: created.username,
+        passwordHash: created.passwordHash,
+      });
       setSessionCookie(req, res, token);
       res.status(201).json({ token, user: toPublicAppUser(created) });
     } catch (error) {
@@ -692,6 +700,10 @@ async function startServer() {
         res.status(400).json({ error: 'Username dan password wajib diisi.' });
         return;
       }
+      if (password.length > MAX_PASSWORD_LENGTH) {
+        res.status(401).json({ error: 'Username atau password salah.' });
+        return;
+      }
 
       const found = await db
         .select()
@@ -711,7 +723,11 @@ async function startServer() {
         return;
       }
 
-      const token = signSessionToken({ id: found[0].id, username: found[0].username });
+      const token = signSessionToken({
+        id: found[0].id,
+        username: found[0].username,
+        passwordHash: found[0].passwordHash,
+      });
       setSessionCookie(req, res, token);
       res.json({ token, user: toPublicAppUser(found[0]) });
     } catch (error) {
@@ -734,9 +750,9 @@ async function startServer() {
       const newPassword =
         typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
 
-      if (!currentPassword || newPassword.length < 6) {
+      if (!currentPassword || !isValidPasswordLength(newPassword)) {
         res.status(400).json({
-          error: 'Password lama wajib diisi dan password baru minimal 6 karakter.',
+          error: `Password lama wajib diisi dan password baru harus 6–${MAX_PASSWORD_LENGTH} karakter.`,
         });
         return;
       }
@@ -751,12 +767,21 @@ async function startServer() {
         return;
       }
 
+      const nextPasswordHash = hashPassword(newPassword);
       await db
         .update(users)
-        .set({ passwordHash: hashPassword(newPassword), updatedAt: new Date() })
+        .set({ passwordHash: nextPasswordHash, updatedAt: new Date() })
         .where(eq(users.id, req.appUser!.id));
 
-      res.json({ ok: true });
+      // Rotate current session so this browser stays logged in while all other sessions are invalidated
+      const rotatedToken = signSessionToken({
+        id: found[0].id,
+        username: found[0].username,
+        passwordHash: nextPasswordHash,
+      });
+      setSessionCookie(req, res, rotatedToken);
+
+      res.json({ ok: true, token: rotatedToken });
     } catch (error) {
       console.error('Change password error:', error);
       res.status(500).json({ error: 'Gagal memperbarui password.' });
@@ -801,8 +826,10 @@ async function startServer() {
         res.status(400).json({ error: 'Nama lengkap wajib diisi (maks. 80 karakter).' });
         return;
       }
-      if (password.length < 6) {
-        res.status(400).json({ error: 'Password awal minimal 6 karakter.' });
+      if (!isValidPasswordLength(password)) {
+        res.status(400).json({
+          error: `Password awal harus 6–${MAX_PASSWORD_LENGTH} karakter.`,
+        });
         return;
       }
 
@@ -867,8 +894,10 @@ async function startServer() {
         updates.displayName = req.body.displayName.trim().slice(0, 80);
       }
       if (typeof req.body?.newPassword === 'string' && req.body.newPassword.length > 0) {
-        if (req.body.newPassword.length < 6) {
-          res.status(400).json({ error: 'Password baru minimal 6 karakter.' });
+        if (!isValidPasswordLength(req.body.newPassword)) {
+          res.status(400).json({
+            error: `Password baru harus 6–${MAX_PASSWORD_LENGTH} karakter.`,
+          });
           return;
         }
         updates.passwordHash = hashPassword(req.body.newPassword);
@@ -898,6 +927,17 @@ async function startServer() {
 
       if (!updated) {
         res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+        return;
+      }
+
+      if (updates.passwordHash && req.appUser?.id === updated.id) {
+        const rotatedToken = signSessionToken({
+          id: updated.id,
+          username: updated.username,
+          passwordHash: updated.passwordHash,
+        });
+        setSessionCookie(req, res, rotatedToken);
+        res.json({ user: toPublicAppUser(updated), token: rotatedToken });
         return;
       }
 
@@ -1295,14 +1335,7 @@ async function startServer() {
           ),
         db
           .select({
-            id: devices.id,
-            name: devices.name,
-            ipAddress: devices.ipAddress,
-            location: devices.location,
             category: devices.category,
-            lastStatus: devices.lastStatus,
-            lastLatencyMs: devices.lastLatencyMs,
-            latencyThresholdMs: devices.latencyThresholdMs,
           })
           .from(devices),
       ]);
@@ -1365,28 +1398,6 @@ async function startServer() {
         { key: 'ups' as const, label: 'UPS', count: categoryCounts.ups },
       ];
 
-      const slowestDevices = allDeviceRows
-        .filter(
-          (d) =>
-            d.lastLatencyMs !== null &&
-            d.lastLatencyMs !== undefined &&
-            Number.isFinite(d.lastLatencyMs) &&
-            d.lastStatus !== 'unknown' &&
-            !isUnreachableStatus(d.lastStatus),
-        )
-        .sort((a, b) => (b.lastLatencyMs ?? 0) - (a.lastLatencyMs ?? 0))
-        .slice(0, 5)
-        .map((d) => ({
-          id: d.id,
-          name: d.name,
-          ipAddress: d.ipAddress,
-          location: d.location,
-          category: d.category,
-          lastStatus: d.lastStatus,
-          lastLatencyMs: Number(d.lastLatencyMs),
-          latencyThresholdMs: d.latencyThresholdMs || 100,
-        }));
-
       res.json({
         range,
         trends: buckets,
@@ -1396,7 +1407,6 @@ async function startServer() {
         },
         totalUnits: allDeviceRows.length,
         categoryDistribution,
-        slowestDevices,
       });
     } catch (error) {
       console.error('Failed to load dashboard charts:', error);
@@ -1433,18 +1443,35 @@ async function startServer() {
       const conditions = [];
       let eventTypeCondition: ReturnType<typeof eq> | null = null;
 
-      if (/^\d{4}-\d{2}-\d{2}$/.test(fromDateRaw)) {
-        const fromDt = new Date(`${fromDateRaw}T00:00:00.000+07:00`);
-        if (!Number.isNaN(fromDt.getTime())) {
-          conditions.push(gte(updownEvents.occurredAt, fromDt));
+      const parseWibFilterDate = (raw: string, bound: 'start' | 'end'): Date | null => {
+        if (!raw) return null;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+          const suffix = bound === 'start' ? 'T00:00:00.000+07:00' : 'T23:59:59.999+07:00';
+          const dt = new Date(`${raw}${suffix}`);
+          return Number.isNaN(dt.getTime()) ? null : dt;
         }
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) {
+          const suffix = bound === 'start' ? ':00.000+07:00' : ':59.999+07:00';
+          const dt = new Date(`${raw}${suffix}`);
+          return Number.isNaN(dt.getTime()) ? null : dt;
+        }
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(raw)) {
+          const suffix = bound === 'start' ? '.000+07:00' : '.999+07:00';
+          const dt = new Date(`${raw}${suffix}`);
+          return Number.isNaN(dt.getTime()) ? null : dt;
+        }
+        const parsed = new Date(raw);
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+      };
+
+      const fromDt = parseWibFilterDate(fromDateRaw, 'start');
+      if (fromDt) {
+        conditions.push(gte(updownEvents.occurredAt, fromDt));
       }
 
-      if (/^\d{4}-\d{2}-\d{2}$/.test(toDateRaw)) {
-        const toDt = new Date(`${toDateRaw}T23:59:59.999+07:00`);
-        if (!Number.isNaN(toDt.getTime())) {
-          conditions.push(lte(updownEvents.occurredAt, toDt));
-        }
+      const toDt = parseWibFilterDate(toDateRaw, 'end');
+      if (toDt) {
+        conditions.push(lte(updownEvents.occurredAt, toDt));
       }
 
       if (

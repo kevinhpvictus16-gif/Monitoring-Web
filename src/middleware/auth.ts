@@ -25,6 +25,20 @@ const SESSION_SECRET =
 
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export const SESSION_COOKIE_NAME = 'sixtysnet_session';
+export const MIN_PASSWORD_LENGTH = 6;
+export const MAX_PASSWORD_LENGTH = 128;
+
+export function isValidPasswordLength(password: string): boolean {
+  return password.length >= MIN_PASSWORD_LENGTH && password.length <= MAX_PASSWORD_LENGTH;
+}
+
+function computePasswordVersion(passwordHash: string): string {
+  return crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`pwv:${passwordHash}`)
+    .digest('hex')
+    .slice(0, 16);
+}
 
 function isHttpsRequest(req: Request): boolean {
   if (req.secure) return true;
@@ -100,6 +114,7 @@ export function hashPassword(password: string): string {
 }
 
 export function verifyPassword(password: string, storedHash: string): boolean {
+  if (!password || password.length > MAX_PASSWORD_LENGTH) return false;
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, expectedHex] = parts;
@@ -114,11 +129,16 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   }
 }
 
-export function signSessionToken(user: { id: number; username: string }): string {
+export function signSessionToken(user: {
+  id: number;
+  username: string;
+  passwordHash: string;
+}): string {
   const payload = Buffer.from(
     JSON.stringify({
       userId: user.id,
       username: user.username,
+      pwv: computePasswordVersion(user.passwordHash),
       exp: Date.now() + SESSION_TTL_MS,
     }),
   ).toString('base64url');
@@ -131,7 +151,7 @@ export function signSessionToken(user: { id: number; username: string }): string
 
 export function verifySessionToken(
   token: string,
-): { userId: number; username: string } | null {
+): { userId: number; username: string; pwv: string } | null {
   const dotIdx = token.indexOf('.');
   if (dotIdx <= 0) return null;
   const payload = token.slice(0, dotIdx);
@@ -151,16 +171,17 @@ export function verifySessionToken(
   try {
     const parsed = JSON.parse(
       Buffer.from(payload, 'base64url').toString('utf8'),
-    ) as { userId?: number; username?: string; exp?: number };
+    ) as { userId?: number; username?: string; pwv?: string; exp?: number };
     if (
       typeof parsed.userId !== 'number' ||
       typeof parsed.username !== 'string' ||
+      typeof parsed.pwv !== 'string' ||
       typeof parsed.exp !== 'number'
     ) {
       return null;
     }
     if (Date.now() > parsed.exp) return null;
-    return { userId: parsed.userId, username: parsed.username };
+    return { userId: parsed.userId, username: parsed.username, pwv: parsed.pwv };
   } catch {
     return null;
   }
@@ -252,8 +273,23 @@ export const requireAuth = async (
     }
 
     if (!found[0].isActive) {
+      if (usedCookieAuth) clearSessionCookie(req, res);
       res.status(403).json({
         error: 'Akun Anda sedang dinonaktifkan oleh Admin. Hubungi Admin jaringan.',
+      });
+      return;
+    }
+
+    const expectedPwv = computePasswordVersion(found[0].passwordHash);
+    const actualPwvBuf = Buffer.from(decoded.pwv);
+    const expectedPwvBuf = Buffer.from(expectedPwv);
+    if (
+      actualPwvBuf.length !== expectedPwvBuf.length ||
+      !crypto.timingSafeEqual(actualPwvBuf, expectedPwvBuf)
+    ) {
+      if (usedCookieAuth) clearSessionCookie(req, res);
+      res.status(401).json({
+        error: 'Sesi login telah kedaluwarsa karena password berubah. Silakan masuk kembali.',
       });
       return;
     }

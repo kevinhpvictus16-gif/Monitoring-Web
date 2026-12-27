@@ -226,21 +226,19 @@ export function UpsTrafficView({
 
   if (upsDevices.length === 0) {
     return (
-      <div className="bg-white border border-[#E2E8F0] rounded-xl p-10 text-center max-w-2xl mx-auto">
-        <div className="w-11 h-11 rounded-xl bg-slate-100 text-[#0A589C] dark:bg-[#182840] dark:text-[#60A5FA] flex items-center justify-center mx-auto mb-3">
-          <BatteryCharging className="w-5 h-5" />
-        </div>
-        <h2 className="text-base font-display font-bold text-[#1E293B]">
+      <div className="py-16 text-center max-w-md mx-auto">
+        <BatteryCharging className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
+        <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8]">
           Belum Ada UPS Terdaftar
         </h2>
-        <p className="text-xs text-slate-600 mt-1.5 max-w-md mx-auto leading-relaxed">
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
           Grafik voltase menampilkan riwayat tegangan listrik AC (Input/Output) serta tegangan baterai dari perangkat kategori UPS SNMP.
         </p>
         {userRole === 'admin' && (
           <button
             type="button"
             onClick={onOpenAddModal}
-            className="mt-4 inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] rounded-lg transition-colors cursor-pointer"
+            className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer"
           >
             <span>Tambah UPS</span>
           </button>
@@ -267,18 +265,18 @@ export function UpsTrafficView({
     samples.length > 0 ? samples[samples.length - 1].recordedAt : null;
 
   return (
-    <div className="space-y-5">
-      {/* Unified Filter Bar */}
+    <div className="space-y-6">
+      {/* Flat Borderless Filter Bar */}
       <section
         aria-label="Filter perangkat UPS dan rentang waktu"
-        className="bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl p-4 sm:p-5 space-y-3.5"
+        className="pb-5 border-b border-slate-200 dark:border-white/[0.08] space-y-3.5"
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-end">
           {/* UPS Selector */}
-          <div className="lg:col-span-5 space-y-1.5">
+          <div className="lg:col-span-5 space-y-1">
             <label
               htmlFor="ups-host-select"
-              className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300"
+              className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.05em] text-slate-500 dark:text-slate-400"
             >
               <Zap className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA]" />
               <span>Perangkat UPS</span>
@@ -292,7 +290,7 @@ export function UpsTrafficView({
                   onSelectUpsId(nextId);
                 }
               }}
-              className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-[#E2E8F0] dark:border-[#243854] bg-white dark:bg-[#0D1A2B] text-xs font-semibold text-[#1E293B] dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[#0A589C]/25 cursor-pointer"
+              className="w-full min-h-[36px] px-3 py-1.5 rounded-md border border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0F141C] text-xs font-medium text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] cursor-pointer"
             >
               {upsDevices.map((ups) => (
                 <option key={ups.id} value={ups.id}>
@@ -303,13 +301,13 @@ export function UpsTrafficView({
           </div>
 
           {/* Segmented Time Range Presets */}
-          <div className="lg:col-span-5 space-y-1.5">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+          <div className="lg:col-span-5 space-y-1">
+            <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.05em] text-slate-500 dark:text-slate-400">
               <Calendar className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA]" />
               <span>Rentang Waktu</span>
             </span>
             <div
-              className="flex flex-wrap items-center gap-1 p-1 bg-[#EEF2F6] dark:bg-[#0D1A2B] border border-[#E2E8F0] dark:border-[#243854] rounded-lg min-h-[40px]"
+              className="flex flex-wrap items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-[#131922] border border-slate-200 dark:border-white/[0.08] rounded-md min-h-[36px]"
               role="group"
               aria-label="Preset rentang waktu UPS"
             >
@@ -331,10 +329,10 @@ export function UpsTrafficView({
                       setShowCustomPicker(false);
                     }}
                     aria-pressed={active}
-                    className={`flex-1 min-w-[54px] px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-[54px] px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[#FFFFFF] dark:bg-[#0A589C] text-[#0A589C] dark:text-white font-semibold shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                        ? 'bg-white dark:bg-[#1A222D] text-[#0A589C] dark:text-[#60A5FA] border border-slate-200 dark:border-white/[0.1] font-semibold'
+                        : 'border border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-[#F0F4F8]'
                     }`}
                   >
                     {opt.label}
@@ -346,10 +344,10 @@ export function UpsTrafficView({
                 onClick={() => setShowCustomPicker((v) => !v)}
                 aria-expanded={showCustomPicker}
                 aria-pressed={preset === 'custom' || showCustomPicker}
-                className={`flex-1 min-w-[64px] px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex-1 min-w-[64px] px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
                   preset === 'custom' || showCustomPicker
-                    ? 'bg-[#FFFFFF] dark:bg-[#0A589C] text-[#0A589C] dark:text-white font-semibold shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    ? 'bg-white dark:bg-[#1A222D] text-[#0A589C] dark:text-[#60A5FA] border border-slate-200 dark:border-white/[0.1] font-semibold'
+                    : 'border border-transparent text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-[#F0F4F8]'
                 }`}
               >
                 Kustom
@@ -363,7 +361,7 @@ export function UpsTrafficView({
               type="button"
               onClick={() => loadUpsTelemetry(false)}
               disabled={loading}
-              className="w-full lg:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              className="w-full lg:w-auto min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] disabled:opacity-50 rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Muat Ulang</span>
@@ -372,8 +370,8 @@ export function UpsTrafficView({
         </div>
 
         {/* Quiet Metadata Strip: Active Range + Status */}
-        <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#1E2F47] flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+        <div className="pt-3 border-t border-slate-200/70 dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-mono text-[11.5px] text-slate-500 dark:text-slate-400 tabular-nums">
             {displayedRangeText}
           </span>
 
@@ -393,11 +391,11 @@ export function UpsTrafficView({
 
         {/* Custom Date & Time Picker */}
         {showCustomPicker && (
-          <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#1E2F47] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div className="pt-3 border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
             <div className="space-y-1">
               <label
                 htmlFor="ups-from-dt"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
               >
                 Dari Tanggal &amp; Jam
               </label>
@@ -406,13 +404,13 @@ export function UpsTrafficView({
                 type="datetime-local"
                 value={customFrom}
                 onChange={(e) => setCustomFrom(e.target.value)}
-                className="w-full min-h-[38px] px-3 py-1.5 text-xs font-mono border border-[#E2E8F0] dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100"
+                className="w-full min-h-[36px] px-3 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8]"
               />
             </div>
             <div className="space-y-1">
               <label
                 htmlFor="ups-to-dt"
-                className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                className="block text-[11px] font-medium text-slate-500 dark:text-slate-400"
               >
                 Sampai Tanggal &amp; Jam
               </label>
@@ -421,21 +419,21 @@ export function UpsTrafficView({
                 type="datetime-local"
                 value={customTo}
                 onChange={(e) => setCustomTo(e.target.value)}
-                className="w-full min-h-[38px] px-3 py-1.5 text-xs font-mono border border-[#E2E8F0] dark:border-[#243854] rounded-lg bg-white dark:bg-[#0D1A2B] text-[#1E293B] dark:text-slate-100"
+                className="w-full min-h-[36px] px-3 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8]"
               />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={applyCustomRange}
-                className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-white bg-[#1B6B3A] hover:bg-[#15542E] rounded-lg cursor-pointer"
+                className="min-h-[36px] px-4 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md cursor-pointer"
               >
                 Terapkan
               </button>
               <button
                 type="button"
                 onClick={() => setShowCustomPicker(false)}
-                className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-[#182840] border border-[#E2E8F0] dark:border-[#243854] rounded-lg hover:bg-slate-50 dark:hover:bg-[#1E314D] cursor-pointer"
+                className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] rounded-md hover:bg-slate-50 dark:hover:bg-[#1A222D] cursor-pointer"
               >
                 Batal
               </button>
@@ -446,15 +444,15 @@ export function UpsTrafficView({
 
       {/* Error State */}
       {error && (
-        <div className="bg-red-50 border border-red-200 dark:bg-red-950/40 dark:border-red-900 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs text-red-800 dark:text-red-200">
+        <div className="bg-[#DC2626]/10 dark:bg-[#BE123C]/10 border border-[#DC2626]/30 dark:border-[#BE123C]/30 rounded-lg p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs text-[#DC2626] dark:text-[#E15370]">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
           <button
             type="button"
             onClick={() => loadUpsTelemetry(false)}
-            className="px-3 py-1.5 text-xs font-semibold text-red-800 bg-white border border-red-300 rounded-lg hover:bg-red-50 dark:bg-[#182840] dark:text-red-200 dark:border-red-800 cursor-pointer"
+            className="px-3 py-1.5 text-xs font-medium text-[#DC2626] dark:text-[#E15370] border border-[#DC2626]/35 dark:border-[#BE123C]/35 rounded-md hover:bg-[#DC2626]/10 cursor-pointer"
           >
             Coba Lagi
           </button>
@@ -463,47 +461,76 @@ export function UpsTrafficView({
 
       {/* Loading Skeleton */}
       {loading && !matchedTelemetry && (
-        <div className="space-y-4" aria-label="Memuat grafik voltase UPS">
+        <div className="space-y-6" aria-label="Memuat grafik voltase UPS">
           {[1, 2].map((idx) => (
             <div
               key={idx}
-              className="bg-white border border-[#E2E8F0] rounded-xl p-5 space-y-4 animate-pulse"
+              className="pb-6 border-b border-slate-200 dark:border-white/[0.08] space-y-4 animate-pulse"
             >
               <div className="flex items-center justify-between gap-4">
-                <div className="h-4 w-56 bg-slate-200 dark:bg-[#1E2F47] rounded" />
-                <div className="h-4 w-44 bg-slate-200 dark:bg-[#1E2F47] rounded" />
+                <div className="h-4 w-56 bg-slate-200 dark:bg-[#131922] rounded" />
+                <div className="h-4 w-44 bg-slate-200 dark:bg-[#131922] rounded" />
               </div>
-              <div className="h-[240px] w-full bg-slate-100 dark:bg-[#0D1A2B] rounded-lg" />
+              <div className="h-[240px] w-full bg-slate-100 dark:bg-[#131922] rounded-md" />
             </div>
           ))}
         </div>
       )}
 
-      {/* Synchronized Dual Cards: Card 1 = AC Voltage (PLN Input & UPS Output), Card 2 = Battery DC Voltage */}
+      {/* Flat Borderless Dual Sections: AC Voltage & Battery DC Voltage */}
       {matchedTelemetry && (
         <>
-          {/* Card 1: Tegangan Listrik AC (VAC) */}
-          <article className="bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-[#1E2F47] flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-sm font-display font-bold text-[#1E293B] dark:text-slate-50">
-                Tegangan Listrik AC (VAC)
-              </h2>
-              {stats?.latestSource && (
+          {/* Section 1: Tegangan Listrik AC (VAC) */}
+          <article className="pb-8 border-b border-slate-200 dark:border-white/[0.08] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
                 <span
-                  className={`text-xs font-semibold ${
-                    stats.latestSource === 'Baterai'
-                      ? 'text-amber-700 dark:text-amber-300'
-                      : 'text-[#16A34A] dark:text-[#4ADE80]'
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    stats?.latestSource === 'Baterai'
+                      ? 'bg-[#D97706] dark:bg-[#C26D1F]'
+                      : 'bg-[#16A34A] dark:bg-[#0D9488]'
                   }`}
-                >
-                  Sumber: {stats.latestSource}
-                </span>
+                  aria-hidden="true"
+                />
+                <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                  Tegangan Listrik AC (VAC)
+                </h2>
+                {stats?.latestSource && (
+                  <span
+                    className={`px-2 py-0.5 rounded text-[10.5px] font-mono font-medium border ${
+                      stats.latestSource === 'Baterai'
+                        ? 'bg-[#D97706]/10 text-[#D97706] border-[#D97706]/25 dark:bg-[#C26D1F]/10 dark:text-[#D9822B] dark:border-[#C26D1F]/25'
+                        : 'bg-[#16A34A]/10 text-[#16A34A] border-[#16A34A]/25 dark:bg-[#0D9488]/10 dark:text-[#2DD4BF] dark:border-[#0D9488]/25'
+                    }`}
+                  >
+                    {stats.latestSource}
+                  </span>
+                )}
+              </div>
+
+              {stats && stats.hasAcVoltageData && (
+                <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-[#0A589C] dark:bg-[#2563EB]" aria-hidden="true" />
+                    <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400">PLN</span>
+                    <strong className="font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                      {formatVoltageV(stats.input.current)}
+                    </strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-[#16A34A] dark:bg-[#0D9488]" aria-hidden="true" />
+                    <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400">OUT</span>
+                    <strong className="font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                      {formatVoltageV(stats.output.current)}
+                    </strong>
+                  </span>
+                </div>
               )}
             </div>
 
-            <div className="px-3 sm:px-5 pt-3 pb-2">
+            <div>
               {samples.length === 0 ? (
-                <div className="h-[220px] flex flex-col items-center justify-center text-center px-4">
+                <div className="h-[220px] flex flex-col items-center justify-center text-center px-4 border border-dashed border-slate-200 dark:border-white/[0.08] rounded-md">
                   <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                     Belum ada data voltase AC pada rentang waktu ini
                   </p>
@@ -512,7 +539,7 @@ export function UpsTrafficView({
                   </p>
                 </div>
               ) : !stats?.hasAcVoltageData ? (
-                <div className="h-[190px] flex flex-col items-center justify-center text-center px-4">
+                <div className="h-[190px] flex flex-col items-center justify-center text-center px-4 border border-dashed border-slate-200 dark:border-white/[0.08] rounded-md">
                   <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                     Data Tegangan AC Tidak Tersedia
                   </p>
@@ -530,17 +557,17 @@ export function UpsTrafficView({
                     toIso={matchedTelemetry.to}
                     height={245}
                   />
-                  <div className="flex flex-wrap items-center justify-center gap-6 py-2 text-xs font-semibold">
-                    <span className="inline-flex items-center gap-2 text-[#1E293B] dark:text-slate-100">
-                      <span className="w-3.5 h-0.5 bg-[#0A589C] dark:bg-[#60A5FA]" aria-hidden="true" />
+                  <div className="flex flex-wrap items-center justify-center gap-6 py-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-2">
+                      <span className="w-3.5 h-0.5 bg-[#0A589C] dark:bg-[#2563EB]" aria-hidden="true" />
                       <span>Input PLN (VAC)</span>
                     </span>
-                    <span className="inline-flex items-center gap-2 text-[#1E293B] dark:text-slate-100">
-                      <span className="w-3.5 h-0.5 bg-[#16A34A] dark:bg-[#4ADE80]" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-2">
+                      <span className="w-3.5 h-0.5 bg-[#16A34A] dark:bg-[#0D9488]" aria-hidden="true" />
                       <span>Output UPS (VAC)</span>
                     </span>
-                    <span className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                      <span className="w-3 h-3 rounded-xs bg-amber-400/35 border border-amber-500/50" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                      <span className="w-3 h-3 rounded-xs bg-[#F59E0B]/20 dark:bg-[#C26D1F]/25 border border-[#F59E0B]/45 dark:border-[#C26D1F]/50" aria-hidden="true" />
                       <span>Mode Baterai</span>
                     </span>
                   </div>
@@ -549,49 +576,49 @@ export function UpsTrafficView({
             </div>
 
             {stats && stats.hasAcVoltageData && (
-              <div className="border-t border-[#E2E8F0] dark:border-[#1E2F47] overflow-x-auto">
+              <div className="border-t border-slate-200 dark:border-white/[0.08] overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead>
-                    <tr className="border-b border-[#E2E8F0] dark:border-[#1E2F47] bg-slate-50/70 dark:bg-[#0D1A2B]/60 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      <th className="px-5 py-2.5">Jalur</th>
+                    <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-slate-400">
+                      <th className="py-2.5 pr-4">Jalur</th>
                       <th className="px-4 py-2.5 text-right">Saat Ini</th>
                       <th className="px-4 py-2.5 text-right">Minimum</th>
                       <th className="px-4 py-2.5 text-right">Rata-rata</th>
-                      <th className="px-5 py-2.5 text-right">Maksimum</th>
+                      <th className="py-2.5 pl-4 text-right">Maksimum</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E2F47] font-mono tabular-nums">
-                    <tr>
-                      <td className="px-5 py-2.5 font-sans font-semibold text-[#0A589C] dark:text-[#60A5FA]">
+                  <tbody className="divide-y divide-slate-200/80 dark:divide-white/[0.06] font-mono tabular-nums">
+                    <tr className="hover:bg-slate-50 dark:hover:bg-white/[0.02]">
+                      <td className="py-2.5 pr-4 font-sans font-semibold text-[#0A589C] dark:text-[#60A5FA]">
                         Input PLN (VAC)
                       </td>
-                      <td className="px-4 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                      <td className="px-4 py-2.5 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                         {formatVoltageV(stats.input.current)}
                       </td>
-                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-400">
                         {formatVoltageV(stats.input.min)}
                       </td>
-                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-400">
                         {formatVoltageV(stats.input.avg)}
                       </td>
-                      <td className="px-5 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                      <td className="py-2.5 pl-4 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                         {formatVoltageV(stats.input.max)}
                       </td>
                     </tr>
-                    <tr>
-                      <td className="px-5 py-2.5 font-sans font-semibold text-[#16A34A] dark:text-[#4ADE80]">
+                    <tr className="hover:bg-slate-50 dark:hover:bg-white/[0.02]">
+                      <td className="py-2.5 pr-4 font-sans font-semibold text-[#16A34A] dark:text-[#2DD4BF]">
                         Output UPS (VAC)
                       </td>
-                      <td className="px-4 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                      <td className="px-4 py-2.5 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                         {formatVoltageV(stats.output.current)}
                       </td>
-                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-400">
                         {formatVoltageV(stats.output.min)}
                       </td>
-                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-400">
                         {formatVoltageV(stats.output.avg)}
                       </td>
-                      <td className="px-5 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                      <td className="py-2.5 pl-4 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                         {formatVoltageV(stats.output.max)}
                       </td>
                     </tr>
@@ -601,22 +628,44 @@ export function UpsTrafficView({
             )}
           </article>
 
-          {/* Card 2: Tegangan Baterai (VDC) & Estimasi Backup */}
-          <article className="bg-white dark:bg-[#132033] border border-[#E2E8F0] dark:border-[#1E2F47] rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#E2E8F0] dark:border-[#1E2F47] flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-sm font-display font-bold text-[#1E293B] dark:text-slate-50">
-                Tegangan Baterai (VDC)
-              </h2>
-              {stats && stats.batteryEventsCount > 0 && (
-                <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
-                  {stats.batteryEventsCount} kali mode baterai
-                </span>
+          {/* Section 2: Tegangan Baterai (VDC) & Estimasi Backup */}
+          <article className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0 bg-[#D97706] dark:bg-[#C26D1F]"
+                  aria-hidden="true"
+                />
+                <h2 className="text-sm font-display font-semibold text-slate-900 dark:text-[#F0F4F8]">
+                  Tegangan Baterai (VDC)
+                </h2>
+                {stats && stats.batteryEventsCount > 0 && (
+                  <span className="px-2 py-0.5 rounded bg-[#D97706]/10 dark:bg-[#C26D1F]/10 border border-[#D97706]/25 dark:border-[#C26D1F]/25 text-[10.5px] font-mono font-medium text-[#D97706] dark:text-[#D9822B] tabular-nums">
+                    {stats.batteryEventsCount}x mode baterai
+                  </span>
+                )}
+              </div>
+
+              {stats && stats.hasBatteryData && (
+                <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-[#D97706] dark:bg-[#C26D1F]" aria-hidden="true" />
+                    <strong className="text-sm font-bold text-slate-900 dark:text-[#F0F4F8]">
+                      {formatVoltageV(stats.battery.current)}
+                    </strong>
+                  </span>
+                  {stats.latestBackupMinutes !== null && (
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Backup <strong className="text-slate-700 dark:text-slate-200">{stats.latestBackupMinutes} mnt</strong>
+                    </span>
+                  )}
+                </div>
               )}
             </div>
 
-            <div className="px-3 sm:px-5 pt-3 pb-2">
+            <div>
               {samples.length === 0 || !stats?.hasBatteryData ? (
-                <div className="h-[220px] flex flex-col items-center justify-center text-center px-4">
+                <div className="h-[220px] flex flex-col items-center justify-center text-center px-4 border border-dashed border-slate-200 dark:border-white/[0.08] rounded-md">
                   <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                     Belum ada data tegangan baterai pada rentang waktu ini
                   </p>
@@ -634,13 +683,13 @@ export function UpsTrafficView({
                     toIso={matchedTelemetry.to}
                     height={245}
                   />
-                  <div className="flex flex-wrap items-center justify-center gap-6 py-2 text-xs font-semibold">
-                    <span className="inline-flex items-center gap-2 text-[#1E293B] dark:text-slate-100">
-                      <span className="w-3.5 h-0.5 bg-[#D97706] dark:bg-[#FBBF24]" aria-hidden="true" />
+                  <div className="flex flex-wrap items-center justify-center gap-6 py-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-2">
+                      <span className="w-3.5 h-0.5 bg-[#D97706] dark:bg-[#C26D1F]" aria-hidden="true" />
                       <span>Tegangan Baterai (VDC)</span>
                     </span>
-                    <span className="inline-flex items-center gap-2 text-slate-600 dark:text-slate-300">
-                      <span className="w-3 h-3 rounded-xs bg-amber-400/35 border border-amber-500/50" aria-hidden="true" />
+                    <span className="inline-flex items-center gap-2 text-slate-500 dark:text-slate-400">
+                      <span className="w-3 h-3 rounded-xs bg-[#F59E0B]/20 dark:bg-[#C26D1F]/25 border border-[#F59E0B]/45 dark:border-[#C26D1F]/50" aria-hidden="true" />
                       <span>Zona Pemakaian Baterai</span>
                     </span>
                   </div>
@@ -649,36 +698,36 @@ export function UpsTrafficView({
             </div>
 
             {stats && (
-              <div className="border-t border-[#E2E8F0] dark:border-[#1E2F47] overflow-x-auto">
+              <div className="border-t border-slate-200 dark:border-white/[0.08] overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead>
-                    <tr className="border-b border-[#E2E8F0] dark:border-[#1E2F47] bg-slate-50/70 dark:bg-[#0D1A2B]/60 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      <th className="px-5 py-2.5">Parameter</th>
+                    <tr className="border-b border-slate-200 dark:border-white/[0.08] text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500 dark:text-slate-400">
+                      <th className="py-2.5 pr-4">Parameter</th>
                       <th className="px-4 py-2.5 text-right">Saat Ini</th>
                       <th className="px-4 py-2.5 text-right">Minimum</th>
                       <th className="px-4 py-2.5 text-right">Rata-rata</th>
                       <th className="px-4 py-2.5 text-right">Maksimum</th>
-                      <th className="px-5 py-2.5 text-right">Estimasi Backup</th>
+                      <th className="py-2.5 pl-4 text-right">Estimasi Backup</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E2F47] font-mono tabular-nums">
-                    <tr>
-                      <td className="px-5 py-2.5 font-sans font-semibold text-[#D97706] dark:text-[#FBBF24]">
+                  <tbody className="divide-y divide-slate-200/80 dark:divide-white/[0.06] font-mono tabular-nums">
+                    <tr className="hover:bg-slate-50 dark:hover:bg-white/[0.02]">
+                      <td className="py-2.5 pr-4 font-sans font-semibold text-[#D97706] dark:text-[#D9822B]">
                         Tegangan Baterai (VDC)
                       </td>
-                      <td className="px-4 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                      <td className="px-4 py-2.5 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                         {formatVoltageV(stats.battery.current)}
                       </td>
-                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-400">
                         {formatVoltageV(stats.battery.min)}
                       </td>
-                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-300">
+                      <td className="px-4 py-2.5 text-right text-slate-600 dark:text-slate-400">
                         {formatVoltageV(stats.battery.avg)}
                       </td>
-                      <td className="px-4 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                      <td className="px-4 py-2.5 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                         {formatVoltageV(stats.battery.max)}
                       </td>
-                      <td className="px-5 py-2.5 text-right font-semibold text-[#1E293B] dark:text-slate-100">
+                      <td className="py-2.5 pl-4 text-right font-semibold text-slate-900 dark:text-[#F0F4F8]">
                         {stats.latestBackupMinutes !== null
                           ? `${stats.latestBackupMinutes} menit`
                           : '-'}
@@ -686,7 +735,7 @@ export function UpsTrafficView({
                     </tr>
                   </tbody>
                 </table>
-                <div className="px-5 py-2 border-t border-[#E2E8F0] dark:border-[#1E2F47] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="pt-2.5 border-t border-slate-200/70 dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
                   <span className="tabular-nums">
                     Pembaruan terakhir: {formatDateTime(lastSampleTime)}
                   </span>

@@ -11,33 +11,20 @@ export function BrandMark({
   showText = true,
   subtitle = '60s Network Monitoring',
 }: BrandMarkProps) {
-  const isSidebar = surface === 'sidebar';
   const isSmall = size === 'sm';
-
-  const badgeSizeClass = isSmall ? 'w-7 h-7 rounded-lg' : 'w-8 h-8 rounded-[10px]';
+  const badgeSizeClass = isSmall ? 'w-7 h-7 rounded-md' : 'w-8 h-8 rounded-lg';
   const svgSizeClass = isSmall ? 'w-4 h-4' : 'w-[18px] h-[18px]';
-  const badgeSurfaceClass = isSidebar
-    ? 'bg-white text-[#0A589C] ring-1 ring-white/30 shadow-xs dark:bg-[#16273F] dark:text-[#60A5FA] dark:ring-[#2C4364] dark:shadow-none'
-    : 'bg-[#0A589C] text-white ring-1 ring-[#0A589C]/15 shadow-xs dark:bg-[#16273F] dark:text-[#60A5FA] dark:ring-[#2C4364] dark:shadow-none';
+  const badgeSurfaceClass =
+    surface === 'sidebar'
+      ? 'bg-slate-900/5 text-[#0A589C] border border-slate-200 dark:bg-white/[0.04] dark:text-[#3B82F6] dark:border-white/[0.1]'
+      : 'bg-[#0A589C]/10 text-[#0A589C] border border-[#0A589C]/25 dark:bg-[#1D4ED8]/15 dark:text-[#60A5FA] dark:border-[#3B82F6]/35';
 
-  const primaryWordClass = isSidebar
-    ? 'text-white dark:text-slate-50'
-    : 'text-[#0F172A] dark:text-slate-50';
-
-  const accentWordClass = isSidebar
-    ? 'text-[#F2B705] dark:text-[#60A5FA]'
-    : 'text-[#0A589C] dark:text-[#60A5FA]';
-
-  const accentDotClass = isSidebar
-    ? 'fill-[#E5980A] dark:fill-[#F2B705]'
-    : 'fill-[#F2B705] dark:fill-[#F2B705]';
-
-  const titleSizeClass = isSmall ? 'text-[14px]' : 'text-[15.5px]';
+  const titleSizeClass = isSmall ? 'text-[14px]' : 'text-[15px]';
 
   return (
     <div className="flex items-center gap-2.5 min-w-0">
       <div
-        className={`${badgeSizeClass} ${badgeSurfaceClass} flex items-center justify-center shrink-0 transition-colors duration-200`}
+        className={`${badgeSizeClass} ${badgeSurfaceClass} flex items-center justify-center shrink-0`}
         aria-hidden="true"
       >
         <svg
@@ -63,7 +50,7 @@ export function BrandMark({
             strokeLinejoin="round"
           />
           {/* :00 minute-boundary beacon */}
-          <circle cx="12" cy="3.5" r="1.7" className={accentDotClass} />
+          <circle cx="12" cy="3.5" r="1.7" className="fill-[#16A34A] dark:fill-[#0D9488]" />
         </svg>
       </div>
 
@@ -72,19 +59,11 @@ export function BrandMark({
           <p
             className={`font-display ${titleSizeClass} leading-none tracking-[-0.025em] truncate`}
           >
-            <span className={`font-extrabold ${primaryWordClass}`}>Sixtys</span>
-            <span className={`font-semibold tracking-[-0.015em] ${accentWordClass}`}>
-              Net
-            </span>
+            <span className="font-bold text-slate-900 dark:text-[#F0F4F8]">Sixtys</span>
+            <span className="font-semibold text-[#0A589C] dark:text-[#3B82F6]">Net</span>
           </p>
           {subtitle ? (
-            <p
-              className={`text-[11px] font-medium mt-1 truncate ${
-                isSidebar
-                  ? 'text-[#BFDBFE] dark:text-slate-400'
-                  : 'text-slate-500 dark:text-slate-400'
-              }`}
-            >
+            <p className="text-[11px] font-medium mt-1 truncate text-slate-500 dark:text-slate-400">
               {subtitle}
             </p>
           ) : null}
