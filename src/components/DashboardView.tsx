@@ -720,7 +720,7 @@ export function DashboardView({
 
           <motion.div
             layout
-            className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(122px,1fr))] gap-px bg-slate-200 dark:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] rounded-lg overflow-hidden"
+            className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(158px,1fr))] gap-2.5"
           >
             <AnimatePresence initial={false} mode="popLayout">
               {visibleLocations.map((loc, idx) => {
@@ -764,10 +764,14 @@ export function DashboardView({
                       : 'text-[#16A34A] dark:text-[#2DD4BF]';
 
                 const cellSurfaceClass = active
-                  ? 'bg-[#0A589C]/[0.07] dark:bg-[#2563EB]/[0.08]'
+                  ? 'border-[#0A589C]/50 dark:border-[#3B82F6]/50 bg-[#0A589C]/[0.07] dark:bg-[#2563EB]/[0.1]'
                   : tone === 'down'
-                    ? 'bg-[#DC2626]/[0.04] dark:bg-[#BE123C]/[0.06] hover:bg-[#DC2626]/[0.08] dark:hover:bg-[#BE123C]/[0.1]'
-                    : 'bg-white dark:bg-[#0D1117] hover:bg-slate-50 dark:hover:bg-[#131922]';
+                    ? 'border-[#DC2626]/30 dark:border-[#BE123C]/40 bg-[#DC2626]/[0.04] dark:bg-[#BE123C]/[0.08] hover:border-[#DC2626]/45 dark:hover:border-[#BE123C]/55 hover:bg-[#DC2626]/[0.07] dark:hover:bg-[#BE123C]/[0.12]'
+                    : tone === 'partial'
+                      ? 'border-[#DC2626]/25 dark:border-[#BE123C]/30 bg-white dark:bg-[#11161F] hover:border-[#DC2626]/40 dark:hover:border-[#BE123C]/45 hover:bg-slate-50 dark:hover:bg-[#161D28]'
+                      : tone === 'slow'
+                        ? 'border-[#D97706]/25 dark:border-[#C26D1F]/30 bg-white dark:bg-[#11161F] hover:border-[#D97706]/40 dark:hover:border-[#C26D1F]/45 hover:bg-slate-50 dark:hover:bg-[#161D28]'
+                        : 'border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#11161F] hover:border-slate-300 dark:hover:border-white/[0.16] hover:bg-slate-50 dark:hover:bg-[#161D28]';
 
                 return (
                   <motion.button
@@ -784,7 +788,7 @@ export function DashboardView({
                     onClick={() => onLocationFilterChange(active ? '' : loc.location)}
                     aria-pressed={active}
                     title={`${loc.location}: ${loc.reachable}/${loc.total} terjangkau${loc.slow > 0 ? `, ${loc.slow} lambat` : ''}${loc.unreachable > 0 ? `, ${loc.unreachable} gagal` : ''}`}
-                    className={`relative h-[102px] w-full p-3 flex flex-col justify-between text-left transition-colors cursor-pointer ${cellSurfaceClass}`}
+                    className={`relative h-[104px] w-full p-3 rounded-lg border flex flex-col justify-between text-left transition-colors cursor-pointer overflow-hidden ${cellSurfaceClass}`}
                   >
                     {active && (
                       <span

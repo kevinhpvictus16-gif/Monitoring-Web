@@ -66,6 +66,10 @@ import {
   toPublicRouterInterface,
 } from './src/services/trafficEngine.ts';
 import {
+  DEFAULT_SLA_TARGET_PCT,
+  computeSlaReport,
+} from './src/services/slaEngine.ts';
+import {
   getUpsTelemetrySeries,
 } from './src/services/upsTelemetryEngine.ts';
 import {
@@ -1663,6 +1667,73 @@ async function startServer() {
     } catch (error) {
       console.error('Failed to load UP/DOWN events:', error);
       res.status(500).json({ error: 'Gagal memuat riwayat event UP/Down.' });
+    }
+  });
+
+  // SLA (Service Level Agreement) Report API
+  app.get('/api/sla', requireAuth, async (req, res) => {
+    try {
+      const fromDateRaw =
+        typeof req.query.fromDate === 'string' ? req.query.fromDate.trim() : '';
+      const toDateRaw =
+        typeof req.query.toDate === 'string' ? req.query.toDate.trim() : '';
+      const targetRaw =
+        typeof req.query.target === 'string'
+          ? Number(req.query.target)
+          : DEFAULT_SLA_TARGET_PCT;
+      const modeRaw =
+        typeof req.query.mode === 'string' ? req.query.mode.trim().toLowerCase() : 'monitored';
+
+      const parseWibFilterDate = (raw: string, bound: 'start' | 'end'): Date | null => {
+        if (!raw) return null;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+          const suffix = bound === 'start' ? 'T00:00:00.000+07:00' : 'T23:59:59.999+07:00';
+          const dt = new Date(`${raw}${suffix}`);
+          return Number.isNaN(dt.getTime()) ? null : dt;
+        }
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) {
+          const suffix = bound === 'start' ? ':00.000+07:00' : ':59.999+07:00';
+          const dt = new Date(`${raw}${suffix}`);
+          return Number.isNaN(dt.getTime()) ? null : dt;
+        }
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(raw)) {
+          const suffix = bound === 'start' ? '.000+07:00' : '.999+07:00';
+          const dt = new Date(`${raw}${suffix}`);
+          return Number.isNaN(dt.getTime()) ? null : dt;
+        }
+        const parsed = new Date(raw);
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+      };
+
+      const now = new Date();
+      const parsedTo = parseWibFilterDate(toDateRaw, 'end');
+      const parsedFrom = parseWibFilterDate(fromDateRaw, 'start');
+      const to = parsedTo ?? now;
+      const from = parsedFrom ?? new Date(to.getTime() - 30 * 24 * 3600 * 1000);
+
+      if (from.getTime() >= to.getTime()) {
+        res.status(400).json({
+          error: 'Rentang tanggal tidak valid (tanggal mulai harus sebelum tanggal akhir).',
+        });
+        return;
+      }
+
+      const targetPct = Number.isFinite(targetRaw)
+        ? Math.max(50, Math.min(100, targetRaw))
+        : DEFAULT_SLA_TARGET_PCT;
+      const mode = modeRaw === 'calendar' ? 'calendar' : 'monitored';
+
+      const report = await computeSlaReport({
+        from,
+        to,
+        targetPct,
+        mode,
+      });
+
+      res.json(report);
+    } catch (error) {
+      console.error('Failed to compute SLA report:', error);
+      res.status(500).json({ error: 'Gagal menghitung laporan SLA.' });
     }
   });
 

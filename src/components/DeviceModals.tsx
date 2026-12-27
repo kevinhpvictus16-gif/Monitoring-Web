@@ -387,11 +387,11 @@ export function AddDeviceModal({
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Rincian Hasil Tiap Probe
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-slate-200 dark:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] rounded-md overflow-hidden">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {savedProbeSummary.probes.map((p) => (
                         <div
                           key={p.probeType}
-                          className="p-3 bg-white dark:bg-[#0F141C]"
+                          className="p-3 rounded-md border border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#0F141C]"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-semibold uppercase text-slate-700 dark:text-slate-200">
@@ -1190,14 +1190,14 @@ export function DeviceDetailDrawer({
                     <Activity className="w-3.5 h-3.5 text-[#0A589C] dark:text-[#60A5FA]" />
                     <span>Hasil Probe</span>
                   </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-slate-900/[0.08] dark:bg-white/[0.09] border border-slate-900/[0.08] dark:border-white/[0.09] rounded-lg overflow-hidden">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {probeResults.map((probe) => {
                       const isOk = probe.status === 'ok';
                       const isSkipped = probe.status === 'skipped';
                       return (
                         <div
                           key={probe.id}
-                          className="p-3.5 bg-white/55 dark:bg-[#0D1117]/40 space-y-1.5"
+                          className="p-3.5 rounded-lg border border-slate-900/[0.09] dark:border-white/[0.1] bg-white/55 dark:bg-[#0D1117]/40 space-y-1.5"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold uppercase text-slate-900 dark:text-[#F0F4F8]">

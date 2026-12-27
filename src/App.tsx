@@ -16,6 +16,7 @@ import {
   Router,
   Send,
   Settings,
+  ShieldCheck,
   Sun,
   TrendingUp,
   Users,
@@ -28,6 +29,7 @@ import { DevicesView, type DeviceSortKey } from './components/DevicesView';
 import { LocationsView } from './components/LocationsView';
 import { LoginView } from './components/LoginView';
 import { SettingsView } from './components/SettingsView';
+import { SlaView } from './components/SlaView';
 import { CreateTicketModal, TicketsView } from './components/TicketsView';
 import { ToastContainer, type ToastMessage } from './components/Toast';
 import { TrafficView } from './components/TrafficView';
@@ -50,6 +52,7 @@ import {
 type ActiveTab =
   | 'dashboard'
   | 'updown'
+  | 'sla'
   | 'locations'
   | 'traffic-router'
   | 'traffic-ups'
@@ -709,7 +712,7 @@ export default function App() {
     activeTab === 'settings-users' || activeTab === 'settings-telegram';
 
   type FlatNavItem = {
-    id: Extract<ActiveTab, 'dashboard' | 'updown' | 'locations' | 'devices' | 'tickets'>;
+    id: Extract<ActiveTab, 'dashboard' | 'updown' | 'sla' | 'locations' | 'devices' | 'tickets'>;
     label: string;
     icon: typeof Activity;
     meta?: string;
@@ -734,6 +737,11 @@ export default function App() {
       id: 'updown',
       label: 'Up/Down',
       icon: ArrowUpDown,
+    },
+    {
+      id: 'sla',
+      label: 'SLA',
+      icon: ShieldCheck,
     },
   ];
 
@@ -805,6 +813,10 @@ export default function App() {
     updown: {
       section: 'Pemantauan',
       title: 'Up/Down',
+    },
+    sla: {
+      section: 'Pemantauan',
+      title: 'SLA',
     },
     locations: {
       section: 'Pemantauan',
@@ -1809,6 +1821,15 @@ export default function App() {
 
                 {activeTab === 'updown' && (
                   <UpDownView
+                    devices={allDevices}
+                    refreshKey={updownRefreshKey}
+                    onInspectDevice={(d) => setInspectingDevice(d)}
+                    onNotify={pushToast}
+                  />
+                )}
+
+                {activeTab === 'sla' && (
+                  <SlaView
                     devices={allDevices}
                     refreshKey={updownRefreshKey}
                     onInspectDevice={(d) => setInspectingDevice(d)}

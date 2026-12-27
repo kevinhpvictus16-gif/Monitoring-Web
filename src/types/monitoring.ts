@@ -692,3 +692,72 @@ export function formatDurationCompact(totalSeconds: number | null | undefined): 
   return `${secs}d`;
 }
 
+export type SlaCalculationMode = 'monitored' | 'calendar';
+export type SlaStatus = 'met' | 'breached' | 'no_data';
+
+export interface SlaDeviceRow {
+  deviceId: number;
+  name: string;
+  ipAddress: string;
+  category: DeviceCategory | string;
+  switchType: SwitchType | null;
+  location: string;
+  lastStatus: DeviceStatus | string;
+  probeMode: ProbeMode | string;
+  monitoredSeconds: number;
+  uptimeSeconds: number;
+  downtimeSeconds: number;
+  uptimePct: number | null;
+  incidentCount: number;
+  slowCount: number;
+  mttrSeconds: number | null;
+  mtbfSeconds: number | null;
+  allowedDowntimeSeconds: number;
+  remainingBudgetSeconds: number | null;
+  isOngoingDown: boolean;
+  slaStatus: SlaStatus;
+}
+
+export interface SlaLocationRow {
+  location: string;
+  deviceCount: number;
+  metCount: number;
+  breachedCount: number;
+  noDataCount: number;
+  uptimePct: number | null;
+  siteOutageSeconds: number;
+  totalDeviceDowntimeSeconds: number;
+  incidentCount: number;
+  slowCount: number;
+  mttrSeconds: number | null;
+  slaStatus: SlaStatus;
+}
+
+export interface SlaReportSummary {
+  overallUptimePct: number | null;
+  totalDevices: number;
+  metDevices: number;
+  breachedDevices: number;
+  noDataDevices: number;
+  totalLocations: number;
+  metLocations: number;
+  breachedLocations: number;
+  totalIncidents: number;
+  totalDowntimeSeconds: number;
+  avgMttrSeconds: number | null;
+}
+
+export interface SlaReportResponse {
+  from: string;
+  to: string;
+  periodSeconds: number;
+  mode: SlaCalculationMode;
+  targetPct: number;
+  monthlyAllowanceSeconds: number;
+  activeMonitoringSeconds: number;
+  monitoringCoveragePct: number;
+  summary: SlaReportSummary;
+  devices: SlaDeviceRow[];
+  locations: SlaLocationRow[];
+}
+

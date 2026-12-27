@@ -200,6 +200,20 @@ export function LocationsView({
     return result;
   }, [devices, summaryByKey]);
 
+  const statusSummary = useMemo(() => {
+    let down = 0;
+    let partial = 0;
+    let slow = 0;
+    let healthy = 0;
+    for (const g of allGroups) {
+      if (g.isLocationDown) down++;
+      else if (g.unreachable > 0) partial++;
+      else if (g.slow > 0) slow++;
+      else healthy++;
+    }
+    return { down, partial, slow, healthy };
+  }, [allGroups]);
+
   const selectedGroup = useMemo(() => {
     if (!selectedLocationKey) return null;
     return allGroups.find((g) => g.key === selectedLocationKey) ?? null;
@@ -705,15 +719,62 @@ export function LocationsView({
     <div className="space-y-6">
       {/* Flat Toolbar */}
       <div className="pb-4 border-b border-slate-200 dark:border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
           <MapPin className="w-4 h-4 text-[#0A589C] dark:text-[#60A5FA] shrink-0" />
           <span className="font-semibold text-slate-900 dark:text-[#F0F4F8] font-mono">
             {allGroups.length} Lokasi
           </span>
-          <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-            ·
-          </span>
-          <span>Pilih lokasi untuk melihat perangkat</span>
+          {allGroups.length > 0 ? (
+            <>
+              {statusSummary.healthy > 0 && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="font-mono text-[#16A34A] dark:text-[#2DD4BF]">
+                    {statusSummary.healthy} online
+                  </span>
+                </>
+              )}
+              {statusSummary.slow > 0 && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="font-mono text-[#D97706] dark:text-[#D9822B]">
+                    {statusSummary.slow} lambat
+                  </span>
+                </>
+              )}
+              {statusSummary.partial > 0 && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="font-mono text-[#DC2626] dark:text-[#E15370]">
+                    {statusSummary.partial} parsial
+                  </span>
+                </>
+              )}
+              {statusSummary.down > 0 && (
+                <>
+                  <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="font-mono text-[#DC2626] dark:text-[#E15370]">
+                    {statusSummary.down} terputus
+                  </span>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                ·
+              </span>
+              <span>Pilih lokasi untuk melihat perangkat</span>
+            </>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -753,13 +814,13 @@ export function LocationsView({
         </div>
       </div>
 
-      {/* Flat Hairline Location Matrix (Zero Gradients, Zero Heavy Cards) */}
+      {/* Flat Location Tile Grid (No Empty Trailing Matrix Frame) */}
       {loading && devices.length === 0 ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-px bg-slate-200 dark:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] rounded-lg overflow-hidden">
-          {Array.from({ length: 12 }).map((_, idx) => (
+        <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(196px,1fr))] gap-3">
+          {Array.from({ length: 8 }).map((_, idx) => (
             <div
               key={idx}
-              className="aspect-[1.06/1] min-h-[126px] max-h-[156px] bg-white dark:bg-[#0D1117] p-3.5 flex flex-col justify-between"
+              className="h-[144px] rounded-lg border border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#11161F] p-3.5 flex flex-col justify-between"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="h-2.5 w-12 bg-slate-100 dark:bg-[#131922] rounded animate-pulse" />
@@ -814,7 +875,7 @@ export function LocationsView({
       ) : (
         <motion.div
           layout
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 2xl:grid-cols-8 gap-px bg-slate-200 dark:bg-white/[0.08] border border-slate-200 dark:border-white/[0.08] rounded-lg overflow-hidden"
+          className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(196px,1fr))] gap-3"
         >
           <AnimatePresence initial={false} mode="popLayout">
             {filteredGroups.map((group, idx) => {
@@ -857,8 +918,12 @@ export function LocationsView({
 
               const cellSurfaceClass =
                 tone === 'down'
-                  ? 'bg-[#DC2626]/[0.04] dark:bg-[#BE123C]/[0.06] hover:bg-[#DC2626]/[0.08] dark:hover:bg-[#BE123C]/[0.1]'
-                  : 'bg-white dark:bg-[#0D1117] hover:bg-slate-50 dark:hover:bg-[#131922]';
+                  ? 'border-[#DC2626]/30 dark:border-[#BE123C]/40 bg-[#DC2626]/[0.04] dark:bg-[#BE123C]/[0.08] hover:border-[#DC2626]/45 dark:hover:border-[#BE123C]/55 hover:bg-[#DC2626]/[0.07] dark:hover:bg-[#BE123C]/[0.12]'
+                  : tone === 'partial'
+                    ? 'border-[#DC2626]/25 dark:border-[#BE123C]/30 bg-white dark:bg-[#11161F] hover:border-[#DC2626]/40 dark:hover:border-[#BE123C]/45 hover:bg-slate-50 dark:hover:bg-[#161D28]'
+                    : tone === 'slow'
+                      ? 'border-[#D97706]/25 dark:border-[#C26D1F]/30 bg-white dark:bg-[#11161F] hover:border-[#D97706]/40 dark:hover:border-[#C26D1F]/45 hover:bg-slate-50 dark:hover:bg-[#161D28]'
+                      : 'border-slate-200 dark:border-white/[0.09] bg-white dark:bg-[#11161F] hover:border-slate-300 dark:hover:border-white/[0.16] hover:bg-slate-50 dark:hover:bg-[#161D28]';
 
               return (
                 <motion.button
@@ -874,7 +939,7 @@ export function LocationsView({
                   type="button"
                   onClick={() => handleOpenLocation(group)}
                   title={`${group.location}: ${group.reachable}/${group.total} terjangkau${group.slow > 0 ? `, ${group.slow} lambat` : ''}${group.unreachable > 0 ? `, ${group.unreachable} gagal` : ''}`}
-                  className={`relative aspect-[1.06/1] min-h-[126px] max-h-[156px] w-full p-3.5 flex flex-col justify-between text-left transition-colors cursor-pointer ${cellSurfaceClass}`}
+                  className={`relative h-[144px] w-full p-3.5 rounded-lg border flex flex-col justify-between text-left transition-colors cursor-pointer overflow-hidden ${cellSurfaceClass}`}
                 >
                   {/* Top Row: Live Status Dot + Availability % */}
                   <div className="flex items-center justify-between gap-1.5">
