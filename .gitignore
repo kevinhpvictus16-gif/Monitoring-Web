@@ -10,3 +10,5 @@ coverage/
 .aistudio/
 uploads/
 .data/
+.agents/
+skills-lock.json
