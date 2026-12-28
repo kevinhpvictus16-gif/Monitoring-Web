@@ -112,7 +112,7 @@ function sanitizeSnmpErrorText(value: string | null | undefined): string | null 
 }
 
 function sanitizeSnmpLogMessage(message: string): string {
-  const match = /^(SNMP Router Error \([^)]*\): )Gagal query SNMP:/i.exec(message);
+  const match = /^(SNMP (?:Router|UPS) Error \([^)]*\): )Gagal query SNMP:/i.exec(message);
   return match ? `${match[1]}Gagal query SNMP` : message;
 }
 

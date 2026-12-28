@@ -333,78 +333,6 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function getSnmpDisplayInfo(device: Device): {
-  label: string;
-  sublabel?: string;
-  tone: 'ok' | 'warn' | 'muted';
-} {
-  if (device.category === 'ups') {
-    return {
-      label: 'SNMP UPS',
-      sublabel: 'ICMP + SNMP (UDP 161)',
-      tone:
-        device.snmpStatus === 'ok'
-          ? 'ok'
-          : device.snmpStatus === 'timeout'
-            ? 'warn'
-            : 'muted',
-    };
-  }
-
-  if (device.category !== 'router') {
-    return {
-      label: 'IP Only',
-      sublabel: 'ICMP + TCP (80/443)',
-      tone: 'muted',
-    };
-  }
-
-  if (device.monitorProfile === 'internet') {
-    return {
-      label: 'Internet / WAN',
-      sublabel: 'ICMP + TCP + DNS/HTTP',
-      tone: 'ok',
-    };
-  }
-
-  if (device.snmpStatus === 'ok') {
-    return {
-      label: 'SNMP Aktif',
-      sublabel: device.sysUptime ? `Uptime: ${device.sysUptime}` : undefined,
-      tone: 'ok',
-    };
-  }
-
-  if (device.snmpStatus === 'auth_error') {
-    return {
-      label: 'Community salah',
-      sublabel: device.snmpError ?? undefined,
-      tone: 'warn',
-    };
-  }
-
-  if (device.snmpStatus === 'oid_missing') {
-    return {
-      label: 'OID tidak ada',
-      sublabel: device.snmpError ?? undefined,
-      tone: 'warn',
-    };
-  }
-
-  if (device.snmpStatus === 'timeout') {
-    return {
-      label: 'SNMP timeout',
-      sublabel: device.snmpError ?? undefined,
-      tone: 'warn',
-    };
-  }
-
-  return {
-    label: SNMP_STATUS_LABELS[device.snmpStatus] ?? 'SNMP belum dicek',
-    tone: 'muted',
-  };
-}
-
 export type CounterWidth = '64bit' | '32bit';
 
 export interface RouterInterface {
@@ -496,22 +424,6 @@ export function formatIfDisplayLabel(iface: {
     return `${primary} (${descr})`;
   }
   return primary;
-}
-
-export function formatTrafficBps(bps: number | null | undefined, compact = false): string {
-  if (bps === null || bps === undefined || !Number.isFinite(bps)) return '-';
-  const abs = Math.abs(bps);
-  if (abs === 0) return compact ? '0' : '0 bps';
-  if (abs >= 1_000_000_000) {
-    return `${(abs / 1_000_000_000).toFixed(2)}${compact ? 'G' : ' Gbps'}`;
-  }
-  if (abs >= 1_000_000) {
-    return `${(abs / 1_000_000).toFixed(1)}${compact ? 'M' : ' Mbps'}`;
-  }
-  if (abs >= 1_000) {
-    return `${(abs / 1_000).toFixed(1)}${compact ? 'K' : ' Kbps'}`;
-  }
-  return `${Math.round(abs)}${compact ? '' : ' bps'}`;
 }
 
 export function formatTrafficMbps(bps: number | null | undefined, compact = false): string {
