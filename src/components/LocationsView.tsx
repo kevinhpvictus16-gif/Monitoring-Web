@@ -492,6 +492,8 @@ export function LocationsView({
                           <DeviceStatusIndicator
                             status={device.lastStatus}
                             upsSnmpStatus={isUps ? device.snmpStatus : undefined}
+                            latencyMs={device.lastLatencyMs}
+                            latencyThresholdMs={device.latencyThresholdMs}
                           />
                         </div>
                       </div>
@@ -634,6 +636,8 @@ export function LocationsView({
                             <DeviceStatusIndicator
                               status={device.lastStatus}
                               upsSnmpStatus={isUps ? device.snmpStatus : undefined}
+                              latencyMs={device.lastLatencyMs}
+                              latencyThresholdMs={device.latencyThresholdMs}
                             />
                           </td>
 

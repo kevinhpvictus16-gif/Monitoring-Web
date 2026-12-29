@@ -362,6 +362,8 @@ export function AddDeviceModal({
                             ? savedProbeSummary.device.snmpStatus
                             : undefined
                         }
+                        latencyMs={savedProbeSummary.device.lastLatencyMs}
+                        latencyThresholdMs={savedProbeSummary.device.latencyThresholdMs}
                       />
                     </div>
                     {savedProbeSummary.device.lastError && (
@@ -996,6 +998,8 @@ export function DeviceDetailDrawer({
                   <DeviceStatusIndicator
                     status={device.lastStatus}
                     upsSnmpStatus={isUps ? device.snmpStatus : undefined}
+                    latencyMs={device.lastLatencyMs}
+                    latencyThresholdMs={device.latencyThresholdMs}
                   />
                   <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                     {formatDateTime(device.lastCheckedAt)}

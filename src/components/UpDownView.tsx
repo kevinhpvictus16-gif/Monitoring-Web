@@ -7,7 +7,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Copy,
   Download,
   RotateCcw,
@@ -16,9 +15,11 @@ import {
 } from 'lucide-react';
 import { authFetch } from '../lib/api';
 import {
+  CATEGORY_LABELS,
   formatDurationCompact,
   formatIsoDateTimeWib,
   type Device,
+  type DeviceCategory,
   type UpDownEventItem,
   type UpDownEventType,
   type UpDownEventsResponse,
@@ -29,20 +30,16 @@ type TimePresetKey = 'all' | '1h' | '6h' | '24h' | 'today' | 'yesterday' | '7d' 
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 
-function toWibDateAndTime(ms: number): { date: string; time: string } {
+function toWibDateTimeLocal(ms: number): string {
   const d = new Date(ms + WIB_OFFSET_MS);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return {
-    date: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`,
-    time: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`,
-  };
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
-function combineDateTimeParam(date: string, time: string): string {
-  const d = date.trim();
-  if (!d) return '';
-  const t = time.trim();
-  return t ? `${d}T${t}` : d;
+function toWibDateOnly(ms: number): string {
+  const d = new Date(ms + WIB_OFFSET_MS);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
 
 function formatRangeBadgeLabel(fromParam: string, toParam: string): string {
@@ -65,7 +62,7 @@ function formatRangeBadgeLabel(fromParam: string, toParam: string): string {
   };
   const a = fmt(fromParam, '00:00');
   const b = fmt(toParam, '23:59');
-  if (a && b) return `${a} – ${b} WIB`;
+  if (a && b) return `${a} s/d ${b} WIB`;
   if (a) return `Sejak ${a} WIB`;
   if (b) return `Hingga ${b} WIB`;
   return 'Semua waktu';
@@ -153,16 +150,15 @@ export function UpDownView({
   onInspectDevice,
   onNotify,
 }: UpDownViewProps) {
-  // Flexible date + time draft inputs
+  // Unified date & time draft inputs (YYYY-MM-DDTHH:mm WIB)
   const [activePreset, setActivePreset] = useState<TimePresetKey>('all');
-  const [draftFromDate, setDraftFromDate] = useState('');
-  const [draftFromTime, setDraftFromTime] = useState('');
-  const [draftToDate, setDraftToDate] = useState('');
-  const [draftToTime, setDraftToTime] = useState('');
+  const [draftFromDateTime, setDraftFromDateTime] = useState('');
+  const [draftToDateTime, setDraftToDateTime] = useState('');
 
   // Applied filters (fromDate / toDate accept YYYY-MM-DD or YYYY-MM-DDTHH:mm WIB)
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | DeviceCategory>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | UpDownEventType>('all');
 
   // Table toolbar state
@@ -221,12 +217,23 @@ export function UpDownView({
       });
       if (fromDate) params.set('fromDate', fromDate);
       if (toDate) params.set('toDate', toDate);
+      if (categoryFilter !== 'all') params.set('category', categoryFilter);
       if (statusFilter !== 'all') params.set('status', statusFilter);
       if (debouncedSearch) params.set('search', debouncedSearch);
       if (override?.exportAll) params.set('exportAll', '1');
       return params;
     },
-    [page, pageSize, sortBy, sortDir, fromDate, toDate, statusFilter, debouncedSearch],
+    [
+      page,
+      pageSize,
+      sortBy,
+      sortDir,
+      fromDate,
+      toDate,
+      categoryFilter,
+      statusFilter,
+      debouncedSearch,
+    ],
   );
 
   const loadEvents = useCallback(
@@ -303,10 +310,8 @@ export function UpDownView({
   const applyPreset = (preset: Exclude<TimePresetKey, 'custom'>) => {
     setActivePreset(preset);
     if (preset === 'all') {
-      setDraftFromDate('');
-      setDraftFromTime('');
-      setDraftToDate('');
-      setDraftToTime('');
+      setDraftFromDateTime('');
+      setDraftToDateTime('');
       setFromDate('');
       setToDate('');
       setPage(1);
@@ -314,66 +319,45 @@ export function UpDownView({
     }
 
     const now = Date.now();
-    let startMs = now;
-    let endMs = now;
-    let includeTime = true;
+    let nextFrom = '';
+    let nextTo = '';
 
     if (preset === '1h') {
-      startMs = now - 60 * 60 * 1000;
+      nextFrom = toWibDateTimeLocal(now - 60 * 60 * 1000);
+      nextTo = toWibDateTimeLocal(now);
     } else if (preset === '6h') {
-      startMs = now - 6 * 60 * 60 * 1000;
+      nextFrom = toWibDateTimeLocal(now - 6 * 60 * 60 * 1000);
+      nextTo = toWibDateTimeLocal(now);
     } else if (preset === '24h') {
-      startMs = now - 24 * 60 * 60 * 1000;
+      nextFrom = toWibDateTimeLocal(now - 24 * 60 * 60 * 1000);
+      nextTo = toWibDateTimeLocal(now);
     } else if (preset === 'today') {
-      const wibToday = toWibDateAndTime(now);
-      setDraftFromDate(wibToday.date);
-      setDraftFromTime('00:00');
-      setDraftToDate(wibToday.date);
-      setDraftToTime('');
-      setFromDate(`${wibToday.date}T00:00`);
-      setToDate(wibToday.date);
-      setPage(1);
-      return;
+      const todayDate = toWibDateOnly(now);
+      nextFrom = `${todayDate}T00:00`;
+      nextTo = toWibDateTimeLocal(now);
     } else if (preset === 'yesterday') {
-      const wibYesterday = toWibDateAndTime(now - 24 * 60 * 60 * 1000);
-      setDraftFromDate(wibYesterday.date);
-      setDraftFromTime('00:00');
-      setDraftToDate(wibYesterday.date);
-      setDraftToTime('23:59');
-      setFromDate(`${wibYesterday.date}T00:00`);
-      setToDate(`${wibYesterday.date}T23:59`);
-      setPage(1);
-      return;
+      const yesterdayDate = toWibDateOnly(now - 24 * 60 * 60 * 1000);
+      nextFrom = `${yesterdayDate}T00:00`;
+      nextTo = `${yesterdayDate}T23:59`;
     } else if (preset === '7d') {
-      startMs = now - 7 * 24 * 60 * 60 * 1000;
-      includeTime = true;
+      nextFrom = toWibDateTimeLocal(now - 7 * 24 * 60 * 60 * 1000);
+      nextTo = toWibDateTimeLocal(now);
     } else if (preset === '30d') {
-      startMs = now - 30 * 24 * 60 * 60 * 1000;
-      includeTime = false;
+      const startDate = toWibDateOnly(now - 30 * 24 * 60 * 60 * 1000);
+      nextFrom = `${startDate}T00:00`;
+      nextTo = toWibDateTimeLocal(now);
     }
 
-    const fromParts = toWibDateAndTime(startMs);
-    const toParts = toWibDateAndTime(endMs);
-    const nextFromTime = includeTime ? fromParts.time : '';
-    const nextToTime = includeTime ? toParts.time : '';
-
-    setDraftFromDate(fromParts.date);
-    setDraftFromTime(nextFromTime);
-    setDraftToDate(toParts.date);
-    setDraftToTime(nextToTime);
-    setFromDate(combineDateTimeParam(fromParts.date, nextFromTime));
-    setToDate(combineDateTimeParam(toParts.date, nextToTime));
+    setDraftFromDateTime(nextFrom);
+    setDraftToDateTime(nextTo);
+    setFromDate(nextFrom);
+    setToDate(nextTo);
     setPage(1);
   };
 
-  const applyCustomDateRange = (
-    nextFromD: string,
-    nextFromT: string,
-    nextToD: string,
-    nextToT: string,
-  ) => {
-    const nextFrom = combineDateTimeParam(nextFromD, nextFromT);
-    const nextTo = combineDateTimeParam(nextToD, nextToT);
+  const applyCustomDateRange = (nextFromRaw: string, nextToRaw: string) => {
+    const nextFrom = nextFromRaw.trim();
+    const nextTo = nextToRaw.trim();
 
     if (nextFrom && nextTo) {
       const fromCheck = new Date(
@@ -396,25 +380,23 @@ export function UpDownView({
 
   const handleSubmitFilters = (e: FormEvent) => {
     e.preventDefault();
-    applyCustomDateRange(draftFromDate, draftFromTime, draftToDate, draftToTime);
+    applyCustomDateRange(draftFromDateTime, draftToDateTime);
   };
 
   const handleSetToNow = () => {
-    const nowParts = toWibDateAndTime(Date.now());
-    setDraftToDate(nowParts.date);
-    setDraftToTime(nowParts.time);
+    const nowLocal = toWibDateTimeLocal(Date.now());
+    setDraftToDateTime(nowLocal);
     setActivePreset('custom');
-    applyCustomDateRange(draftFromDate, draftFromTime, nowParts.date, nowParts.time);
+    applyCustomDateRange(draftFromDateTime, nowLocal);
   };
 
   const handleResetFilters = () => {
     setActivePreset('all');
-    setDraftFromDate('');
-    setDraftFromTime('');
-    setDraftToDate('');
-    setDraftToTime('');
+    setDraftFromDateTime('');
+    setDraftToDateTime('');
     setFromDate('');
     setToDate('');
+    setCategoryFilter('all');
     setStatusFilter('all');
     setSearchInput('');
     setDebouncedSearch('');
@@ -570,8 +552,21 @@ export function UpDownView({
   const hasActiveFilters =
     Boolean(fromDate) ||
     Boolean(toDate) ||
+    categoryFilter !== 'all' ||
     statusFilter !== 'all' ||
     Boolean(debouncedSearch);
+
+  const hasPendingDateChanges =
+    draftFromDateTime.trim() !== fromDate || draftToDateTime.trim() !== toDate;
+  const isFromActive = Boolean(draftFromDateTime.trim());
+  const isToActive = Boolean(draftToDateTime.trim());
+  const isCategoryActive = categoryFilter !== 'all';
+  const isStatusActive = statusFilter !== 'all';
+
+  const activeFieldClass =
+    'border-[#0A589C]/50 dark:border-[#3B82F6]/60 bg-[#0A589C]/[0.06]! dark:bg-[#2563EB]/[0.14]! text-[#0A589C]! dark:text-[#93C5FD]!';
+  const idleFieldClass =
+    'border-slate-200 dark:border-white/[0.1] bg-white dark:bg-[#0F141C] text-slate-800 dark:text-[#F0F4F8]';
 
   const startEntry =
     pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.pageSize + 1;
@@ -710,12 +705,12 @@ export function UpDownView({
         })}
       </section>
 
-      {/* Flat Borderless Date/Time & Status Filter Section */}
+      {/* Flat Borderless Date/Time, Device Category & Status Filter Section */}
       <form
         onSubmit={handleSubmitFilters}
-        className="pb-6 border-b border-slate-200 dark:border-white/[0.08] space-y-4"
+        className="pb-5 border-b border-slate-200 dark:border-white/[0.08] space-y-3.5"
       >
-        {/* Row 1: 1-Click Quick Time Presets + Instant Status Selector */}
+        {/* Row 1: 1-Click Quick Time Presets + Active Range Readout & Reset */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div
             className="flex flex-wrap items-center gap-0.5 p-0.5 rounded-md bg-slate-100 dark:bg-[#131922] border border-slate-200 dark:border-white/[0.08]"
@@ -747,57 +742,43 @@ export function UpDownView({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              id="updown-status-filter"
-              aria-label="Filter status event"
-              value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value as 'all' | UpDownEventType);
-                setPage(1);
-              }}
-              className="min-h-[34px] px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-800 dark:text-[#F0F4F8] cursor-pointer focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
-            >
-              <option value="all">Semua Status</option>
-              <option value="UP">UP (Pulih)</option>
-              <option value="DOWN">DOWN (Terputus)</option>
-              <option value="SNMP_DOWN">SNMP Down / Timeout</option>
-              <option value="SNMP_UP">SNMP Pulih</option>
-            </select>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+              {formatRangeBadgeLabel(fromDate, toDate)}
+            </span>
 
-            {(hasActiveFilters || draftFromDate || draftToDate || draftFromTime || draftToTime) && (
+            {(hasActiveFilters || draftFromDateTime || draftToDateTime) && (
               <button
                 type="button"
                 onClick={handleResetFilters}
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] hover:bg-slate-50 dark:hover:bg-[#1A222D] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[30px] inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-[#131922] border border-slate-200 dark:border-white/[0.1] hover:bg-slate-50 dark:hover:bg-[#1A222D] rounded-md transition-colors cursor-pointer whitespace-nowrap"
                 title="Reset semua filter"
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Reset</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Row 2: Flexible Custom Date + Optional Time (WIB) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-end">
-          {/* Dari (Tanggal + Jam opsional) */}
-          <div className="lg:col-span-5">
-            <div className="flex items-center justify-between mb-1">
+        {/* Row 2: Unified Date-Time (WIB) + Perangkat + Status + Apply */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+          {/* Dari (Tanggal & Jam WIB dalam 1 input) */}
+          <div className="lg:col-span-3">
+            <div className="flex items-center justify-between mb-1.5">
               <label
-                htmlFor="updown-from-date"
+                htmlFor="updown-from-datetime"
                 className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400"
               >
-                <Calendar className="w-3 h-3" />
-                <span>Dari (Tanggal &amp; Jam WIB)</span>
+                <Calendar className="w-3 h-3" aria-hidden="true" />
+                <span>Dari (WIB)</span>
               </label>
-              {(draftFromDate || draftFromTime) && (
+              {draftFromDateTime && (
                 <button
                   type="button"
                   onClick={() => {
-                    setDraftFromDate('');
-                    setDraftFromTime('');
-                    applyCustomDateRange('', '', draftToDate, draftToTime);
+                    setDraftFromDateTime('');
+                    applyCustomDateRange('', draftToDateTime);
                   }}
                   className="text-[10.5px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                 >
@@ -805,45 +786,29 @@ export function UpDownView({
                 </button>
               )}
             </div>
-            <div className="grid grid-cols-12 gap-1.5">
-              <input
-                id="updown-from-date"
-                type="date"
-                value={draftFromDate}
-                onChange={(e) => {
-                  setDraftFromDate(e.target.value);
-                  setActivePreset('custom');
-                }}
-                className="col-span-7 min-h-[36px] px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
-              />
-              <div className="col-span-5 relative">
-                <Clock className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  id="updown-from-time"
-                  type="time"
-                  aria-label="Jam awal (WIB)"
-                  value={draftFromTime}
-                  disabled={!draftFromDate}
-                  onChange={(e) => {
-                    setDraftFromTime(e.target.value);
-                    setActivePreset('custom');
-                  }}
-                  title={draftFromDate ? 'Opsional: jam mulai (default 00:00)' : 'Pilih tanggal awal terlebih dahulu'}
-                  className="w-full min-h-[36px] pl-7 pr-2 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
-                />
-              </div>
-            </div>
+            <input
+              id="updown-from-datetime"
+              type="datetime-local"
+              value={draftFromDateTime}
+              onChange={(e) => {
+                setDraftFromDateTime(e.target.value);
+                setActivePreset('custom');
+              }}
+              className={`w-full min-h-[36px] px-2.5 py-1.5 text-xs font-mono tabular-nums border rounded-md focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors ${
+                isFromActive ? activeFieldClass : idleFieldClass
+              }`}
+            />
           </div>
 
-          {/* Sampai (Tanggal + Jam opsional + shortcut Sekarang) */}
-          <div className="lg:col-span-5">
-            <div className="flex items-center justify-between mb-1">
+          {/* Sampai (Tanggal & Jam WIB dalam 1 input + shortcut Sekarang) */}
+          <div className="lg:col-span-3">
+            <div className="flex items-center justify-between mb-1.5">
               <label
-                htmlFor="updown-to-date"
+                htmlFor="updown-to-datetime"
                 className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400"
               >
-                <Calendar className="w-3 h-3" />
-                <span>Sampai (Tanggal &amp; Jam WIB)</span>
+                <Calendar className="w-3 h-3" aria-hidden="true" />
+                <span>Sampai (WIB)</span>
               </label>
               <div className="flex items-center gap-2.5">
                 <button
@@ -853,13 +818,12 @@ export function UpDownView({
                 >
                   Sekarang
                 </button>
-                {(draftToDate || draftToTime) && (
+                {draftToDateTime && (
                   <button
                     type="button"
                     onClick={() => {
-                      setDraftToDate('');
-                      setDraftToTime('');
-                      applyCustomDateRange(draftFromDate, draftFromTime, '', '');
+                      setDraftToDateTime('');
+                      applyCustomDateRange(draftFromDateTime, '');
                     }}
                     className="text-[10.5px] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                   >
@@ -868,40 +832,98 @@ export function UpDownView({
                 )}
               </div>
             </div>
-            <div className="grid grid-cols-12 gap-1.5">
-              <input
-                id="updown-to-date"
-                type="date"
-                value={draftToDate}
-                onChange={(e) => {
-                  setDraftToDate(e.target.value);
-                  setActivePreset('custom');
-                }}
-                className="col-span-7 min-h-[36px] px-2.5 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
-              />
-              <div className="col-span-5 relative">
-                <Clock className="w-3 h-3 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  id="updown-to-time"
-                  type="time"
-                  aria-label="Jam akhir (WIB)"
-                  value={draftToTime}
-                  disabled={!draftToDate}
-                  onChange={(e) => {
-                    setDraftToTime(e.target.value);
-                    setActivePreset('custom');
-                  }}
-                  title={draftToDate ? 'Opsional: jam selesai (default 23:59)' : 'Pilih tanggal akhir terlebih dahulu'}
-                  className="w-full min-h-[36px] pl-7 pr-2 py-1.5 text-xs font-mono border border-slate-200 dark:border-white/[0.1] rounded-md bg-white dark:bg-[#0F141C] text-slate-900 dark:text-[#F0F4F8] disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6]"
-                />
-              </div>
-            </div>
+            <input
+              id="updown-to-datetime"
+              type="datetime-local"
+              value={draftToDateTime}
+              onChange={(e) => {
+                setDraftToDateTime(e.target.value);
+                setActivePreset('custom');
+              }}
+              className={`w-full min-h-[36px] px-2.5 py-1.5 text-xs font-mono tabular-nums border rounded-md focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors ${
+                isToActive ? activeFieldClass : idleFieldClass
+              }`}
+            />
           </div>
 
+          {/* Filter Kategori Perangkat */}
           <div className="lg:col-span-2">
+            <label
+              htmlFor="updown-category-filter"
+              className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5"
+            >
+              Perangkat
+            </label>
+            <select
+              id="updown-category-filter"
+              aria-label="Filter kategori perangkat"
+              value={categoryFilter}
+              onChange={(e) => {
+                setCategoryFilter(e.target.value as 'all' | DeviceCategory);
+                setPage(1);
+              }}
+              className={`w-full min-h-[36px] px-2.5 py-1.5 text-xs border rounded-md cursor-pointer focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors ${
+                isCategoryActive
+                  ? `${activeFieldClass} font-semibold`
+                  : `${idleFieldClass} font-medium`
+              }`}
+            >
+              <option value="all">Semua Perangkat</option>
+              {(Object.entries(CATEGORY_LABELS) as [DeviceCategory, string][]).map(
+                ([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
+
+          {/* Filter Status Event */}
+          <div className="lg:col-span-2">
+            <label
+              htmlFor="updown-status-filter"
+              className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1.5"
+            >
+              Status
+            </label>
+            <select
+              id="updown-status-filter"
+              aria-label="Filter status event"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as 'all' | UpDownEventType);
+                setPage(1);
+              }}
+              className={`w-full min-h-[36px] px-2.5 py-1.5 text-xs border rounded-md cursor-pointer focus:outline-none focus:border-[#0A589C] dark:focus:border-[#3B82F6] transition-colors ${
+                isStatusActive
+                  ? `${activeFieldClass} font-semibold`
+                  : `${idleFieldClass} font-medium`
+              }`}
+            >
+              <option value="all">Semua Status</option>
+              <option value="UP">UP (Pulih)</option>
+              <option value="DOWN">DOWN (Terputus)</option>
+              <option value="SNMP_DOWN">SNMP Down / Timeout</option>
+              <option value="SNMP_UP">SNMP Pulih</option>
+            </select>
+          </div>
+
+          {/* Tombol Terapkan */}
+          <div className="sm:col-span-2 lg:col-span-2">
             <button
               type="submit"
-              className="w-full min-h-[36px] px-4 py-1.5 text-xs font-semibold text-white bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              disabled={!hasPendingDateChanges}
+              title={
+                hasPendingDateChanges
+                  ? 'Terapkan rentang tanggal & jam yang dipilih'
+                  : 'Ubah tanggal atau jam terlebih dahulu untuk menerapkan'
+              }
+              className={`w-full min-h-[36px] px-4 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap ${
+                hasPendingDateChanges
+                  ? 'bg-[#0A589C] hover:bg-[#08467C] dark:bg-[#1D4ED8] dark:hover:bg-[#1E40AF] text-white border-transparent cursor-pointer'
+                  : 'bg-slate-100 dark:bg-[#131922] text-slate-400 dark:text-slate-500 border-slate-200 dark:border-white/[0.08] cursor-not-allowed'
+              }`}
             >
               Terapkan
             </button>
@@ -959,10 +981,6 @@ export function UpDownView({
                 </button>
               )}
             </div>
-
-            <span className="hidden lg:inline text-[11px] font-mono text-slate-400 dark:text-slate-500 tabular-nums">
-              {formatRangeBadgeLabel(fromDate, toDate)}
-            </span>
           </div>
 
           <div

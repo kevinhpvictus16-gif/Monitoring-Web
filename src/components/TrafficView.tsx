@@ -628,7 +628,11 @@ export function TrafficView({
 
           {activeRouter && (
             <div className="flex flex-wrap items-center gap-2.5">
-              <DeviceStatusIndicator status={activeRouter.lastStatus} />
+              <DeviceStatusIndicator
+                status={activeRouter.lastStatus}
+                latencyMs={activeRouter.lastLatencyMs}
+                latencyThresholdMs={activeRouter.latencyThresholdMs}
+              />
               <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                 ·
               </span>

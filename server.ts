@@ -1603,6 +1603,8 @@ async function startServer() {
         typeof req.query.toDate === 'string' ? req.query.toDate.trim() : '';
       const statusRaw =
         typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : 'ALL';
+      const categoryRaw =
+        typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'all';
       const searchRaw =
         typeof req.query.search === 'string' ? req.query.search.trim() : '';
       const sortByRaw =
@@ -1622,6 +1624,47 @@ async function startServer() {
 
       const conditions = [];
       let eventTypeCondition: ReturnType<typeof eq> | null = null;
+
+      const isCategoryFiltered =
+        categoryRaw === 'router' ||
+        categoryRaw === 'switch' ||
+        categoryRaw === 'ap' ||
+        categoryRaw === 'ups';
+      let categoryDeviceIds: number[] | null = null;
+
+      if (isCategoryFiltered) {
+        const matchedCategoryDevices = await db
+          .select({ id: devices.id })
+          .from(devices)
+          .where(
+            categoryRaw === 'switch'
+              ? inArray(devices.category, ['switch', 'distri'])
+              : eq(devices.category, categoryRaw),
+          );
+        categoryDeviceIds = matchedCategoryDevices.map((d) => d.id);
+        if (categoryDeviceIds.length === 0) {
+          res.json({
+            events: [],
+            pagination: {
+              page: 1,
+              pageSize,
+              total: 0,
+              totalPages: 1,
+            },
+            summary: {
+              totalEvents: 0,
+              upCount: 0,
+              downCount: 0,
+              activeDownCount: 0,
+              snmpUpCount: 0,
+              snmpDownCount: 0,
+              activeSnmpDownCount: 0,
+            },
+          });
+          return;
+        }
+        conditions.push(inArray(updownEvents.deviceId, categoryDeviceIds));
+      }
 
       const parseWibFilterDate = (raw: string, bound: 'start' | 'end'): Date | null => {
         if (!raw) return null;
@@ -1736,7 +1779,14 @@ async function startServer() {
       const downDevices = await db
         .select({ id: devices.id })
         .from(devices)
-        .where(inArray(devices.lastStatus, ['unreachable', 'location_down']));
+        .where(
+          categoryDeviceIds
+            ? and(
+                inArray(devices.id, categoryDeviceIds),
+                inArray(devices.lastStatus, ['unreachable', 'location_down']),
+              )
+            : inArray(devices.lastStatus, ['unreachable', 'location_down']),
+        );
       const downDeviceIds = downDevices.map((d) => d.id);
 
       const latestDownEventIds = new Set<number>();
@@ -1770,10 +1820,26 @@ async function startServer() {
         .select({ id: devices.id })
         .from(devices)
         .where(
-          and(
-            eq(devices.snmpStatus, 'timeout'),
-            inArray(devices.lastStatus, ['up_verified', 'up_unverified', 'ping_blocked', 'slow']),
-          ),
+          categoryDeviceIds
+            ? and(
+                inArray(devices.id, categoryDeviceIds),
+                eq(devices.snmpStatus, 'timeout'),
+                inArray(devices.lastStatus, [
+                  'up_verified',
+                  'up_unverified',
+                  'ping_blocked',
+                  'slow',
+                ]),
+              )
+            : and(
+                eq(devices.snmpStatus, 'timeout'),
+                inArray(devices.lastStatus, [
+                  'up_verified',
+                  'up_unverified',
+                  'ping_blocked',
+                  'slow',
+                ]),
+              ),
         );
       const snmpDownDeviceIds = snmpDownDevices.map((d) => d.id);
 

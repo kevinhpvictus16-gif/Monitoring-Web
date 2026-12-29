@@ -380,6 +380,8 @@ export function UpsTrafficView({
               <DeviceStatusIndicator
                 status={activeUps.lastStatus}
                 upsSnmpStatus={activeUps.snmpStatus}
+                latencyMs={activeUps.lastLatencyMs}
+                latencyThresholdMs={activeUps.latencyThresholdMs}
               />
               <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                 ·

@@ -1189,6 +1189,8 @@ export function DashboardView({
                             <DeviceStatusIndicator
                               status={device.lastStatus}
                               upsSnmpStatus={isUps ? device.snmpStatus : undefined}
+                              latencyMs={device.lastLatencyMs}
+                              latencyThresholdMs={device.latencyThresholdMs}
                             />
                           </div>
                         </div>
@@ -1420,6 +1422,8 @@ export function DashboardView({
                                 <DeviceStatusIndicator
                                   status={device.lastStatus}
                                   upsSnmpStatus={isUps ? device.snmpStatus : undefined}
+                                  latencyMs={device.lastLatencyMs}
+                                  latencyThresholdMs={device.latencyThresholdMs}
                                 />
                                 {(snmpMetaLabel || upsSource) && (
                                   <p

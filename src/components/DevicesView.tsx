@@ -670,6 +670,8 @@ export function DevicesView({
                           <DeviceStatusIndicator
                             status={device.lastStatus}
                             upsSnmpStatus={isUps ? device.snmpStatus : undefined}
+                            latencyMs={device.lastLatencyMs}
+                            latencyThresholdMs={device.latencyThresholdMs}
                           />
                           {((isRouter && device.monitorProfile === 'snmp') || isUps) && (
                             <>
