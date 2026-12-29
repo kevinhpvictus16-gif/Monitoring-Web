@@ -1813,6 +1813,9 @@ export default function App() {
                     updownRefreshKey={updownRefreshKey}
                     onOpenTickets={() => handleTabChange('tickets')}
                     ticketRefreshKey={ticketRefreshKey}
+                    autoPollSecondsLeft={secondsLeft}
+                    autoPollIntervalSec={dashboardData?.runtime?.pollIntervalSec ?? 60}
+                    pollingNow={pollingNow}
                     onSeedDemo={handleSeedDemo}
                     onSimStateChange={handleSimStateChange}
                     onNotify={pushToast}

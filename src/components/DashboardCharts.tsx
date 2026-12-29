@@ -313,7 +313,7 @@ export function IncidentHistoryCard({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-      className="w-full py-5 lg:pl-6 flex flex-col"
+      className="min-w-0 w-full py-5 md:pr-5 md:border-r border-slate-200 dark:border-white/[0.08] flex flex-col"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 shrink-0">
         <div>
@@ -464,6 +464,260 @@ export function IncidentHistoryCard({
   );
 }
 
+interface AutoPollTimerCardProps {
+  secondsLeft: number;
+  pollIntervalSec: number;
+  nextPollAt?: string | null;
+  pollingNow: boolean;
+  monitorDisconnected?: boolean;
+}
+
+type RgbTuple = [number, number, number];
+
+function lerpRgb(a: RgbTuple, b: RgbTuple, t: number): RgbTuple {
+  const k = Math.max(0, Math.min(1, t));
+  return [
+    a[0] + (b[0] - a[0]) * k,
+    a[1] + (b[1] - a[1]) * k,
+    a[2] + (b[2] - a[2]) * k,
+  ];
+}
+
+function rgbToCss(rgb: RgbTuple): string {
+  return `rgb(${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])})`;
+}
+
+function getTimerTargetRgb(
+  remainingSec: number,
+  isDark: boolean,
+  pollingNow: boolean,
+  monitorDisconnected: boolean,
+): RgbTuple {
+  const green: RgbTuple = isDark ? [13, 148, 136] : [22, 163, 74];
+  const orange: RgbTuple = isDark ? [224, 122, 34] : [234, 88, 12];
+  const red: RgbTuple = isDark ? [225, 29, 72] : [220, 38, 38];
+  const blue: RgbTuple = isDark ? [59, 130, 246] : [10, 88, 156];
+
+  if (monitorDisconnected) return orange;
+  if (pollingNow) return blue;
+
+  // Smoothstep color phases: 35->30s green->orange, 15->10s orange->red
+  if (remainingSec >= 35) return green;
+  if (remainingSec > 30) {
+    const raw = (35 - remainingSec) / 5;
+    const smooth = raw * raw * (3 - 2 * raw);
+    return lerpRgb(green, orange, smooth);
+  }
+  if (remainingSec >= 15) return orange;
+  if (remainingSec > 10) {
+    const raw = (15 - remainingSec) / 5;
+    const smooth = raw * raw * (3 - 2 * raw);
+    return lerpRgb(orange, red, smooth);
+  }
+  return red;
+}
+
+export function AutoPollTimerCard({
+  secondsLeft,
+  pollIntervalSec,
+  nextPollAt = null,
+  pollingNow,
+  monitorDisconnected = false,
+}: AutoPollTimerCardProps) {
+  const isDark = useIsDarkMode();
+  const safeInterval = Math.max(1, pollIntervalSec || 60);
+  const clampedSec = Math.max(0, Math.min(safeInterval, Math.round(secondsLeft)));
+
+  const radius = 74;
+  const circumference = 2 * Math.PI * radius;
+
+  const arcRef = useRef<SVGCircleElement | null>(null);
+  const targetEndMsRef = useRef<number>(Date.now() + clampedSec * 1000);
+  const visualSecRef = useRef<number>(clampedSec);
+  const visualRgbRef = useRef<RgbTuple>(
+    getTimerTargetRgb(clampedSec, isDark, pollingNow, monitorDisconnected),
+  );
+  const stateRef = useRef({
+    safeInterval,
+    clampedSec,
+    isDark,
+    pollingNow,
+    monitorDisconnected,
+  });
+  stateRef.current = {
+    safeInterval,
+    clampedSec,
+    isDark,
+    pollingNow,
+    monitorDisconnected,
+  };
+
+  // Sync deadline smoothly without introducing 1-second stutter
+  useEffect(() => {
+    const now = Date.now();
+    if (nextPollAt) {
+      const parsed = Date.parse(nextPollAt);
+      if (Number.isFinite(parsed) && parsed >= now - 2000) {
+        const diffSec = (parsed - now) / 1000;
+        if (diffSec <= safeInterval + 2) {
+          targetEndMsRef.current = parsed;
+          return;
+        }
+      }
+    }
+    const currentRemaining = (targetEndMsRef.current - now) / 1000;
+    if (Math.abs(currentRemaining - clampedSec) > 1.35) {
+      targetEndMsRef.current = now + clampedSec * 1000;
+    }
+  }, [nextPollAt, clampedSec, safeInterval]);
+
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // 60 FPS continuous sweep + smooth RGB color interpolation (respects reduced motion)
+  useEffect(() => {
+    if (prefersReduced) return;
+
+    const applyArc = (sec: number, rgb: RgbTuple, interval: number) => {
+      if (!arcRef.current) return;
+      const ratio = Math.max(0, Math.min(1, sec / interval));
+      arcRef.current.setAttribute(
+        'stroke-dashoffset',
+        String(circumference * (1 - ratio)),
+      );
+      arcRef.current.setAttribute('stroke', rgbToCss(rgb));
+    };
+
+    applyArc(visualSecRef.current, visualRgbRef.current, stateRef.current.safeInterval);
+
+    let rafId = 0;
+    let lastFrameMs = performance.now();
+
+    const tick = (frameMs: number) => {
+      const dt = Math.min(0.1, Math.max(0.001, (frameMs - lastFrameMs) / 1000));
+      lastFrameMs = frameMs;
+
+      const s = stateRef.current;
+      const rawSec = s.pollingNow
+        ? s.safeInterval
+        : Math.max(
+            0,
+            Math.min(s.safeInterval, (targetEndMsRef.current - Date.now()) / 1000),
+          );
+
+      // Smoothly ease upward on cycle reset (0 -> 60s), glide linearly while draining
+      if (rawSec > visualSecRef.current + 1.2) {
+        const refillAlpha = 1 - Math.exp(-dt * 8);
+        visualSecRef.current += (rawSec - visualSecRef.current) * refillAlpha;
+      } else {
+        visualSecRef.current = rawSec;
+      }
+
+      const targetRgb = getTimerTargetRgb(
+        visualSecRef.current,
+        s.isDark,
+        s.pollingNow,
+        s.monitorDisconnected,
+      );
+      const colorAlpha = 1 - Math.exp(-dt * 6);
+      visualRgbRef.current = lerpRgb(visualRgbRef.current, targetRgb, colorAlpha);
+
+      applyArc(visualSecRef.current, visualRgbRef.current, s.safeInterval);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [circumference, prefersReduced]);
+
+  const mins = Math.floor(clampedSec / 60);
+  const secs = clampedSec % 60;
+  const formattedTimer = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+  const reducedRatio = pollingNow ? 1 : clampedSec / safeInterval;
+  const reducedDashOffset = circumference * (1 - reducedRatio);
+  const reducedStroke = rgbToCss(
+    getTimerTargetRgb(clampedSec, isDark, pollingNow, monitorDisconnected),
+  );
+
+  const trackStroke = isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0';
+
+  const intervalBadgeLabel = monitorDisconnected
+    ? 'Ditahan'
+    : pollingNow
+      ? 'Memindai'
+      : `${safeInterval} detik`;
+
+  const intervalBadgeTone = monitorDisconnected
+    ? 'text-[#B45309] dark:text-[#E5A04C] bg-[#D97706]/10 dark:bg-[#C26D1F]/15 border-[#D97706]/30 dark:border-[#C26D1F]/35'
+    : pollingNow
+      ? 'text-[#0A589C] dark:text-[#60A5FA] bg-[#0A589C]/10 dark:bg-[#2563EB]/15 border-[#0A589C]/25 dark:border-[#3B82F6]/30'
+      : 'text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-[#131922] border-slate-200 dark:border-white/[0.08]';
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.3, delay: 0.1, ease: [0.22, 1, 0.36, 1] }}
+      className="min-w-0 w-full py-5 md:pl-5 border-t md:border-t-0 border-slate-200 dark:border-white/[0.08] flex flex-col justify-between"
+    >
+      <div className="flex items-center justify-between gap-2 shrink-0">
+        <h2 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-slate-500 dark:text-slate-400 truncate">
+          Cek Otomatis
+        </h2>
+        <span
+          className={`px-2 py-0.5 rounded-md border text-[10.5px] font-mono font-medium tabular-nums whitespace-nowrap shrink-0 transition-colors ${intervalBadgeTone}`}
+        >
+          {intervalBadgeLabel}
+        </span>
+      </div>
+
+      <div className="flex-1 flex items-center justify-center pt-3">
+        <div
+          className="relative w-[176px] h-[176px] flex items-center justify-center"
+          role="timer"
+          aria-live="off"
+          aria-label={`Cek otomatis dalam ${clampedSec} detik`}
+        >
+          <svg
+            viewBox="0 0 176 176"
+            className="w-full h-full -rotate-90"
+            aria-hidden="true"
+          >
+            <circle
+              cx="88"
+              cy="88"
+              r={radius}
+              fill="none"
+              stroke={trackStroke}
+              strokeWidth="12"
+            />
+            <circle
+              ref={arcRef}
+              cx="88"
+              cy="88"
+              r={radius}
+              fill="none"
+              stroke={prefersReduced ? reducedStroke : undefined}
+              strokeWidth="12"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={prefersReduced ? reducedDashOffset : undefined}
+            />
+          </svg>
+
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <span className="text-[36px] font-display font-bold font-mono tabular-nums tracking-tight text-slate-900 dark:text-[#F0F4F8] leading-none">
+              {formattedTimer}
+            </span>
+          </div>
+        </div>
+      </div>
+    </motion.div>
+  );
+}
+
 function formatShortWibTime(isoValue: string): string {
   const date = new Date(isoValue);
   if (Number.isNaN(date.getTime())) return '-';
@@ -551,10 +805,6 @@ export function RecentUpDownActivityCard({
   }, [refreshKey, loadRecent]);
 
   const events = data?.events ?? [];
-  const summary = data?.summary;
-  const activeDownCount = summary?.activeDownCount ?? 0;
-  const activeSnmpDownCount = summary?.activeSnmpDownCount ?? 0;
-  const totalEvents = summary?.totalEvents ?? 0;
 
   return (
     <motion.div
@@ -563,45 +813,10 @@ export function RecentUpDownActivityCard({
       transition={{ duration: 0.3, delay: 0.12, ease: [0.22, 1, 0.36, 1] }}
       className="min-w-0 pt-5 pb-5 md:pr-5 md:border-r border-slate-200 dark:border-white/[0.08] flex flex-col justify-between"
     >
-      <div className="flex items-start justify-between gap-2 shrink-0">
-        <div className="min-w-0">
-          <h2 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-slate-500 dark:text-slate-400 truncate">
-            Aktivitas Up/Down
-          </h2>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
-            {error ? (
-              'Gagal memuat aktivitas'
-            ) : summary ? (
-              <>
-                {activeDownCount > 0 ? (
-                  <span className="text-[#DC2626] dark:text-[#E15370] font-mono font-semibold">
-                    {activeDownCount} down
-                  </span>
-                ) : (
-                  <span className="text-[#1B6B3A] dark:text-[#2DD4BF] font-mono font-semibold">
-                    0 down
-                  </span>
-                )}
-                {activeSnmpDownCount > 0 && (
-                  <>
-                    <span className="mx-1 text-slate-300 dark:text-slate-600" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="text-[#D97706] dark:text-[#D9822B] font-mono font-semibold">
-                      {activeSnmpDownCount} SNMP
-                    </span>
-                  </>
-                )}
-                <span className="mx-1 text-slate-300 dark:text-slate-600" aria-hidden="true">
-                  ·
-                </span>
-                <span className="font-mono">{totalEvents} event</span>
-              </>
-            ) : (
-              'Perubahan status otomatis'
-            )}
-          </p>
-        </div>
+      <div className="flex items-center justify-between gap-2 shrink-0">
+        <h2 className="text-[11px] font-semibold uppercase tracking-[0.07em] text-slate-500 dark:text-slate-400 truncate">
+          Aktivitas Up/Down
+        </h2>
 
         {onOpenUpDown && (
           <button
@@ -624,9 +839,9 @@ export function RecentUpDownActivityCard({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
-              className="h-[136px] flex flex-col justify-between py-1"
+              className="h-[170px] flex flex-col justify-between py-1"
             >
-              {Array.from({ length: 4 }).map((_, i) => (
+              {Array.from({ length: 5 }).map((_, i) => (
                 <div
                   key={i}
                   className="h-7 bg-slate-100/70 dark:bg-[#131922] rounded animate-pulse"
@@ -640,7 +855,7 @@ export function RecentUpDownActivityCard({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.18 }}
-              className="h-[136px] flex flex-col items-center justify-center text-center gap-2 px-3"
+              className="h-[170px] flex flex-col items-center justify-center text-center gap-2 px-3"
             >
               <Activity className="w-5 h-5 text-slate-300 dark:text-slate-600" />
               <p className="text-xs text-slate-500 dark:text-slate-400">{error}</p>
@@ -660,7 +875,7 @@ export function RecentUpDownActivityCard({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.18 }}
-              className="h-[136px] flex flex-col items-center justify-center text-center gap-1.5 px-3"
+              className="h-[170px] flex flex-col items-center justify-center text-center gap-1.5 px-3"
             >
               <CheckCircle2 className="w-5 h-5 text-[#16A34A] dark:text-[#2DD4BF]" />
               <p className="text-xs font-semibold text-slate-900 dark:text-[#F0F4F8]">
@@ -677,7 +892,7 @@ export function RecentUpDownActivityCard({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.18 }}
-              className="h-[136px] overflow-y-auto overflow-x-hidden smooth-scroll pr-1 divide-y divide-slate-200/80 dark:divide-white/[0.06] border-t border-slate-200/70 dark:border-white/[0.06]"
+              className="h-[170px] overflow-y-auto overflow-x-hidden smooth-scroll pr-1 divide-y divide-slate-200/80 dark:divide-white/[0.06] border-t border-slate-200/70 dark:border-white/[0.06]"
             >
               {events.map((ev) => {
                 const isDown = ev.eventType === 'DOWN';
@@ -899,9 +1114,9 @@ export function RecentTicketsActivityCard({
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
-              className="h-[136px] flex flex-col justify-between py-1"
+              className="h-[170px] flex flex-col justify-between py-1"
             >
-              {Array.from({ length: 4 }).map((_, i) => (
+              {Array.from({ length: 5 }).map((_, i) => (
                 <div
                   key={i}
                   className="h-7 bg-slate-100/70 dark:bg-[#131922] rounded animate-pulse"

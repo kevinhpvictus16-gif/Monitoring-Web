@@ -36,6 +36,7 @@ import {
   type UserRole,
 } from '../types/monitoring';
 import {
+  AutoPollTimerCard,
   DeviceCompositionCard,
   IncidentHistoryCard,
   RecentTicketsActivityCard,
@@ -78,6 +79,9 @@ interface DashboardViewProps {
   updownRefreshKey?: number;
   onOpenTickets?: () => void;
   ticketRefreshKey?: number;
+  autoPollSecondsLeft?: number;
+  autoPollIntervalSec?: number;
+  pollingNow?: boolean;
   onSeedDemo: () => Promise<void>;
   onSimStateChange: (device: Device, simState: SimState) => Promise<void>;
   onNotify?: (text: string, tone?: 'success' | 'error' | 'info') => void;
@@ -203,6 +207,9 @@ export function DashboardView({
   updownRefreshKey = 0,
   onOpenTickets,
   ticketRefreshKey = 0,
+  autoPollSecondsLeft = 60,
+  autoPollIntervalSec = 60,
+  pollingNow = false,
   onSeedDemo,
   onSimStateChange,
   onNotify,
@@ -640,14 +647,23 @@ export function DashboardView({
         </div>
 
         <div className="lg:col-span-7 flex flex-col border-t lg:border-t-0 border-slate-200 dark:border-white/[0.08]">
-          <IncidentHistoryCard
-            data={chartsData}
-            loading={chartsLoading}
-            error={chartsError}
-            range={chartRange}
-            onRangeChange={onChartRangeChange}
-            onRetry={onRetryCharts}
-          />
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:pl-6">
+            <IncidentHistoryCard
+              data={chartsData}
+              loading={chartsLoading}
+              error={chartsError}
+              range={chartRange}
+              onRangeChange={onChartRangeChange}
+              onRetry={onRetryCharts}
+            />
+            <AutoPollTimerCard
+              secondsLeft={autoPollSecondsLeft}
+              pollIntervalSec={autoPollIntervalSec}
+              nextPollAt={runtime?.nextPollAt ?? null}
+              pollingNow={pollingNow}
+              monitorDisconnected={Boolean(runtime?.monitorDisconnected)}
+            />
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 flex-1 lg:pl-6 border-t border-slate-200 dark:border-white/[0.08]">
             <RecentUpDownActivityCard
               refreshKey={updownRefreshKey}
