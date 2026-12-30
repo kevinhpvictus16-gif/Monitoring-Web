@@ -528,10 +528,13 @@ export function AutoPollTimerCard({
   const safeInterval = Math.max(1, pollIntervalSec || 60);
   const clampedSec = Math.max(0, Math.min(safeInterval, Math.round(secondsLeft)));
 
-  const radius = 74;
-  const circumference = 2 * Math.PI * radius;
+  const straightLen = 156;
+  const arcRadius = 40;
+  const perimeter = 2 * straightLen + 2 * Math.PI * arcRadius;
+  const stadiumPath =
+    'M 132 14 L 210 14 A 40 40 0 0 1 210 94 L 54 94 A 40 40 0 0 1 54 14 Z';
 
-  const arcRef = useRef<SVGCircleElement | null>(null);
+  const arcRef = useRef<SVGPathElement | null>(null);
   const targetEndMsRef = useRef<number>(Date.now() + clampedSec * 1000);
   const visualSecRef = useRef<number>(clampedSec);
   const visualRgbRef = useRef<RgbTuple>(
@@ -584,7 +587,7 @@ export function AutoPollTimerCard({
       const ratio = Math.max(0, Math.min(1, sec / interval));
       arcRef.current.setAttribute(
         'stroke-dashoffset',
-        String(circumference * (1 - ratio)),
+        String(perimeter * (1 - ratio)),
       );
       arcRef.current.setAttribute('stroke', rgbToCss(rgb));
     };
@@ -629,19 +632,17 @@ export function AutoPollTimerCard({
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [circumference, prefersReduced]);
-
-  const mins = Math.floor(clampedSec / 60);
-  const secs = clampedSec % 60;
-  const formattedTimer = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }, [perimeter, prefersReduced]);
 
   const reducedRatio = pollingNow ? 1 : clampedSec / safeInterval;
-  const reducedDashOffset = circumference * (1 - reducedRatio);
+  const reducedDashOffset = perimeter * (1 - reducedRatio);
   const reducedStroke = rgbToCss(
     getTimerTargetRgb(clampedSec, isDark, pollingNow, monitorDisconnected),
   );
 
-  const trackStroke = isDark ? 'rgba(255,255,255,0.08)' : '#E2E8F0';
+  const housingFill = isDark ? '#090C11' : '#F8FAFC';
+  const housingBorder = isDark ? 'rgba(255,255,255,0.09)' : '#E2E8F0';
+  const trackStroke = isDark ? '#232A35' : '#E2E8F0';
 
   const intervalBadgeLabel = monitorDisconnected
     ? 'Ditahan'
@@ -654,6 +655,12 @@ export function AutoPollTimerCard({
     : pollingNow
       ? 'text-[#0A589C] dark:text-[#60A5FA] bg-[#0A589C]/10 dark:bg-[#2563EB]/15 border-[#0A589C]/25 dark:border-[#3B82F6]/30'
       : 'text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-[#131922] border-slate-200 dark:border-white/[0.08]';
+
+  const unitLabel = monitorDisconnected
+    ? 'Ditahan'
+    : pollingNow
+      ? 'Memindai'
+      : 'Detik';
 
   return (
     <motion.div
@@ -673,43 +680,58 @@ export function AutoPollTimerCard({
         </span>
       </div>
 
-      <div className="flex-1 flex items-center justify-center pt-3">
+      <div className="flex-1 flex items-center justify-center py-4">
         <div
-          className="relative w-[176px] h-[176px] flex items-center justify-center"
+          className="relative w-full max-w-[264px] aspect-[264/108] flex items-center justify-center"
           role="timer"
           aria-live="off"
           aria-label={`Cek otomatis dalam ${clampedSec} detik`}
         >
           <svg
-            viewBox="0 0 176 176"
-            className="w-full h-full -rotate-90"
+            viewBox="0 0 264 108"
+            className="w-full h-full"
             aria-hidden="true"
           >
-            <circle
-              cx="88"
-              cy="88"
-              r={radius}
+            {/* Outer matte capsule bezel */}
+            <rect
+              x="2"
+              y="2"
+              width="260"
+              height="104"
+              rx="52"
+              fill={housingFill}
+              stroke={housingBorder}
+              strokeWidth="1.25"
+            />
+            {/* Recessed track */}
+            <path
+              d={stadiumPath}
               fill="none"
               stroke={trackStroke}
-              strokeWidth="12"
+              strokeWidth="9"
+              strokeLinecap="round"
             />
-            <circle
+            {/* Smooth 60fps progress stroke */}
+            <path
               ref={arcRef}
-              cx="88"
-              cy="88"
-              r={radius}
+              d={stadiumPath}
               fill="none"
               stroke={prefersReduced ? reducedStroke : undefined}
-              strokeWidth="12"
+              strokeWidth="9"
               strokeLinecap="round"
-              strokeDasharray={circumference}
+              strokeDasharray={perimeter}
               strokeDashoffset={prefersReduced ? reducedDashOffset : undefined}
             />
           </svg>
 
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="text-[36px] font-display font-bold font-mono tabular-nums tracking-tight text-slate-900 dark:text-[#F0F4F8] leading-none">
-              {formattedTimer}
+          <div className="pointer-events-none absolute inset-0 flex items-baseline justify-center gap-2 px-6">
+            <span className="self-center flex items-baseline gap-2">
+              <span className="text-[34px] font-display font-bold font-mono tabular-nums tracking-tight text-slate-900 dark:text-[#F0F4F8] leading-none">
+                {String(clampedSec).padStart(2, '0')}
+              </span>
+              <span className="text-[13px] font-medium text-slate-500 dark:text-slate-400 leading-none">
+                {unitLabel}
+              </span>
             </span>
           </div>
         </div>
